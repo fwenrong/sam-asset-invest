@@ -51,6 +51,13 @@ sa-token:
   token-style: uuid
   is-print: false
 
+# 银行联行号基础数据（每日凌晨 2 点增量同步；源文件为 GBK 全量快照）
+sam:
+  bank:
+    sync:
+      url: https://ebank.cgbchina.com.cn/corporbank/superEbankNoDownload.jsp?pms=true
+      read-timeout-seconds: 120
+
 springdoc:
   swagger-ui:
     enabled: true

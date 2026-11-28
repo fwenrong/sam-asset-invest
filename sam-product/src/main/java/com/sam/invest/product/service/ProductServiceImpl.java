@@ -190,9 +190,11 @@ public class ProductServiceImpl implements ProductService {
         product.setRaiseBankName(reqVO.getRaiseBankName());
         product.setRaiseBankAccountNo(reqVO.getRaiseBankAccountNo());
         product.setRaiseBankAccountName(reqVO.getRaiseBankAccountName());
+        product.setRaiseBankNo(reqVO.getRaiseBankNo());
         product.setProductBankName(reqVO.getProductBankName());
         product.setProductBankAccountNo(reqVO.getProductBankAccountNo());
         product.setProductBankAccountName(reqVO.getProductBankAccountName());
+        product.setProductBankNo(reqVO.getProductBankNo());
     }
 
     private ProductRespVO toRespVO(ProductDO product) {
@@ -219,9 +221,11 @@ public class ProductServiceImpl implements ProductService {
         vo.setRaiseBankName(product.getRaiseBankName());
         vo.setRaiseBankAccountNo(product.getRaiseBankAccountNo());
         vo.setRaiseBankAccountName(product.getRaiseBankAccountName());
+        vo.setRaiseBankNo(product.getRaiseBankNo());
         vo.setProductBankName(product.getProductBankName());
         vo.setProductBankAccountNo(product.getProductBankAccountNo());
         vo.setProductBankAccountName(product.getProductBankAccountName());
+        vo.setProductBankNo(product.getProductBankNo());
         return vo;
     }
 }

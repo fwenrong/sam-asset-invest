@@ -34,12 +34,16 @@ export interface ProductRow {
   raiseBankAccountNo?: string
   /** 募集账户（缴款入金）：户名 */
   raiseBankAccountName?: string
+  /** 募集账户联行号 */
+  raiseBankNo?: string
   /** 产品专户（返款出金）：开户行 */
   productBankName?: string
   /** 产品专户（返款出金）：账号 */
   productBankAccountNo?: string
   /** 产品专户（返款出金）：户名 */
   productBankAccountName?: string
+  /** 产品专户联行号 */
+  productBankNo?: string
   navHistory?: NavPoint[]
 }
 
@@ -77,12 +81,16 @@ export interface ProductSave {
   raiseBankAccountNo?: string
   /** 募集账户（缴款入金）：户名 */
   raiseBankAccountName?: string
+  /** 募集账户联行号 */
+  raiseBankNo?: string
   /** 产品专户（返款出金）：开户行 */
   productBankName?: string
   /** 产品专户（返款出金）：账号 */
   productBankAccountNo?: string
   /** 产品专户（返款出金）：户名 */
   productBankAccountName?: string
+  /** 产品专户联行号 */
+  productBankNo?: string
 }
 
 export function createProduct(data: ProductSave) {

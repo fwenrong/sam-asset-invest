@@ -72,6 +72,9 @@ public class ProductDO extends BaseDO {
     /** 募集账户户名 */
     private String raiseBankAccountName;
 
+    /** 募集账户联行号 */
+    private String raiseBankNo;
+
     /** 产品专户开户行（返款出金） */
     private String productBankName;
 
@@ -80,4 +83,7 @@ public class ProductDO extends BaseDO {
 
     /** 产品专户户名 */
     private String productBankAccountName;
+
+    /** 产品专户联行号 */
+    private String productBankNo;
 }

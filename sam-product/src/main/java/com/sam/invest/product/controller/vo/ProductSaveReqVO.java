@@ -63,6 +63,10 @@ public class ProductSaveReqVO {
     @Size(max = 100, message = "募集账户户名最长 100 字符")
     private String raiseBankAccountName;
 
+    /** 募集账户联行号 */
+    @Size(max = 12, message = "联行号最长 12 位")
+    private String raiseBankNo;
+
     /** 产品专户开户行（返款出金） */
     @Size(max = 50, message = "产品专户开户行最长 50 字符")
     private String productBankName;
@@ -74,4 +78,8 @@ public class ProductSaveReqVO {
     /** 产品专户户名 */
     @Size(max = 100, message = "产品专户户名最长 100 字符")
     private String productBankAccountName;
+
+    /** 产品专户联行号 */
+    @Size(max = 12, message = "联行号最长 12 位")
+    private String productBankNo;
 }
