@@ -5,17 +5,21 @@ import { useUserStore } from '@/stores/user'
 import {
   confirmArrival,
   confirmPayoutArrival,
+  createFlow,
   ensureBills,
   executeTransfer,
   getBillPage,
+  getFlowPage,
   getSummary,
+  matchFlow,
+  type FlowRow,
   type SettlementBill,
 } from '@/api/settlement'
-import { fenToYuan } from '@/utils/money'
+import { fenToYuan, yuanToFen } from '@/utils/money'
 
 const userStore = useUserStore()
 
-const TAB = { PURCHASE: 0, REDEEM: 1 }
+const TAB = { PURCHASE: 0, REDEEM: 1, FLOW: 2 }
 const activeTab = ref<number>(TAB.PURCHASE)
 
 const BILL_STATUS_LABELS: Record<string, string> = {
@@ -96,7 +100,11 @@ function switchTab(tab: number) {
   activeTab.value = tab
   query.pageNo = 1
   query.status = ''
-  load()
+  if (tab === TAB.FLOW) {
+    loadFlow()
+  } else {
+    load()
+  }
 }
 
 /* ---------- 确认动作 ---------- */
@@ -112,13 +120,16 @@ async function onConfirmArrival(row: SettlementBill) {
 }
 
 async function onTransfer(row: SettlementBill) {
+  const payerTip = row.channelAccountNo
+    ? `自产品专户 ${row.channelBankName || ''}（尾号 ${row.channelAccountNo.slice(-4)}）`
+    : '（产品未配置专户，划款后需人工匹配流水）'
   await ElMessageBox.confirm(
-    `确认向 ${row.bankName || '客户账户'}（尾号 ${row.bankAccountNo?.slice(-4) || '****'}）划款 ¥${fmtMoney(row.amount)}？`,
+    `确认${payerTip}向 ${row.bankName || '客户账户'}（尾号 ${row.bankAccountNo?.slice(-4) || '****'}）划款 ¥${fmtMoney(row.amount)}？划款后银行流水将自动匹配确认到账。`,
     '执行划款',
     { type: 'warning' },
   )
   await executeTransfer(row.id)
-  ElMessage.success('划款已执行，等待到账确认')
+  ElMessage.success('划款已执行，银行流水自动匹配中；未自动匹配的可在「银行流水」页签人工匹配')
   await load()
 }
 
@@ -131,6 +142,119 @@ async function onPayoutArrival(row: SettlementBill) {
   await confirmPayoutArrival(row.id)
   ElMessage.success('返款已完成')
   await load()
+}
+
+/* ---------- 银行流水页签 ---------- */
+const FLOW_STATUS_LABELS: Record<string, string> = { UNMATCHED: '待匹配', MATCHED: '已匹配' }
+
+const flowLoading = ref(false)
+const flowRows = ref<FlowRow[]>([])
+const flowTotal = ref(0)
+const flowQuery = reactive({
+  pageNo: 1,
+  pageSize: 10,
+  direction: undefined as number | undefined,
+  status: '',
+  keyword: '',
+})
+
+async function loadFlow() {
+  flowLoading.value = true
+  try {
+    const data = await getFlowPage({ ...flowQuery, status: flowQuery.status || undefined })
+    flowRows.value = data.list
+    flowTotal.value = Number(data.total)
+  } finally {
+    flowLoading.value = false
+  }
+}
+
+/** 登记银行流水（出金流水登记后自动尝试匹配 TRANSFERRED 返款单） */
+const flowDialogVisible = ref(false)
+const flowSaving = ref(false)
+const flowForm = reactive({
+  txnNo: '',
+  direction: 1 as number,
+  amount: undefined as number | undefined,
+  accountNo: '',
+  counterAccountNo: '',
+  counterAccountName: '',
+  summary: '',
+})
+
+function openFlowCreate() {
+  Object.assign(flowForm, {
+    txnNo: '',
+    direction: 1,
+    amount: undefined,
+    accountNo: '',
+    counterAccountNo: '',
+    counterAccountName: '',
+    summary: '',
+  })
+  flowDialogVisible.value = true
+}
+
+async function saveFlow() {
+  if (!flowForm.txnNo.trim()) {
+    ElMessage.warning('请填写银行流水号')
+    return
+  }
+  if (!flowForm.amount || flowForm.amount <= 0) {
+    ElMessage.warning('请填写有效金额')
+    return
+  }
+  flowSaving.value = true
+  try {
+    await createFlow({
+      txnNo: flowForm.txnNo.trim(),
+      direction: flowForm.direction,
+      amount: yuanToFen(flowForm.amount),
+      accountNo: flowForm.accountNo.trim() || undefined,
+      counterAccountNo: flowForm.counterAccountNo.trim() || undefined,
+      counterAccountName: flowForm.counterAccountName.trim() || undefined,
+      summary: flowForm.summary.trim() || undefined,
+    })
+    ElMessage.success('流水已登记（出金流水已自动尝试匹配返款单）')
+    flowDialogVisible.value = false
+    await loadFlow()
+  } finally {
+    flowSaving.value = false
+  }
+}
+
+/** 人工匹配：UNMATCHED 出金流水 ↔ TRANSFERRED 返款单（金额一致优先） */
+const matchDialogVisible = ref(false)
+const matchTxn = ref<FlowRow | null>(null)
+const candidates = ref<SettlementBill[]>([])
+const selectedBillId = ref('')
+const matchSaving = ref(false)
+
+async function openMatch(row: FlowRow) {
+  matchTxn.value = row
+  selectedBillId.value = ''
+  const data = await getBillPage({ pageNo: 1, pageSize: 50, bizType: 1, status: 'TRANSFERRED' })
+  // 金额与流水一致的候选排前面
+  candidates.value = [...data.list].sort(
+    (a, b) => Number(Number(b.amount) === Number(row.amount)) - Number(Number(a.amount) === Number(row.amount)),
+  )
+  matchDialogVisible.value = true
+}
+
+async function confirmMatch() {
+  if (!matchTxn.value || !selectedBillId.value) {
+    ElMessage.warning('请先选择要匹配的返款单')
+    return
+  }
+  matchSaving.value = true
+  try {
+    await matchFlow(matchTxn.value.id, selectedBillId.value)
+    ElMessage.success('匹配成功，返款单已确认到账')
+    matchDialogVisible.value = false
+    await loadFlow()
+  } finally {
+    matchSaving.value = false
+  }
 }
 
 onMounted(load)
@@ -156,8 +280,11 @@ onMounted(load)
         <button class="type-tab redeem" :class="{ active: activeTab === TAB.REDEEM }" @click="switchTab(TAB.REDEEM)">
           返款单（赎回/分红）
         </button>
+        <button class="type-tab flow" :class="{ active: activeTab === TAB.FLOW }" @click="switchTab(TAB.FLOW)">
+          银行流水
+        </button>
       </div>
-      <div class="filter-row">
+      <div v-if="activeTab !== TAB.FLOW" class="filter-row">
         <el-input
           v-model="query.keyword"
           placeholder="单据号 / 客户 / 订单号"
@@ -175,9 +302,104 @@ onMounted(load)
         </el-select>
         <el-button type="primary" @click="load">查询</el-button>
       </div>
+      <div v-else class="filter-row">
+        <el-input
+          v-model="flowQuery.keyword"
+          placeholder="流水号 / 本方账户 / 对方账户 / 户名"
+          clearable
+          style="width: 260px"
+          @keyup.enter="loadFlow"
+        />
+        <el-select v-model="flowQuery.direction" placeholder="方向" clearable style="width: 110px">
+          <el-option label="入金" :value="0" />
+          <el-option label="出金" :value="1" />
+        </el-select>
+        <el-select v-model="flowQuery.status" placeholder="匹配状态" clearable style="width: 120px">
+          <el-option label="待匹配" value="UNMATCHED" />
+          <el-option label="已匹配" value="MATCHED" />
+        </el-select>
+        <el-button type="primary" @click="loadFlow">查询</el-button>
+        <el-button v-if="userStore.hasPerm('settle:flow')" type="primary" plain @click="openFlowCreate">
+          登记流水
+        </el-button>
+      </div>
     </div>
 
-    <div class="table card">
+    <!-- 银行流水页签 -->
+    <div v-if="activeTab === TAB.FLOW" class="table card">
+      <el-table v-loading="flowLoading" :data="flowRows" stripe>
+        <el-table-column prop="txnNo" label="银行流水号" width="180" />
+        <el-table-column label="方向" width="80" align="center">
+          <template #default="{ row }">
+            <span class="biz-tag" :class="(row as FlowRow).direction === 1 ? 'redeem' : 'purchase'">
+              {{ (row as FlowRow).direction === 1 ? '出金' : '入金' }}
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column label="金额（元）" width="130" align="right">
+          <template #default="{ row }">
+            <span class="num">{{ fmtMoney((row as FlowRow).amount) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="本方账户（产品侧）" min-width="170" show-overflow-tooltip>
+          <template #default="{ row }">
+            {{ (row as FlowRow).accountNo || '—' }}
+          </template>
+        </el-table-column>
+        <el-table-column label="对方账户（客户侧）" min-width="170" show-overflow-tooltip>
+          <template #default="{ row }">
+            {{ (row as FlowRow).counterAccountNo || '—' }}
+            <span v-if="(row as FlowRow).counterAccountName" class="bank-no">
+              {{ (row as FlowRow).counterAccountName }}
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="summary" label="摘要" min-width="140" show-overflow-tooltip />
+        <el-table-column prop="txnTime" label="交易时间" width="170" />
+        <el-table-column label="来源" width="80">
+          <template #default="{ row }">
+            {{ (row as FlowRow).channel === 'manual' ? '人工' : (row as FlowRow).channel }}
+          </template>
+        </el-table-column>
+        <el-table-column label="匹配状态" width="90" align="center">
+          <template #default="{ row }">
+            <el-tag :type="(row as FlowRow).status === 'MATCHED' ? 'success' : 'warning'" size="small">
+              {{ FLOW_STATUS_LABELS[(row as FlowRow).status] || (row as FlowRow).status }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="matchedTime" label="匹配时间" width="170" />
+        <el-table-column label="操作" width="110" fixed="right">
+          <template #default="{ row }">
+            <el-button
+              v-if="
+                userStore.hasPerm('settle:flow') &&
+                  (row as FlowRow).status === 'UNMATCHED' &&
+                  (row as FlowRow).direction === 1
+              "
+              link
+              type="primary"
+              @click="openMatch(row as FlowRow)"
+            >
+              人工匹配
+            </el-button>
+            <span v-else>—</span>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <el-pagination
+        v-model:current-page="flowQuery.pageNo"
+        v-model:page-size="flowQuery.pageSize"
+        :total="flowTotal"
+        layout="total, prev, pager, next, sizes"
+        style="margin-top: 14px; justify-content: flex-end"
+        @change="loadFlow"
+      />
+    </div>
+
+    <!-- 单据页签 -->
+    <div v-else class="table card">
       <el-table v-loading="loading" :data="rows" stripe>
         <el-table-column prop="billNo" label="单据号" width="165" />
         <el-table-column prop="orderNo" label="关联订单号" width="165" />
@@ -193,6 +415,18 @@ onMounted(load)
             <span v-if="(row as SettlementBill).bankAccountNo" class="bank-no">
               （尾号 {{ (row as SettlementBill).bankAccountNo!.slice(-4) }}）
             </span>
+          </template>
+        </el-table-column>
+        <el-table-column label="产品侧账户" min-width="170" show-overflow-tooltip>
+          <template #default="{ row }">
+            <template v-if="(row as SettlementBill).channelAccountNo">
+              {{ (row as SettlementBill).channelBankName || '' }}
+              <span class="bank-no">
+                （尾号 {{ (row as SettlementBill).channelAccountNo!.slice(-4) }}
+                · {{ (row as SettlementBill).channelAccountName || '' }}）
+              </span>
+            </template>
+            <span v-else class="bank-no">未配置</span>
           </template>
         </el-table-column>
         <el-table-column label="状态" width="100">
@@ -256,6 +490,83 @@ onMounted(load)
         @change="load"
       />
     </div>
+
+    <!-- 登记银行流水 -->
+    <el-dialog v-model="flowDialogVisible" title="登记银行流水" width="520px">
+      <el-form :model="flowForm" label-width="110px">
+        <el-form-item label="方向" required>
+          <el-radio-group v-model="flowForm.direction">
+            <el-radio :value="1">出金（专户划出返款）</el-radio>
+            <el-radio :value="0">入金（缴款进募集户）</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="银行流水号" required>
+          <el-input v-model="flowForm.txnNo" maxlength="60" placeholder="银行网关流水号，全局唯一" />
+        </el-form-item>
+        <el-form-item label="金额（元）" required>
+          <el-input-number v-model="flowForm.amount" :precision="2" :min="0.01" style="width: 200px" />
+        </el-form-item>
+        <el-form-item label="本方账户（产品侧）">
+          <el-input v-model="flowForm.accountNo" maxlength="40" placeholder="募集户/产品专户账号，出金流水自动匹配键" />
+        </el-form-item>
+        <el-form-item label="对方账户（客户）">
+          <el-input v-model="flowForm.counterAccountNo" maxlength="40" placeholder="客户银行账号" />
+        </el-form-item>
+        <el-form-item label="对方户名">
+          <el-input v-model="flowForm.counterAccountName" maxlength="100" />
+        </el-form-item>
+        <el-form-item label="摘要">
+          <el-input v-model="flowForm.summary" type="textarea" :rows="2" maxlength="200" />
+        </el-form-item>
+        <div class="flow-tip">
+          出金流水登记后按「金额 + 本方账户」自动匹配「已划出」返款单，命中即确认到账；未命中转人工匹配。
+        </div>
+      </el-form>
+      <template #footer>
+        <el-button @click="flowDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="flowSaving" @click="saveFlow">登记</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 人工匹配 -->
+    <el-dialog :title="`人工匹配 · ${matchTxn?.txnNo || ''}`" width="680px" :model-value="matchDialogVisible" @update:model-value="matchDialogVisible = $event">
+      <div class="match-txn-info">
+        出金流水 ¥{{ fmtMoney(matchTxn?.amount) }} · 本方账户 {{ matchTxn?.accountNo || '—' }} · 对方
+        {{ matchTxn?.counterAccountName || matchTxn?.counterAccountNo || '—' }}
+      </div>
+      <el-table
+        :data="candidates"
+        size="small"
+        border
+        highlight-current-row
+        @current-change="(row: SettlementBill | null) => (selectedBillId = row?.id || '')"
+      >
+        <el-table-column prop="billNo" label="单据号" width="160" />
+        <el-table-column prop="orderNo" label="关联订单号" width="160" />
+        <el-table-column prop="customerName" label="客户" min-width="120" show-overflow-tooltip />
+        <el-table-column label="金额（元）" width="110" align="right">
+          <template #default="{ row }">
+            <span class="num" :class="Number(row.amount) === Number(matchTxn?.amount) ? 'amount-hit' : ''">
+              {{ fmtMoney(row.amount) }}
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column label="产品专户" min-width="150" show-overflow-tooltip>
+          <template #default="{ row }">
+            {{ row.channelBankName || '—' }}
+            <span v-if="row.channelAccountNo" class="bank-no">（尾号 {{ row.channelAccountNo.slice(-4) }}）</span>
+          </template>
+        </el-table-column>
+      </el-table>
+      <div v-if="candidates.length === 0" class="match-empty">暂无「已划出」待确认的返款单</div>
+      <div class="flow-tip">
+        仅可选择「已划出」状态的返款单，金额须与流水一致；选中即确认到账（单据/订单联动完成）。
+      </div>
+      <template #footer>
+        <el-button @click="matchDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="matchSaving" @click="confirmMatch">确认匹配</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -334,6 +645,42 @@ onMounted(load)
 .type-tab.redeem.active {
   background: #8b5cf6;
   border-color: #8b5cf6;
+}
+
+.type-tab.flow.active {
+  background: #17a45d;
+  border-color: #17a45d;
+}
+
+.flow-tip {
+  background: var(--info-bg);
+  color: var(--text-2);
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 11.5px;
+  margin: 4px 0 0;
+}
+
+.match-txn-info {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 12.5px;
+  color: var(--text-1);
+  margin-bottom: 10px;
+}
+
+.match-empty {
+  text-align: center;
+  color: var(--text-3);
+  font-size: 12.5px;
+  padding: 16px 0;
+}
+
+.amount-hit {
+  color: #17a45d;
+  font-weight: 600;
 }
 
 .filter-row {

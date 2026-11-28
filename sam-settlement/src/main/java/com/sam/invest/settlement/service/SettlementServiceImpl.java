@@ -8,6 +8,8 @@ import com.sam.invest.common.pojo.PageResult;
 import com.sam.invest.common.sequence.SerialService;
 import com.sam.invest.customer.dal.dataobject.CustomerFundAccountDO;
 import com.sam.invest.customer.dal.mysql.CustomerFundAccountMapper;
+import com.sam.invest.product.dal.dataobject.ProductDO;
+import com.sam.invest.product.service.ProductService;
 import com.sam.invest.settlement.channel.BankChannel;
 import com.sam.invest.settlement.channel.TransferInstruction;
 import com.sam.invest.settlement.channel.TransferResult;
@@ -15,6 +17,7 @@ import com.sam.invest.settlement.dal.dataobject.BillAggRow;
 import com.sam.invest.settlement.dal.dataobject.SettlementBillDO;
 import com.sam.invest.settlement.dal.mysql.SettlementBillMapper;
 import com.sam.invest.settlement.enums.ErrorCodeConstants;
+import com.sam.invest.settlement.service.BankTransactionService;
 import com.sam.invest.trade.dal.dataobject.TradeOrderDO;
 import com.sam.invest.trade.enums.OrderActionEnum;
 import com.sam.invest.trade.enums.OrderStatusEnum;
@@ -56,6 +59,8 @@ public class SettlementServiceImpl implements SettlementService {
     private final SettlementBillMapper billMapper;
     private final TradeOrderService tradeOrderService;
     private final CustomerFundAccountMapper fundAccountMapper;
+    private final ProductService productService;
+    private final BankTransactionService bankTransactionService;
     private final BankChannel bankChannel;
     private final SerialService serialService;
 
@@ -114,7 +119,8 @@ public class SettlementServiceImpl implements SettlementService {
         // 发起通道划款：失败时单据保持 PENDING，操作者可重试
         TransferResult result = bankChannel.transfer(new TransferInstruction(
                 bill.getBillNo(), bill.getCustomerId(), bill.getCustomerName(),
-                bill.getBankName(), bill.getBankAccountNo(), bill.getAmount()));
+                bill.getBankName(), bill.getBankAccountNo(), bill.getAmount(),
+                bill.getChannelAccountNo(), bill.getChannelAccountName()));
         if (!result.success()) {
             throw new ServiceException(400, "通道划款失败：" + result.message());
         }
@@ -130,6 +136,9 @@ public class SettlementServiceImpl implements SettlementService {
         if (billMapper.update(null, guard) == 0) {
             throw ErrorCodeConstants.BILL_STATUS_TRANSFER_INVALID.exception();
         }
+        // 划款回执落库为出金流水并自动匹配：命中即确认到账（单据 COMPLETED、订单联动 COMPLETED），
+        // 未命中（产品未配专户/金额不符）保持 UNMATCHED 转人工匹配；同事务内闭环
+        bankTransactionService.recordOutflow(bill, result.channelTxnNo(), bankChannel.name());
     }
 
     @Override
@@ -171,6 +180,7 @@ public class SettlementServiceImpl implements SettlementService {
         bill.setCustomerName(order.getCustomerName());
         bill.setAmount(order.getAmount());
         fillBankInfo(bill, order.getCustomerId());
+        fillChannelAccount(bill, order.getProductId());
         bill.setStatus("PENDING");
         try {
             billMapper.insert(bill);
@@ -184,7 +194,7 @@ public class SettlementServiceImpl implements SettlementService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public SettlementBillDO createDividendBill(Long dividendDetailId, Long customerId, String customerName,
-                                               Long amount) {
+                                               Long productId, Long amount) {
         SettlementBillDO exists = billMapper.selectByDividendDetailId(dividendDetailId);
         if (exists != null) {
             return exists;
@@ -198,6 +208,7 @@ public class SettlementServiceImpl implements SettlementService {
         bill.setCustomerName(customerName);
         bill.setAmount(amount);
         fillBankInfo(bill, customerId);
+        fillChannelAccount(bill, productId);
         bill.setStatus("PENDING");
         try {
             billMapper.insert(bill);
@@ -270,8 +281,21 @@ public class SettlementServiceImpl implements SettlementService {
         bill.setCustomerName(order.getCustomerName());
         bill.setAmount(order.getAmount());
         fillBankInfo(bill, order.getCustomerId());
+        fillChannelAccount(bill, order.getProductId());
         bill.setStatus("PENDING");
         billMapper.insert(bill);
+    }
+
+    /**
+     * 产品侧账户：缴款单=募集户（应入账，缴款到账核对）；返款单=产品专户（出金，流水匹配键）。
+     * 产品未配置对应账户时留空，匹配转人工。
+     */
+    private void fillChannelAccount(SettlementBillDO bill, Long productId) {
+        ProductDO product = productService.getValidProduct(productId);
+        boolean purchase = bill.getBizType() != null && bill.getBizType() == BIZ_PURCHASE_BILL;
+        bill.setChannelBankName(purchase ? product.getRaiseBankName() : product.getProductBankName());
+        bill.setChannelAccountNo(purchase ? product.getRaiseBankAccountNo() : product.getProductBankAccountNo());
+        bill.setChannelAccountName(purchase ? product.getRaiseBankAccountName() : product.getProductBankAccountName());
     }
 
     /** 取客户第一张正常状态资金账户作为清算收付账户 */

@@ -28,6 +28,18 @@ export interface ProductRow {
   status: number // 0 正常 1 暂停申购 2 清算中
   remark?: string
   createTime: string
+  /** 募集账户（缴款入金）：开户行 */
+  raiseBankName?: string
+  /** 募集账户（缴款入金）：账号 */
+  raiseBankAccountNo?: string
+  /** 募集账户（缴款入金）：户名 */
+  raiseBankAccountName?: string
+  /** 产品专户（返款出金）：开户行 */
+  productBankName?: string
+  /** 产品专户（返款出金）：账号 */
+  productBankAccountNo?: string
+  /** 产品专户（返款出金）：户名 */
+  productBankAccountName?: string
   navHistory?: NavPoint[]
 }
 
@@ -59,6 +71,18 @@ export interface ProductSave {
   feeManagement?: string
   estDate?: string
   remark?: string
+  /** 募集账户（缴款入金）：开户行 */
+  raiseBankName?: string
+  /** 募集账户（缴款入金）：账号 */
+  raiseBankAccountNo?: string
+  /** 募集账户（缴款入金）：户名 */
+  raiseBankAccountName?: string
+  /** 产品专户（返款出金）：开户行 */
+  productBankName?: string
+  /** 产品专户（返款出金）：账号 */
+  productBankAccountNo?: string
+  /** 产品专户（返款出金）：户名 */
+  productBankAccountName?: string
 }
 
 export function createProduct(data: ProductSave) {

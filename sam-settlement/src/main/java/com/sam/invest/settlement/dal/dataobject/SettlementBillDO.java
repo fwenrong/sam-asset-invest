@@ -44,6 +44,15 @@ public class SettlementBillDO extends BaseDO {
     private String bankName;
     private String bankAccountNo;
 
+    /** 产品侧开户行（缴款=募集户；返款=产品专户） */
+    private String channelBankName;
+
+    /** 产品侧账户账号（流水匹配键） */
+    private String channelAccountNo;
+
+    /** 产品侧账户户名 */
+    private String channelAccountName;
+
     /** 状态：PENDING/ARRIVED/TRANSFERRED/COMPLETED/CANCELLED */
     private String status;
 

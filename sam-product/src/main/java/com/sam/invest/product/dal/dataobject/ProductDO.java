@@ -62,4 +62,22 @@ public class ProductDO extends BaseDO {
     private Integer status;
 
     private String remark;
+
+    /** 募集账户开户行（缴款入金，资金清算确认缴款到账用） */
+    private String raiseBankName;
+
+    /** 募集账户账号 */
+    private String raiseBankAccountNo;
+
+    /** 募集账户户名 */
+    private String raiseBankAccountName;
+
+    /** 产品专户开户行（返款出金） */
+    private String productBankName;
+
+    /** 产品专户账号 */
+    private String productBankAccountNo;
+
+    /** 产品专户户名 */
+    private String productBankAccountName;
 }

@@ -50,4 +50,28 @@ public class ProductSaveReqVO {
 
     private LocalDate estDate;
     private String remark;
+
+    /** 募集账户开户行（缴款入金） */
+    @Size(max = 50, message = "募集账户开户行最长 50 字符")
+    private String raiseBankName;
+
+    /** 募集账户账号 */
+    @Size(max = 40, message = "募集账户账号最长 40 字符")
+    private String raiseBankAccountNo;
+
+    /** 募集账户户名 */
+    @Size(max = 100, message = "募集账户户名最长 100 字符")
+    private String raiseBankAccountName;
+
+    /** 产品专户开户行（返款出金） */
+    @Size(max = 50, message = "产品专户开户行最长 50 字符")
+    private String productBankName;
+
+    /** 产品专户账号 */
+    @Size(max = 40, message = "产品专户账号最长 40 字符")
+    private String productBankAccountNo;
+
+    /** 产品专户户名 */
+    @Size(max = 100, message = "产品专户户名最长 100 字符")
+    private String productBankAccountName;
 }

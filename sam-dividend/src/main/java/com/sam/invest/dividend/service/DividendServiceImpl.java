@@ -131,7 +131,7 @@ public class DividendServiceImpl implements DividendService {
             if (plan.getMethod() == METHOD_CASH) {
                 // 现金分红：生成返款单走清算（uk_div_detail 兜底并发）
                 settlementService.createDividendBill(detail.getId(), detail.getCustomerId(),
-                        detail.getCustomerName(), detail.getDividendAmount());
+                        detail.getCustomerName(), plan.getProductId(), detail.getDividendAmount());
             } else {
                 // 红利再投：按除息净值折算份额，写 TA 确认 + 台账（行锁内）+ 持仓
                 taService.reinvestForDividend(plan.getId(), plan.getPlanNo(), detail.getCustomerId(),

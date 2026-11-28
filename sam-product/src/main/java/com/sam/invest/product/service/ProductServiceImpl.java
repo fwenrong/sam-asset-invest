@@ -187,6 +187,12 @@ public class ProductServiceImpl implements ProductService {
         product.setFeeManagement(reqVO.getFeeManagement());
         product.setEstDate(reqVO.getEstDate());
         product.setRemark(reqVO.getRemark() == null ? product.getRemark() : reqVO.getRemark());
+        product.setRaiseBankName(reqVO.getRaiseBankName());
+        product.setRaiseBankAccountNo(reqVO.getRaiseBankAccountNo());
+        product.setRaiseBankAccountName(reqVO.getRaiseBankAccountName());
+        product.setProductBankName(reqVO.getProductBankName());
+        product.setProductBankAccountNo(reqVO.getProductBankAccountNo());
+        product.setProductBankAccountName(reqVO.getProductBankAccountName());
     }
 
     private ProductRespVO toRespVO(ProductDO product) {
@@ -210,6 +216,12 @@ public class ProductServiceImpl implements ProductService {
         vo.setStatus(product.getStatus());
         vo.setRemark(product.getRemark());
         vo.setCreateTime(product.getCreateTime());
+        vo.setRaiseBankName(product.getRaiseBankName());
+        vo.setRaiseBankAccountNo(product.getRaiseBankAccountNo());
+        vo.setRaiseBankAccountName(product.getRaiseBankAccountName());
+        vo.setProductBankName(product.getProductBankName());
+        vo.setProductBankAccountNo(product.getProductBankAccountNo());
+        vo.setProductBankAccountName(product.getProductBankAccountName());
         return vo;
     }
 }

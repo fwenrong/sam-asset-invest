@@ -13,12 +13,69 @@ export interface SettlementBill {
   amount: string
   bankName?: string
   bankAccountNo?: string
+  /** 产品侧开户行（缴款=募集户；返款=产品专户） */
+  channelBankName?: string
+  /** 产品侧账户账号（流水匹配键） */
+  channelAccountNo?: string
+  /** 产品侧账户户名 */
+  channelAccountName?: string
   status: string // PENDING/ARRIVED/TRANSFERRED/COMPLETED/CANCELLED
   channelName?: string
   channelTxnNo?: string
   confirmTime?: string
   remark?: string
   createTime: string
+}
+
+/* ---------- 银行流水 ---------- */
+
+export interface FlowRow {
+  id: string
+  txnNo: string
+  direction: number // 0 入金 1 出金
+  /** 金额（分） */
+  amount: string
+  accountNo?: string
+  counterAccountNo?: string
+  counterAccountName?: string
+  productId?: string
+  summary?: string
+  txnTime: string
+  channel: string
+  status: string // UNMATCHED / MATCHED
+  billId?: string
+  matchedTime?: string
+  createTime: string
+}
+
+export function getFlowPage(params: {
+  pageNo: number
+  pageSize: number
+  direction?: number
+  status?: string
+  keyword?: string
+}) {
+  return request.get('/settlement/flow/page', { params }) as Promise<{ total: number; list: FlowRow[] }>
+}
+
+export interface FlowCreate {
+  txnNo: string
+  direction: number
+  /** 金额（分），页面输入元后经 yuanToFen 转换 */
+  amount: number
+  accountNo?: string
+  counterAccountNo?: string
+  counterAccountName?: string
+  productId?: string
+  summary?: string
+}
+
+export function createFlow(data: FlowCreate) {
+  return request.post('/settlement/flow/create', data) as Promise<string>
+}
+
+export function matchFlow(txnId: string, billId: string) {
+  return request.post('/settlement/flow/match', { txnId, billId })
 }
 
 export function getBillPage(params: {

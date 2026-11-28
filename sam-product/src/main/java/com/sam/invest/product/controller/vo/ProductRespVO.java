@@ -33,6 +33,19 @@ public class ProductRespVO {
     private String remark;
     private LocalDateTime createTime;
 
+    /** 募集账户（缴款入金）：开户行 */
+    private String raiseBankName;
+    /** 募集账户（缴款入金）：账号 */
+    private String raiseBankAccountNo;
+    /** 募集账户（缴款入金）：户名 */
+    private String raiseBankAccountName;
+    /** 产品专户（返款出金）：开户行 */
+    private String productBankName;
+    /** 产品专户（返款出金）：账号 */
+    private String productBankAccountNo;
+    /** 产品专户（返款出金）：户名 */
+    private String productBankAccountName;
+
     private List<NavPoint> navHistory;
 
     @Data

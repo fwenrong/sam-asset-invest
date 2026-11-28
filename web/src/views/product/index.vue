@@ -139,6 +139,12 @@ const form = reactive<ProductSave>({
   feeManagement: '0.0120',
   estDate: '',
   remark: '',
+  raiseBankName: '',
+  raiseBankAccountNo: '',
+  raiseBankAccountName: '',
+  productBankName: '',
+  productBankAccountNo: '',
+  productBankAccountName: '',
 })
 
 const rules = {
@@ -165,6 +171,12 @@ function openCreate() {
     custodian: '',
     estDate: '',
     remark: '',
+    raiseBankName: '',
+    raiseBankAccountNo: '',
+    raiseBankAccountName: '',
+    productBankName: '',
+    productBankAccountNo: '',
+    productBankAccountName: '',
   })
   Object.assign(feeForm, { feePurchase: 0.015, feeRedeem: 0.005, feeManagement: 0.012 })
   dialogVisible.value = true
@@ -183,6 +195,12 @@ function openEdit(row: ProductRow) {
     custodian: row.custodian,
     estDate: row.estDate,
     remark: row.remark,
+    raiseBankName: row.raiseBankName || '',
+    raiseBankAccountNo: row.raiseBankAccountNo || '',
+    raiseBankAccountName: row.raiseBankAccountName || '',
+    productBankName: row.productBankName || '',
+    productBankAccountNo: row.productBankAccountNo || '',
+    productBankAccountName: row.productBankAccountName || '',
   })
   Object.assign(feeForm, {
     feePurchase: Number(row.feePurchase),
@@ -451,6 +469,22 @@ onMounted(() => {
             <el-descriptions-item label="规模">{{ fmtMoney(detail.scale) }}</el-descriptions-item>
           </el-descriptions>
 
+          <div class="section-title">银行账户（资金清算收付）</div>
+          <el-descriptions :column="1" border size="small">
+            <el-descriptions-item label="募集账户">
+              {{ detail.raiseBankName || '—' }}
+              <span v-if="detail.raiseBankAccountNo" class="bank-no">
+                {{ detail.raiseBankAccountNo }}（{{ detail.raiseBankAccountName || '—' }}）
+              </span>
+            </el-descriptions-item>
+            <el-descriptions-item label="产品专户">
+              {{ detail.productBankName || '—' }}
+              <span v-if="detail.productBankAccountNo" class="bank-no">
+                {{ detail.productBankAccountNo }}（{{ detail.productBankAccountName || '—' }}）
+              </span>
+            </el-descriptions-item>
+          </el-descriptions>
+
           <div class="section-title">分红历史（{{ dividendPlans.length }}）</div>
           <el-table v-if="dividendPlans.length" :data="dividendPlans" size="small" border>
             <el-table-column prop="planNo" label="方案编号" width="130" />
@@ -522,6 +556,26 @@ onMounted(() => {
         </el-form-item>
         <el-form-item label="成立日期">
           <el-date-picker v-model="form.estDate" type="date" value-format="YYYY-MM-DD" style="width: 180px" />
+        </el-form-item>
+        <el-divider content-position="left">募集账户</el-divider>
+        <el-form-item label="开户行">
+          <el-input v-model="form.raiseBankName" maxlength="50" placeholder="如：工商银行上海分行（缴款入金）" />
+        </el-form-item>
+        <el-form-item label="账号">
+          <el-input v-model="form.raiseBankAccountNo" maxlength="40" placeholder="客户缴款入金的募集户账号" />
+        </el-form-item>
+        <el-form-item label="户名">
+          <el-input v-model="form.raiseBankAccountName" maxlength="100" placeholder="如：汇盈成长精选募集专户" />
+        </el-form-item>
+        <el-divider content-position="left">产品专户</el-divider>
+        <el-form-item label="开户行">
+          <el-input v-model="form.productBankName" maxlength="50" placeholder="如：工商银行上海分行（返款出金）" />
+        </el-form-item>
+        <el-form-item label="账号">
+          <el-input v-model="form.productBankAccountNo" maxlength="40" placeholder="返款划出的产品专户账号（流水匹配键）" />
+        </el-form-item>
+        <el-form-item label="户名">
+          <el-input v-model="form.productBankAccountName" maxlength="100" placeholder="如：汇盈成长精选产品专户" />
         </el-form-item>
       </el-form>
       <template #footer>
