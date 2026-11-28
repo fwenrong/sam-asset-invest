@@ -117,7 +117,18 @@ async function onLogout() {
           <div class="brand-name">汇盈通</div>
           <div class="brand-sub">投资交易管理系统</div>
         </div>
+        <button v-if="!sidebarCollapsed" class="collapse-btn" title="收起菜单" @click="toggleSidebar">
+          <el-icon :size="16"><Fold /></el-icon>
+        </button>
       </div>
+      <button
+        v-if="sidebarCollapsed"
+        class="collapse-btn collapsed-toggle"
+        title="展开菜单"
+        @click="toggleSidebar"
+      >
+        <el-icon :size="16"><Expand /></el-icon>
+      </button>
       <el-scrollbar>
         <el-menu
           :default-active="activePath"
@@ -143,12 +154,6 @@ async function onLogout() {
           </template>
         </el-menu>
       </el-scrollbar>
-      <div class="sidebar-footer">
-        <button class="collapse-btn" :title="sidebarCollapsed ? '展开菜单' : '收起菜单'" @click="toggleSidebar">
-          <el-icon :size="15"><Fold v-if="!sidebarCollapsed" /><Expand v-else /></el-icon>
-          <span v-if="!sidebarCollapsed">收起菜单</span>
-        </button>
-      </div>
     </aside>
 
     <div class="main-wrap">
@@ -215,7 +220,7 @@ async function onLogout() {
 }
 
 .sidebar.collapsed {
-  width: 64px;
+  width: 56px;
 }
 
 .sidebar.collapsed .brand {
@@ -223,33 +228,34 @@ async function onLogout() {
   padding: 16px 8px;
 }
 
-.sidebar-footer {
-  padding: 10px 12px;
-  border-top: 1px solid rgba(230, 236, 245, 0.08);
-}
-
-.sidebar.collapsed .sidebar-footer {
-  padding: 10px 8px;
-}
-
+/* 折叠切换：纯图标。展开态在品牌区右缘；收起态为 Logo 正下方同中线的独立图标 */
 .collapse-btn {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  border: 1px solid rgba(230, 236, 245, 0.14);
+  margin-left: auto;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
   background: transparent;
-  color: rgba(230, 236, 245, 0.65);
+  border: none;
+  color: rgba(230, 236, 245, 0.5);
   border-radius: 8px;
-  padding: 7px 0;
-  font-size: 12px;
   cursor: pointer;
 }
 
 .collapse-btn:hover {
-  background: rgba(46, 107, 255, 0.18);
+  background: rgba(46, 107, 255, 0.2);
   color: #fff;
+}
+
+/* 收起态：与 Logo（40px @ padding 8px）和菜单图标共享 28px 中线（导轨 56px） */
+.sidebar.collapsed .collapse-btn.collapsed-toggle {
+  margin: 4px auto 0;
+  width: 36px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .brand {
@@ -295,6 +301,22 @@ async function onLogout() {
   --el-menu-hover-bg-color: rgba(46, 107, 255, 0.18);
   --el-menu-active-color: #ffffff;
   --el-menu-hover-text-color: #ffffff;
+}
+
+/* 收起态导轨 56px：EP 收起宽度 = icon-width + base-level-padding×2（20+18×2），
+   图标中线 18+10=28px，与 Logo（40px @ 8px）和折叠按钮完全同中线 */
+.sidebar.collapsed .sidebar-menu {
+  --el-menu-icon-width: 20px;
+  --el-menu-base-level-padding: 18px;
+}
+
+/* 收起态：保留内嵌胶囊观感（左右 8px），但对称内边距使图标中线 = 导轨中线 28px */
+.sidebar.collapsed .sidebar-menu :deep(.el-menu-item),
+.sidebar.collapsed .sidebar-menu :deep(.el-sub-menu__title) {
+  margin: 2px 8px;
+  width: calc(100% - 16px);
+  padding-left: 10px;
+  padding-right: 10px;
 }
 
 .sidebar-menu :deep(.el-menu-item.is-active) {
