@@ -76,7 +76,7 @@ web/（前端，独立 npm 工程）
 5. **JDK 23+ 默认关闭隐式注解处理**——Lombok 必须显式 `<proc>full</proc>`（已在 BOM 配置）
 6. **Vite HMR 偶发模块图陈旧**（新增 export 后导航报 "does not provide an export"）——重启 dev server 清缓存；路由层已挂 `router.onError` 防静默中断
 7. **新库/新前缀首日**：`biz_serial` 行由取号时自动初始化；若手工清理过数据，需同步对齐号段（参照 V9），否则重放撞号
-8. **临时诊断端点** `GET /debug/db-state`（admin）返回实例身份/biz_serial/订单分布，排障用
+8. **DB 排查**：用数据库客户端直查（biz_serial / flyway_schema_history / 业务表）；敏感诊断逻辑不要以宽权限端点形式留在代码里
 
 ## 验证基线
 
