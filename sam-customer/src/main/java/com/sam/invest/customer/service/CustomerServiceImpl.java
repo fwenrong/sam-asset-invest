@@ -128,6 +128,7 @@ public class CustomerServiceImpl implements CustomerService {
         CustomerFundAccountDO account = new CustomerFundAccountDO();
         account.setCustomerId(customerId);
         account.setBankName(bank.getBankName());
+        account.setBankNo(bank.getBankNo());
         account.setBankAccountNo(bank.getBankAccountNo());
         account.setBankAccountName(StringUtils.hasText(bank.getBankAccountName()) ? bank.getBankAccountName() : reqVO.getName());
         // 修复：原 SerialNoGenerator.dateSerial(4) 传入常量导致账号恒为 0004，第二个建户即撞唯一键
@@ -175,6 +176,7 @@ public class CustomerServiceImpl implements CustomerService {
         vo.setId(account.getId());
         vo.setAccountNo(account.getAccountNo());
         vo.setBankName(account.getBankName());
+        vo.setBankNo(account.getBankNo());
         vo.setBankAccountNo(account.getBankAccountNo());
         vo.setBankAccountName(account.getBankAccountName());
         vo.setBalance(account.getBalance());

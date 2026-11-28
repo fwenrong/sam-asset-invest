@@ -32,6 +32,8 @@ public class CustomerRespVO {
         private Long id;
         private String accountNo;
         private String bankName;
+        /** 开户行联行号 */
+        private String bankNo;
         private String bankAccountNo;
         private String bankAccountName;
         /** 余额（分） */

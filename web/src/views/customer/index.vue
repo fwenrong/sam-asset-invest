@@ -15,6 +15,7 @@ import {
 import { getHoldingsByCustomer, type HoldingRow } from '@/api/holding'
 import { getOrderPage, type OrderRow } from '@/api/trade'
 import { fetchDictOptions, type DictDataRow } from '@/api/system'
+import BankSelect from '@/components/BankSelect.vue'
 import { fenToYuan } from '@/utils/money'
 
 const userStore = useUserStore()
@@ -118,7 +119,7 @@ const form = reactive<CustomerSave>({
   email: '',
   riskLevel: 'R2',
   remark: '',
-  bankAccount: { bankName: '', bankAccountNo: '', bankAccountName: '' },
+  bankAccount: { bankName: '', bankNo: '', bankAccountNo: '', bankAccountName: '' },
 })
 
 const rules = {
@@ -138,7 +139,7 @@ function openCreate() {
     email: '',
     riskLevel: 'R2',
     remark: '',
-    bankAccount: { bankName: '', bankAccountNo: '', bankAccountName: '' },
+    bankAccount: { bankName: '', bankNo: '', bankAccountNo: '', bankAccountName: '' },
   })
   dialogVisible.value = true
 }
@@ -155,7 +156,7 @@ function openEdit(row: CustomerRow) {
     email: row.email,
     riskLevel: row.riskLevel,
     remark: row.remark,
-    bankAccount: { bankName: '', bankAccountNo: '', bankAccountName: '' },
+    bankAccount: { bankName: '', bankNo: '', bankAccountNo: '', bankAccountName: '' },
   })
   dialogVisible.value = true
 }
@@ -398,15 +399,17 @@ onMounted(() => {
             <el-option v-for="o in dictRiskOptions" :key="o.value" :label="o.label" :value="o.value" />
           </el-select>
         </el-form-item>
-        <template v-if="!form.id">
-          <el-divider content-position="left">资金账户（可选）</el-divider>
-          <el-form-item label="开户行">
-            <el-input v-model="form.bankAccount!.bankName" placeholder="如：工商银行上海分行" />
-          </el-form-item>
-          <el-form-item label="银行账号">
-            <el-input v-model="form.bankAccount!.bankAccountNo" />
-          </el-form-item>
-        </template>
+        <el-divider content-position="left">资金账户</el-divider>
+        <el-form-item label="开户行">
+          <BankSelect
+            v-model:bank-no="form.bankAccount!.bankNo"
+            v-model:bank-name="form.bankAccount!.bankName"
+            head-placeholder="搜索总行，如：工商"
+          />
+        </el-form-item>
+        <el-form-item label="银行账号">
+          <el-input v-model="form.bankAccount!.bankAccountNo" placeholder="填写后保存将开立新资金账户（余额自 0 起）" />
+        </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="form.remark" type="textarea" :rows="2" />
         </el-form-item>

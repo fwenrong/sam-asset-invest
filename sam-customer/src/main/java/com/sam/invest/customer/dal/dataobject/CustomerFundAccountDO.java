@@ -20,6 +20,9 @@ public class CustomerFundAccountDO extends BaseDO {
 
     private String bankName;
 
+    /** 开户行联行号 */
+    private String bankNo;
+
     private String bankAccountNo;
 
     private String bankAccountName;
