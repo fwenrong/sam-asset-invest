@@ -1,0 +1,78 @@
+package com.sam.invest.dividend.controller;
+
+import cn.dev33.satoken.annotation.SaCheckPermission;
+import com.sam.invest.common.pojo.CommonResult;
+import com.sam.invest.common.pojo.PageResult;
+import com.sam.invest.dividend.dal.dataobject.DividendDetailDO;
+import com.sam.invest.dividend.dal.dataobject.DividendPlanDO;
+import com.sam.invest.dividend.service.DividendService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+@Tag(name = "分红管理")
+@RestController
+@RequestMapping("/dividend")
+@RequiredArgsConstructor
+public class DividendController {
+
+    private final DividendService dividendService;
+
+    @Operation(summary = "方案分页")
+    @SaCheckPermission("dividend:query")
+    @GetMapping("/plan/page")
+    public CommonResult<PageResult<DividendPlanDO>> getPlanPage(
+            @RequestParam(value = "status", required = false) String status,
+            @RequestParam(value = "keyword", required = false) String keyword,
+            @RequestParam(value = "productId", required = false) Long productId,
+            @RequestParam(value = "pageNo", defaultValue = "1") int pageNo,
+            @RequestParam(value = "pageSize", defaultValue = "10") int pageSize) {
+        return CommonResult.success(dividendService.getPlanPage(status, keyword, productId, pageNo, pageSize));
+    }
+
+    @Operation(summary = "方案明细")
+    @SaCheckPermission("dividend:query")
+    @GetMapping("/detail/list")
+    public CommonResult<List<DividendDetailDO>> getDetails(@RequestParam("planId") Long planId) {
+        return CommonResult.success(dividendService.getDetails(planId));
+    }
+
+    @Operation(summary = "新建方案（预案）")
+    @SaCheckPermission("dividend:save")
+    @PostMapping("/plan/create")
+    public CommonResult<DividendPlanDO> createPlan(@RequestBody DividendPlanDO plan) {
+        return CommonResult.success(dividendService.createPlan(plan));
+    }
+
+    @Operation(summary = "公告")
+    @SaCheckPermission("dividend:save")
+    @PostMapping("/plan/announce")
+    public CommonResult<Void> announce(@RequestParam("planId") Long planId) {
+        dividendService.announce(planId);
+        return CommonResult.success();
+    }
+
+    @Operation(summary = "生成明细")
+    @SaCheckPermission("dividend:save")
+    @PostMapping("/plan/generate")
+    public CommonResult<Void> generateDetails(@RequestParam("planId") Long planId) {
+        dividendService.generateDetails(planId);
+        return CommonResult.success();
+    }
+
+    @Operation(summary = "发放（现金生成返款单 / 再投份额登记）")
+    @SaCheckPermission("dividend:pay")
+    @PostMapping("/plan/pay")
+    public CommonResult<Void> pay(@RequestParam("planId") Long planId) {
+        dividendService.pay(planId);
+        return CommonResult.success();
+    }
+}

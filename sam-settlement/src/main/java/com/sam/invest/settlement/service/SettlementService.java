@@ -1,0 +1,41 @@
+package com.sam.invest.settlement.service;
+
+import com.sam.invest.common.pojo.PageResult;
+import com.sam.invest.settlement.dal.dataobject.SettlementBillDO;
+
+import java.util.Map;
+
+/**
+ * 资金清算服务。
+ */
+public interface SettlementService {
+
+    /**
+     * 为「待缴款」的申购订单补齐缴款单（幂等：已有缴款单的订单跳过）。
+     * 清算页加载时调用，使申购下单后的缴款单自动出现（MVP 无事件机制，采用惰性生成）。
+     *
+     * @return 本次新生成的缴款单数量
+     */
+    int ensurePurchaseBills();
+
+    /** 缴款到账确认：缴款单 PENDING → ARRIVED，联动申购订单 SUBMIT → PAID */
+    void confirmArrival(Long billId);
+
+    /** 返款执行划款：返款单 PENDING → TRANSFERRED */
+    void executeTransfer(Long billId);
+
+    /** 返款到账确认：返款单 TRANSFERRED → COMPLETED，联动赎回订单 CONFIRMED → COMPLETED */
+    void confirmPayoutArrival(Long billId);
+
+    /** 供 TA/分红模块调用：为已确认订单生成返款单（幂等） */
+    SettlementBillDO createRedeemBill(Long orderId, Long dividendDetailId);
+
+    /** 供分红模块调用：为现金分红明细生成返款单（幂等，按明细 ID 去重） */
+    SettlementBillDO createDividendBill(Long dividendDetailId, Long customerId, String customerName, java.math.BigDecimal amount);
+
+    /** 单据分页 */
+    PageResult<SettlementBillDO> getBillPage(Integer bizType, String status, String keyword, int pageNo, int pageSize);
+
+    /** 清算汇总 KPI：缴款/返款各状态金额与笔数 */
+    Map<String, Object> getSummary();
+}

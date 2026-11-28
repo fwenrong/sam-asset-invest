@@ -1,0 +1,86 @@
+/* 列表页通用布局：工具栏 + 表格卡片 + 状态 pill（对齐原型组件规范） */
+.toolbar {
+  padding: 14px 16px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.table {
+  margin-top: 16px;
+  padding: 16px;
+}
+
+:deep(.el-table) {
+  --el-table-header-text-color: var(--text-2);
+  --el-table-header-bg-color: var(--surface-2);
+  font-size: 12.5px;
+}
+
+:deep(.el-table .el-table__row) {
+  cursor: pointer;
+}
+
+/* 状态 pill：圆点 + 文字 + 语义浅底 */
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.status-pill .dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.status-pill.ok {
+  background: var(--down-bg);
+  color: var(--down);
+}
+.status-pill.ok .dot {
+  background: var(--down);
+}
+
+.status-pill.frozen,
+.status-pill.warn {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.status-pill.frozen .dot,
+.status-pill.warn .dot {
+  background: var(--warn);
+}
+
+.status-pill.info {
+  background: var(--info-bg);
+  color: var(--info);
+}
+.status-pill.info .dot {
+  background: var(--info);
+}
+
+/* 业务 tag：申购蓝 / 赎回紫 / 再投灰 */
+.biz-tag {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.biz-tag.purchase {
+  background: var(--info-bg);
+  color: var(--info);
+}
+.biz-tag.redeem {
+  background: rgba(139, 92, 246, 0.1);
+  color: #8b5cf6;
+}
+.biz-tag.reinvest {
+  background: var(--neutral-bg);
+  color: var(--neutral);
+}

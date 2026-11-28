@@ -1,0 +1,53 @@
+package com.sam.invest.product.controller.vo;
+
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
+import lombok.Data;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+
+@Data
+public class ProductSaveReqVO {
+
+    /** 更新时必填 */
+    private Long id;
+
+    @NotBlank(message = "产品代码不能为空")
+    @Pattern(regexp = "\\d{6}", message = "产品代码须为 6 位数字")
+    private String productCode;
+
+    @NotBlank(message = "产品名称不能为空")
+    @Size(max = 100, message = "产品名称最长 100 字符")
+    private String name;
+
+    private String shortName;
+
+    @NotNull(message = "产品类型不能为空")
+    private Integer type;
+
+    @Pattern(regexp = "R[1-5]", message = "风险等级须为 R1-R5")
+    private String riskLevel;
+
+    private String manager;
+    private String custodian;
+
+    @DecimalMin(value = "0", message = "申购费率不能为负")
+    @DecimalMax(value = "0.2", message = "申购费率上限 20%")
+    private BigDecimal feePurchase;
+
+    @DecimalMin(value = "0", message = "赎回费率不能为负")
+    @DecimalMax(value = "0.2", message = "赎回费率上限 20%")
+    private BigDecimal feeRedeem;
+
+    @DecimalMin(value = "0", message = "管理费率不能为负")
+    @DecimalMax(value = "0.1", message = "管理费率上限 10%")
+    private BigDecimal feeManagement;
+
+    private LocalDate estDate;
+    private String remark;
+}

@@ -1,0 +1,612 @@
+<script setup lang="ts">
+import { nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { useRoute } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import * as echarts from 'echarts'
+import { useUserStore } from '@/stores/user'
+import {
+  addNav,
+  createProduct,
+  getProductDetail,
+  getProductPage,
+  syncNav,
+  updateProduct,
+  updateProductStatus,
+  type ProductRow,
+  type ProductSave,
+} from '@/api/product'
+import { getPlanPage, type DividendPlan } from '@/api/dividend'
+
+const userStore = useUserStore()
+const route = useRoute()
+
+const TYPE_LABELS = ['股票型', '债券型', '混合型', '货币型', '指数型', 'QDII']
+const STATUS_LABELS = ['正常', '暂停申购', '清算中']
+const STATUS_CLASS = ['ok', 'warn', 'frozen']
+
+const loading = ref(false)
+const rows = ref<ProductRow[]>([])
+const total = ref(0)
+
+const query = reactive({
+  pageNo: 1,
+  pageSize: 10,
+  keyword: '',
+  type: undefined as number | undefined,
+  status: undefined as number | undefined,
+})
+
+async function load() {
+  loading.value = true
+  try {
+    const data = await getProductPage({ ...query })
+    rows.value = data.list
+    total.value = data.total
+  } finally {
+    loading.value = false
+  }
+}
+
+function fmtMoney(v?: string | number): string {
+  if (v === undefined || v === null) return '—'
+  return Number(v).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+}
+
+/* ---------- 详情抽屉 + 净值走势 ---------- */
+const drawerVisible = ref(false)
+const detailLoading = ref(false)
+const detail = ref<ProductRow | null>(null)
+const dividendPlans = ref<DividendPlan[]>([])
+let chart: echarts.ECharts | null = null
+
+async function openDetail(row: ProductRow) {
+  drawerVisible.value = true
+  detailLoading.value = true
+  try {
+    const [d, plans] = await Promise.all([
+      getProductDetail(row.id),
+      getPlanPage({ pageNo: 1, pageSize: 10, productId: row.id }),
+    ])
+    detail.value = d
+    dividendPlans.value = plans.list
+    await nextTick()
+    renderNavChart()
+  } finally {
+    detailLoading.value = false
+  }
+}
+
+function renderNavChart() {
+  const el = document.getElementById('nav-chart')
+  if (!el || !detail.value?.navHistory?.length) return
+  chart?.dispose()
+  chart = echarts.init(el)
+  const history = detail.value.navHistory
+  chart.setOption({
+    grid: { left: 44, right: 16, top: 24, bottom: 24 },
+    tooltip: { trigger: 'axis' },
+    xAxis: { type: 'category', data: history.map((p) => p.navDate), boundaryGap: false },
+    yAxis: { type: 'value', scale: true, axisLabel: { fontSize: 10 } },
+    series: [
+      {
+        name: '单位净值',
+        type: 'line',
+        smooth: true,
+        symbol: 'circle',
+        symbolSize: 5,
+        data: history.map((p) => Number(p.nav)),
+        lineStyle: { width: 2.5, color: '#2E6BFF' },
+        itemStyle: { color: '#2E6BFF' },
+        areaStyle: {
+          color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+            { offset: 0, color: 'rgba(46,107,255,0.25)' },
+            { offset: 1, color: 'rgba(46,107,255,0.02)' },
+          ]),
+        },
+      },
+      {
+        name: '累计净值',
+        type: 'line',
+        smooth: true,
+        symbol: 'none',
+        data: history.map((p) => Number(p.navAcc)),
+        lineStyle: { width: 1.5, type: 'dashed', color: '#E8A33D' },
+        itemStyle: { color: '#E8A33D' },
+      },
+    ],
+  })
+}
+
+onBeforeUnmount(() => chart?.dispose())
+
+/* ---------- 新增 / 编辑 ---------- */
+const dialogVisible = ref(false)
+const dialogTitle = ref('新增产品')
+const saving = ref(false)
+const formRef = ref()
+const form = reactive<ProductSave>({
+  productCode: '',
+  name: '',
+  shortName: '',
+  type: 2,
+  riskLevel: 'R2',
+  manager: '',
+  custodian: '',
+  feePurchase: '0.0150',
+  feeRedeem: '0.0050',
+  feeManagement: '0.0120',
+  estDate: '',
+  remark: '',
+})
+
+const rules = {
+  productCode: [
+    { required: true, message: '请输入产品代码', trigger: 'blur' },
+    { pattern: /^\d{6}$/, message: '产品代码须为 6 位数字', trigger: 'blur' },
+  ],
+  name: [{ required: true, message: '请输入产品名称', trigger: 'blur' }],
+}
+
+/** 费率用数字输入框，单独持有 number 类型 */
+const feeForm = reactive({ feePurchase: 0.015, feeRedeem: 0.005, feeManagement: 0.012 })
+
+function openCreate() {
+  dialogTitle.value = '新增产品'
+  Object.assign(form, {
+    id: undefined,
+    productCode: '',
+    name: '',
+    shortName: '',
+    type: 2,
+    riskLevel: 'R2',
+    manager: '',
+    custodian: '',
+    estDate: '',
+    remark: '',
+  })
+  Object.assign(feeForm, { feePurchase: 0.015, feeRedeem: 0.005, feeManagement: 0.012 })
+  dialogVisible.value = true
+}
+
+function openEdit(row: ProductRow) {
+  dialogTitle.value = '编辑产品'
+  Object.assign(form, {
+    id: row.id,
+    productCode: row.productCode,
+    name: row.name,
+    shortName: row.shortName,
+    type: row.type,
+    riskLevel: row.riskLevel,
+    manager: row.manager,
+    custodian: row.custodian,
+    estDate: row.estDate,
+    remark: row.remark,
+  })
+  Object.assign(feeForm, {
+    feePurchase: Number(row.feePurchase),
+    feeRedeem: Number(row.feeRedeem),
+    feeManagement: Number(row.feeManagement),
+  })
+  dialogVisible.value = true
+}
+
+async function save() {
+  await formRef.value?.validate()
+  saving.value = true
+  try {
+    const payload: ProductSave = {
+      ...form,
+      feePurchase: String(feeForm.feePurchase),
+      feeRedeem: String(feeForm.feeRedeem),
+      feeManagement: String(feeForm.feeManagement),
+    }
+    if (form.id) {
+      await updateProduct(payload)
+      ElMessage.success('产品已更新')
+    } else {
+      await createProduct(payload)
+      ElMessage.success('产品已创建')
+    }
+    dialogVisible.value = false
+    await load()
+  } finally {
+    saving.value = false
+  }
+}
+
+/* ---------- 暂停 / 恢复申购 ---------- */
+async function togglePurchase(row: ProductRow) {
+  const next = row.status === 0 ? 1 : 0
+  await ElMessageBox.confirm(
+    `确认${next === 1 ? '暂停' : '恢复'}「${row.shortName || row.name}」的申购？`,
+    '提示',
+    { type: 'warning' },
+  )
+  await updateProductStatus(row.id, next)
+  ElMessage.success(next === 1 ? '已暂停申购' : '已恢复申购')
+  await load()
+}
+
+/* ---------- 录入净值 ---------- */
+const navDialogVisible = ref(false)
+const navForm = reactive({
+  productId: '',
+  productName: '',
+  navDate: '',
+  nav: undefined as number | undefined,
+  navAcc: undefined as number | undefined,
+})
+const navSaving = ref(false)
+
+function openNavDialog(row: ProductRow) {
+  Object.assign(navForm, {
+    productId: row.id,
+    productName: row.shortName || row.name,
+    navDate: new Date().toISOString().slice(0, 10),
+    nav: undefined,
+    navAcc: undefined,
+  })
+  navDialogVisible.value = true
+}
+
+async function saveNav() {
+  if (!navForm.nav || navForm.nav <= 0) {
+    ElMessage.warning('请输入有效的单位净值')
+    return
+  }
+  navSaving.value = true
+  try {
+    await addNav({
+      productId: navForm.productId,
+      navDate: navForm.navDate,
+      nav: String(navForm.nav),
+      navAcc: navForm.navAcc ? String(navForm.navAcc) : undefined,
+    })
+    ElMessage.success('净值已录入')
+    navDialogVisible.value = false
+    await load()
+  } finally {
+    navSaving.value = false
+  }
+}
+
+/* ---------- 净值同步（数据源适配层） ---------- */
+const syncLoading = ref(false)
+async function onSyncNav() {
+  syncLoading.value = true
+  try {
+    const r = await syncNav()
+    if (r.synced > 0) {
+      ElMessage.success(`净值同步完成（${r.source} 源）：更新 ${r.synced} 条，无新数据 ${r.skipped} 条`)
+    } else {
+      ElMessage.info(`净值已是最新的（${r.source} 源）：${r.skipped} 个产品无新数据`)
+    }
+    await load()
+  } finally {
+    syncLoading.value = false
+  }
+}
+
+onMounted(() => {
+  if (route.query.keyword) {
+    query.keyword = route.query.keyword as string
+  }
+  load()
+})
+</script>
+
+<template>
+  <div>
+    <div class="toolbar card">
+      <el-input
+        v-model="query.keyword"
+        placeholder="产品名称 / 代码"
+        clearable
+        style="width: 240px"
+        @keyup.enter="load"
+      />
+      <el-select v-model="query.type" placeholder="产品类型" clearable style="width: 130px">
+        <el-option v-for="(label, i) in TYPE_LABELS" :key="i" :label="label" :value="i" />
+      </el-select>
+      <el-select v-model="query.status" placeholder="状态" clearable style="width: 120px">
+        <el-option v-for="(label, i) in STATUS_LABELS" :key="i" :label="label" :value="i" />
+      </el-select>
+      <el-button type="primary" @click="load">查询</el-button>
+      <el-button
+        v-if="userStore.hasPerm('product:nav')"
+        type="success"
+        plain
+        :loading="syncLoading"
+        @click="onSyncNav"
+      >
+        同步净值
+      </el-button>
+      <el-button v-if="userStore.hasPerm('product:save')" type="primary" plain @click="openCreate">
+        新增产品
+      </el-button>
+    </div>
+
+    <div class="table card">
+      <el-table v-loading="loading" :data="rows" stripe @row-click="openDetail">
+        <el-table-column prop="productCode" label="代码" width="80" />
+        <el-table-column label="产品名称" min-width="220" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span class="prod-name">{{ row.shortName || row.name }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="类型" width="90">
+          <template #default="{ row }">
+            <el-tag size="small" effect="plain">{{ TYPE_LABELS[row.type] }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="单位净值" width="110" align="right">
+          <template #default="{ row }">
+            <span class="num">{{ Number(row.nav).toFixed(4) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="日涨跌" width="100" align="right">
+          <template #default="{ row }">
+            <span class="num" :class="Number(row.navChangePct) >= 0 ? 'up' : 'down'">
+              <el-icon v-if="Number(row.navChangePct) >= 0" :size="11"><ArrowUp /></el-icon>
+              <el-icon v-else :size="11"><ArrowDown /></el-icon>
+              {{ Number(row.navChangePct).toFixed(2) }}%
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column label="规模（元）" width="150" align="right">
+          <template #default="{ row }">
+            <span class="num">{{ fmtMoney(row.scale) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="navDate" label="净值日期" width="110" />
+        <el-table-column label="状态" width="100">
+          <template #default="{ row }">
+            <span class="status-pill" :class="STATUS_CLASS[row.status]">
+              <span class="dot" />{{ STATUS_LABELS[row.status] }}
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="190" fixed="right">
+          <template #default="{ row }">
+            <el-button
+              v-if="userStore.hasPerm('product:nav')"
+              link
+              type="primary"
+              @click.stop="openNavDialog(row as ProductRow)"
+            >
+              录净值
+            </el-button>
+            <el-button
+              v-if="userStore.hasPerm('product:save')"
+              link
+              type="primary"
+              @click.stop="openEdit(row as ProductRow)"
+            >
+              编辑
+            </el-button>
+            <el-button
+              v-if="userStore.hasPerm('product:save') && (row as ProductRow).status !== 2"
+              link
+              :type="(row as ProductRow).status === 0 ? 'warning' : 'success'"
+              @click.stop="togglePurchase(row as ProductRow)"
+            >
+              {{ (row as ProductRow).status === 0 ? '暂停申购' : '恢复申购' }}
+            </el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <el-pagination
+        v-model:current-page="query.pageNo"
+        v-model:page-size="query.pageSize"
+        :total="total"
+        layout="total, prev, pager, next, sizes"
+        style="margin-top: 14px; justify-content: flex-end"
+        @change="load"
+      />
+    </div>
+
+    <!-- 详情抽屉 -->
+    <el-drawer v-model="drawerVisible" title="产品详情" size="520px">
+      <div v-loading="detailLoading">
+        <template v-if="detail">
+          <div class="detail-name">{{ detail.name }}</div>
+          <div class="detail-sub">
+            {{ detail.productCode }} · {{ TYPE_LABELS[detail.type] }} · {{ detail.riskLevel }} ·
+            <span class="status-pill" :class="STATUS_CLASS[detail.status]">
+              <span class="dot" />{{ STATUS_LABELS[detail.status] }}
+            </span>
+          </div>
+
+          <div class="nav-hero">
+            <div>
+              <div class="nav-hero-label">单位净值（{{ detail.navDate }}）</div>
+              <div class="nav-hero-value num">{{ Number(detail.nav).toFixed(4) }}</div>
+            </div>
+            <div>
+              <div class="nav-hero-label">日涨跌</div>
+              <div class="nav-hero-value num" :class="Number(detail.navChangePct) >= 0 ? 'up' : 'down'">
+                {{ Number(detail.navChangePct ?? 0).toFixed(2) }}%
+              </div>
+            </div>
+          </div>
+
+          <div class="section-title">净值走势</div>
+          <div id="nav-chart" style="width: 100%; height: 220px" />
+
+          <div class="section-title">费率</div>
+          <el-descriptions :column="3" border size="small">
+            <el-descriptions-item label="申购费率">{{ (Number(detail.feePurchase) * 100).toFixed(2) }}%</el-descriptions-item>
+            <el-descriptions-item label="赎回费率">{{ (Number(detail.feeRedeem) * 100).toFixed(2) }}%</el-descriptions-item>
+            <el-descriptions-item label="管理费率">{{ (Number(detail.feeManagement) * 100).toFixed(2) }}%</el-descriptions-item>
+          </el-descriptions>
+
+          <div class="section-title">基本信息</div>
+          <el-descriptions :column="2" border size="small">
+            <el-descriptions-item label="基金经理">{{ detail.manager || '—' }}</el-descriptions-item>
+            <el-descriptions-item label="托管人">{{ detail.custodian || '—' }}</el-descriptions-item>
+            <el-descriptions-item label="成立日期">{{ detail.estDate || '—' }}</el-descriptions-item>
+            <el-descriptions-item label="规模">{{ fmtMoney(detail.scale) }}</el-descriptions-item>
+          </el-descriptions>
+
+          <div class="section-title">分红历史（{{ dividendPlans.length }}）</div>
+          <el-table v-if="dividendPlans.length" :data="dividendPlans" size="small" border>
+            <el-table-column prop="planNo" label="方案编号" width="130" />
+            <el-table-column label="方式" width="90">
+              <template #default="{ row }">
+                <span class="biz-tag" :class="row.method === 0 ? 'purchase' : 'reinvest'">
+                  {{ row.method === 0 ? '现金分红' : '红利再投' }}
+                </span>
+              </template>
+            </el-table-column>
+            <el-table-column label="每份额分红" width="95" align="right">
+              <template #default="{ row }">
+                <span class="num">{{ Number(row.dividendPerUnit).toFixed(4) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="分红总额" width="110" align="right">
+              <template #default="{ row }">
+                <span class="num">{{ row.totalAmount ? Number(row.totalAmount).toLocaleString('zh-CN', { minimumFractionDigits: 2 }) : '—' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="状态" width="90">
+              <template #default="{ row }">
+                {{ { DRAFT: '预案', ANNOUNCED: '已公告', GENERATED: '明细已生成', PAID: '已发放' }[row.status as string] }}
+              </template>
+            </el-table-column>
+            <el-table-column prop="payDate" label="发放日" width="95" />
+          </el-table>
+          <el-empty v-else description="暂无分红记录" :image-size="48" />
+        </template>
+      </div>
+    </el-drawer>
+
+    <!-- 新增 / 编辑 -->
+    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="560px">
+      <el-form ref="formRef" :model="form" :rules="rules" label-width="100px">
+        <el-form-item label="产品代码" prop="productCode">
+          <el-input v-model="form.productCode" placeholder="6 位数字，如 910001" :disabled="!!form.id" />
+        </el-form-item>
+        <el-form-item label="产品全称" prop="name">
+          <el-input v-model="form.name" />
+        </el-form-item>
+        <el-form-item label="产品简称">
+          <el-input v-model="form.shortName" />
+        </el-form-item>
+        <el-form-item label="产品类型">
+          <el-select v-model="form.type" style="width: 180px">
+            <el-option v-for="(label, i) in TYPE_LABELS" :key="i" :label="label" :value="i" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="风险等级">
+          <el-select v-model="form.riskLevel" style="width: 120px">
+            <el-option v-for="r in ['R1', 'R2', 'R3', 'R4', 'R5']" :key="r" :label="r" :value="r" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="基金经理">
+          <el-input v-model="form.manager" />
+        </el-form-item>
+        <el-form-item label="托管人">
+          <el-input v-model="form.custodian" />
+        </el-form-item>
+        <el-form-item label="申购费率">
+          <el-input-number v-model="feeForm.feePurchase" :precision="4" :step="0.001" :min="0" :max="0.2" style="width: 160px" />
+        </el-form-item>
+        <el-form-item label="赎回费率">
+          <el-input-number v-model="feeForm.feeRedeem" :precision="4" :step="0.001" :min="0" :max="0.2" style="width: 160px" />
+        </el-form-item>
+        <el-form-item label="管理费率">
+          <el-input-number v-model="feeForm.feeManagement" :precision="4" :step="0.001" :min="0" :max="0.1" style="width: 160px" />
+        </el-form-item>
+        <el-form-item label="成立日期">
+          <el-date-picker v-model="form.estDate" type="date" value-format="YYYY-MM-DD" style="width: 180px" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="dialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="save">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 录入净值 -->
+    <el-dialog v-model="navDialogVisible" :title="`录入净值 · ${navForm.productName}`" width="420px">
+      <el-form label-width="90px">
+        <el-form-item label="净值日期">
+          <el-date-picker v-model="navForm.navDate" type="date" value-format="YYYY-MM-DD" style="width: 220px" />
+        </el-form-item>
+        <el-form-item label="单位净值">
+          <el-input-number v-model="navForm.nav" :precision="4" :step="0.0001" :min="0.0001" style="width: 220px" />
+        </el-form-item>
+        <el-form-item label="累计净值">
+          <el-input-number v-model="navForm.navAcc" :precision="4" :step="0.0001" :min="0.0001" style="width: 220px" />
+          <div class="nav-acc-tip">不填则默认等于单位净值</div>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="navDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="navSaving" @click="saveNav">提交</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<style scoped>
+@import '@/styles/list-page.css';
+
+.prod-name {
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+.detail-name {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.detail-sub {
+  font-size: 12px;
+  color: var(--text-3);
+  margin-top: 4px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.nav-hero {
+  margin-top: 14px;
+  display: flex;
+  gap: 40px;
+  padding: 14px 18px;
+  border-radius: var(--radius);
+  background: radial-gradient(120% 90% at 90% -20%, rgba(46, 107, 255, 0.25), transparent 55%),
+    linear-gradient(135deg, var(--ink-900), var(--ink-800));
+  color: #e6ecf5;
+}
+
+.nav-hero-label {
+  font-size: 11.5px;
+  color: rgba(230, 236, 245, 0.55);
+}
+
+.nav-hero-value {
+  font-size: 22px;
+  font-weight: 700;
+  margin-top: 4px;
+  color: #fff;
+}
+
+.section-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-1);
+  margin: 18px 0 8px;
+}
+
+.nav-acc-tip {
+  font-size: 11px;
+  color: var(--text-3);
+  width: 100%;
+  margin-top: 2px;
+}
+</style>

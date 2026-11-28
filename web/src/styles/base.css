@@ -1,0 +1,85 @@
+@import './tokens.css';
+
+/* Element Plus 主色对齐原型电光蓝 */
+:root {
+  --el-color-primary: var(--blue-600);
+  --el-color-primary-dark-2: var(--blue-700);
+  --el-color-primary-light-3: #5a8aff;
+  --el-color-primary-light-5: #86a9ff;
+  --el-color-primary-light-7: #b3c8ff;
+  --el-color-primary-light-8: #ccd9ff;
+  --el-color-primary-light-9: #e8eeff;
+  --el-border-radius-base: 8px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  font-family: var(--font-sans);
+  background: var(--bg);
+  color: var(--text-1);
+  font-size: 13px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* 数字统一等宽（表格金额/份额/净值可对齐） */
+.num {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* 盈亏红涨绿跌 + 符号双重表达 */
+.up {
+  color: var(--up);
+}
+.down {
+  color: var(--down);
+}
+
+/* 卡片 */
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-1);
+}
+
+.card-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+/* 页面标题 */
+.page-title {
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--text-1);
+  margin: 0;
+}
+
+/* 滚动条（对齐原型自定义样式） */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: rgba(8, 22, 39, 0.04);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--blue-600);
+  opacity: 0.85;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--blue-700);
+}

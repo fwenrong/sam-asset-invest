@@ -1,0 +1,432 @@
+<script setup lang="ts">
+import { onMounted, reactive, ref } from 'vue'
+import { useRoute } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { useUserStore } from '@/stores/user'
+import {
+  createCustomer,
+  getCustomerDetail,
+  getCustomerPage,
+  updateCustomer,
+  updateCustomerStatus,
+  type CustomerRow,
+  type CustomerSave,
+} from '@/api/customer'
+import { getHoldingsByCustomer, type HoldingRow } from '@/api/holding'
+import { getOrderPage, type OrderRow } from '@/api/trade'
+
+const userStore = useUserStore()
+const route = useRoute()
+
+const loading = ref(false)
+const rows = ref<CustomerRow[]>([])
+const total = ref(0)
+
+const query = reactive({
+  pageNo: 1,
+  pageSize: 10,
+  keyword: '',
+  type: undefined as number | undefined,
+  riskLevel: '' as string,
+  status: undefined as number | undefined,
+})
+
+const TYPE_LABELS = ['个人', '机构']
+const CERT_LABELS = ['身份证', '统一社会信用代码', '护照']
+
+async function load() {
+  loading.value = true
+  try {
+    const data = await getCustomerPage({
+      ...query,
+      riskLevel: query.riskLevel || undefined,
+    })
+    rows.value = data.list
+    total.value = data.total
+  } finally {
+    loading.value = false
+  }
+}
+
+/* ---------- 详情抽屉 ---------- */
+const drawerVisible = ref(false)
+const detailLoading = ref(false)
+const detail = ref<CustomerRow | null>(null)
+const holdings = ref<HoldingRow[]>([])
+const recentOrders = ref<OrderRow[]>([])
+
+async function openDetail(row: CustomerRow) {
+  drawerVisible.value = true
+  detailLoading.value = true
+  try {
+    detail.value = await getCustomerDetail(row.id)
+    const [h, o] = await Promise.all([
+      getHoldingsByCustomer(row.id),
+      getOrderPage({ pageNo: 1, pageSize: 5, customerId: row.id }),
+    ])
+    holdings.value = h
+    recentOrders.value = o.list
+  } finally {
+    detailLoading.value = false
+  }
+}
+
+/* ---------- 新增 / 编辑 ---------- */
+const dialogVisible = ref(false)
+const dialogTitle = ref('新增客户')
+const saving = ref(false)
+const formRef = ref()
+const form = reactive<CustomerSave>({
+  name: '',
+  type: 0,
+  certType: 0,
+  certNo: '',
+  mobile: '',
+  email: '',
+  riskLevel: 'R2',
+  remark: '',
+  bankAccount: { bankName: '', bankAccountNo: '', bankAccountName: '' },
+})
+
+const rules = {
+  name: [{ required: true, message: '请输入客户名称', trigger: 'blur' }],
+  certNo: [{ required: true, message: '请输入证件号码', trigger: 'blur' }],
+}
+
+function openCreate() {
+  dialogTitle.value = '新增客户'
+  Object.assign(form, {
+    id: undefined,
+    name: '',
+    type: 0,
+    certType: 0,
+    certNo: '',
+    mobile: '',
+    email: '',
+    riskLevel: 'R2',
+    remark: '',
+    bankAccount: { bankName: '', bankAccountNo: '', bankAccountName: '' },
+  })
+  dialogVisible.value = true
+}
+
+function openEdit(row: CustomerRow) {
+  dialogTitle.value = '编辑客户'
+  Object.assign(form, {
+    id: row.id,
+    name: row.name,
+    type: row.type,
+    certType: row.certType,
+    certNo: row.certNo,
+    mobile: row.mobile,
+    email: row.email,
+    riskLevel: row.riskLevel,
+    remark: row.remark,
+    bankAccount: { bankName: '', bankAccountNo: '', bankAccountName: '' },
+  })
+  dialogVisible.value = true
+}
+
+async function save() {
+  await formRef.value?.validate()
+  saving.value = true
+  try {
+    if (form.id) {
+      await updateCustomer(form)
+      ElMessage.success('客户已更新')
+    } else {
+      await createCustomer(form)
+      ElMessage.success('客户已创建')
+    }
+    dialogVisible.value = false
+    await load()
+  } finally {
+    saving.value = false
+  }
+}
+
+/* ---------- 冻结 / 解冻 ---------- */
+async function toggleStatus(row: CustomerRow) {
+  const next = row.status === 0 ? 1 : 0
+  await ElMessageBox.confirm(
+    `确认${next === 1 ? '冻结' : '解冻'}客户「${row.name}」？${next === 1 ? '冻结后将同步冻结其资金账户，且不可发起新交易。' : ''}`,
+    '提示',
+    { type: 'warning' },
+  )
+  await updateCustomerStatus(row.id, next)
+  ElMessage.success(next === 1 ? '已冻结' : '已解冻')
+  await load()
+}
+
+onMounted(() => {
+  // 顶栏全局搜索跳转带关键词
+  if (route.query.keyword) {
+    query.keyword = route.query.keyword as string
+  }
+  load()
+})
+</script>
+
+<template>
+  <div>
+    <div class="toolbar card">
+      <el-input
+        v-model="query.keyword"
+        placeholder="客户名称 / 编号 / 证件号"
+        clearable
+        style="width: 240px"
+        @keyup.enter="load"
+      />
+      <el-select v-model="query.type" placeholder="客户类型" clearable style="width: 120px">
+        <el-option label="个人" :value="0" />
+        <el-option label="机构" :value="1" />
+      </el-select>
+      <el-select v-model="query.riskLevel" placeholder="风险等级" clearable style="width: 120px">
+        <el-option v-for="r in ['R1', 'R2', 'R3', 'R4', 'R5']" :key="r" :label="r" :value="r" />
+      </el-select>
+      <el-select v-model="query.status" placeholder="状态" clearable style="width: 110px">
+        <el-option label="正常" :value="0" />
+        <el-option label="冻结" :value="1" />
+      </el-select>
+      <el-button type="primary" @click="load">查询</el-button>
+      <el-button v-if="userStore.hasPerm('customer:save')" type="primary" plain @click="openCreate">
+        新增客户
+      </el-button>
+    </div>
+
+    <div class="table card">
+      <el-table v-loading="loading" :data="rows" stripe @row-click="openDetail">
+        <el-table-column prop="customerNo" label="客户编号" width="130" />
+        <el-table-column prop="name" label="客户名称" min-width="200" show-overflow-tooltip />
+        <el-table-column label="类型" width="80">
+          <template #default="{ row }">
+            <el-tag :type="row.type === 1 ? 'warning' : 'info'" size="small" effect="plain">
+              {{ TYPE_LABELS[row.type] }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="certNo" label="证件号码" width="190" show-overflow-tooltip />
+        <el-table-column prop="mobile" label="手机号" width="130" />
+        <el-table-column label="风险等级" width="90" align="center">
+          <template #default="{ row }">
+            <span class="risk">{{ row.riskLevel }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="状态" width="90">
+          <template #default="{ row }">
+            <span class="status-pill" :class="row.status === 0 ? 'ok' : 'frozen'">
+              <span class="dot" />{{ row.status === 0 ? '正常' : '冻结' }}
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="createTime" label="创建时间" width="170" />
+        <el-table-column label="操作" width="150" fixed="right">
+          <template #default="{ row }">
+            <el-button
+              v-if="userStore.hasPerm('customer:save')"
+              link
+              type="primary"
+              @click.stop="openEdit(row as CustomerRow)"
+            >
+              编辑
+            </el-button>
+            <el-button
+              v-if="userStore.hasPerm('customer:save')"
+              link
+              :type="(row as CustomerRow).status === 0 ? 'danger' : 'success'"
+              @click.stop="toggleStatus(row as CustomerRow)"
+            >
+              {{ (row as CustomerRow).status === 0 ? '冻结' : '解冻' }}
+            </el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <el-pagination
+        v-model:current-page="query.pageNo"
+        v-model:page-size="query.pageSize"
+        :total="total"
+        layout="total, prev, pager, next, sizes"
+        style="margin-top: 14px; justify-content: flex-end"
+        @change="load"
+      />
+    </div>
+
+    <!-- 详情抽屉 -->
+    <el-drawer v-model="drawerVisible" title="客户详情" size="520px">
+      <div v-loading="detailLoading">
+        <template v-if="detail">
+          <div class="detail-head">
+            <el-avatar :size="44" class="detail-avatar">{{ detail.name.slice(0, 1) }}</el-avatar>
+            <div>
+              <div class="detail-name">
+                {{ detail.name }}
+                <span class="status-pill" :class="detail.status === 0 ? 'ok' : 'frozen'">
+                  <span class="dot" />{{ detail.status === 0 ? '正常' : '冻结' }}
+                </span>
+              </div>
+              <div class="detail-sub">{{ detail.customerNo }} · {{ TYPE_LABELS[detail.type] }} · {{ detail.riskLevel }}</div>
+            </div>
+          </div>
+
+          <el-descriptions :column="2" border size="small" style="margin-top: 14px">
+            <el-descriptions-item label="证件类型">{{ CERT_LABELS[detail.certType] }}</el-descriptions-item>
+            <el-descriptions-item label="证件号码">{{ detail.certNo }}</el-descriptions-item>
+            <el-descriptions-item label="手机号">{{ detail.mobile || '—' }}</el-descriptions-item>
+            <el-descriptions-item label="邮箱">{{ detail.email || '—' }}</el-descriptions-item>
+          </el-descriptions>
+
+          <div class="section-title">资金账户（{{ detail.fundAccounts?.length || 0 }}）</div>
+          <el-table :data="detail.fundAccounts || []" size="small" border>
+            <el-table-column prop="accountNo" label="账户编号" width="120" />
+            <el-table-column prop="bankName" label="开户行" min-width="120" />
+            <el-table-column prop="bankAccountNo" label="银行账号" width="150" show-overflow-tooltip />
+            <el-table-column label="余额" width="120" align="right">
+              <template #default="{ row }">
+                <span class="num">{{ Number(row.balance).toLocaleString('zh-CN', { minimumFractionDigits: 2 }) }}</span>
+              </template>
+            </el-table-column>
+          </el-table>
+
+          <div class="section-title">持仓（{{ holdings.length }}）</div>
+          <el-table v-if="holdings.length" :data="holdings" size="small" border>
+            <el-table-column prop="productCode" label="代码" width="70" />
+            <el-table-column prop="productName" label="产品" min-width="140" show-overflow-tooltip />
+            <el-table-column label="份额" width="90" align="right">
+              <template #default="{ row }">
+                <span class="num">{{ Number(row.shares).toFixed(2) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="市值" width="110" align="right">
+              <template #default="{ row }">
+                <span class="num">{{ Number(row.marketValue).toLocaleString('zh-CN', { minimumFractionDigits: 2 }) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="浮盈" width="90" align="right">
+              <template #default="{ row }">
+                <span class="num" :class="Number(row.profit) >= 0 ? 'up' : 'down'">
+                  {{ Number(row.profit) >= 0 ? '+' : '' }}{{ Number(row.profit).toFixed(2) }}
+                </span>
+              </template>
+            </el-table-column>
+          </el-table>
+          <el-empty v-else description="暂无持仓" :image-size="48" />
+
+          <div class="section-title">近期交易（{{ recentOrders.length }}）</div>
+          <el-table v-if="recentOrders.length" :data="recentOrders" size="small" border>
+            <el-table-column prop="orderNo" label="订单号" width="140" />
+            <el-table-column label="类型" width="64">
+              <template #default="{ row }">
+                <span class="biz-tag" :class="row.bizType === 0 ? 'purchase' : 'redeem'">
+                  {{ row.bizType === 0 ? '申购' : '赎回' }}
+                </span>
+              </template>
+            </el-table-column>
+            <el-table-column label="金额" width="100" align="right">
+              <template #default="{ row }">
+                <span class="num">{{ Number(row.amount).toLocaleString('zh-CN', { minimumFractionDigits: 2 }) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="statusLabel" label="状态" width="80" />
+            <el-table-column prop="applyDate" label="申请日" width="95" />
+          </el-table>
+          <el-empty v-else description="暂无交易记录" :image-size="48" />
+        </template>
+      </div>
+    </el-drawer>
+
+    <!-- 新增 / 编辑 -->
+    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="560px">
+      <el-form ref="formRef" :model="form" :rules="rules" label-width="100px">
+        <el-form-item label="客户名称" prop="name">
+          <el-input v-model="form.name" placeholder="个人姓名或机构全称" />
+        </el-form-item>
+        <el-form-item label="客户类型">
+          <el-radio-group v-model="form.type">
+            <el-radio :value="0">个人</el-radio>
+            <el-radio :value="1">机构</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="证件类型">
+          <el-select v-model="form.certType" style="width: 200px">
+            <el-option label="身份证" :value="0" />
+            <el-option label="统一社会信用代码" :value="1" />
+            <el-option label="护照" :value="2" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="证件号码" prop="certNo">
+          <el-input v-model="form.certNo" />
+        </el-form-item>
+        <el-form-item label="手机号">
+          <el-input v-model="form.mobile" />
+        </el-form-item>
+        <el-form-item label="邮箱">
+          <el-input v-model="form.email" />
+        </el-form-item>
+        <el-form-item label="风险等级">
+          <el-select v-model="form.riskLevel" style="width: 120px">
+            <el-option v-for="r in ['R1', 'R2', 'R3', 'R4', 'R5']" :key="r" :label="r" :value="r" />
+          </el-select>
+        </el-form-item>
+        <template v-if="!form.id">
+          <el-divider content-position="left">资金账户（可选）</el-divider>
+          <el-form-item label="开户行">
+            <el-input v-model="form.bankAccount!.bankName" placeholder="如：工商银行上海分行" />
+          </el-form-item>
+          <el-form-item label="银行账号">
+            <el-input v-model="form.bankAccount!.bankAccountNo" />
+          </el-form-item>
+        </template>
+        <el-form-item label="备注">
+          <el-input v-model="form.remark" type="textarea" :rows="2" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="dialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="save">保存</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<style scoped>
+@import '@/styles/list-page.css';
+
+.risk {
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+.detail-head {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.detail-avatar {
+  background: linear-gradient(135deg, var(--blue-600), var(--blue-700));
+  color: #fff;
+  font-size: 18px;
+}
+
+.detail-name {
+  font-size: 16px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.detail-sub {
+  font-size: 12px;
+  color: var(--text-3);
+  margin-top: 2px;
+}
+
+.section-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-1);
+  margin: 18px 0 8px;
+}
+</style>

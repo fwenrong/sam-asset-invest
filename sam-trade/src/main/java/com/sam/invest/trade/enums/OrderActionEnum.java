@@ -1,0 +1,36 @@
+package com.sam.invest.trade.enums;
+
+import lombok.Getter;
+
+/**
+ * 订单动作：谁可以触发哪次状态转移（模块间通过 service 调用，动作集中在此定义）。
+ */
+@Getter
+public enum OrderActionEnum {
+
+    /** 提交订单（下单） */
+    SUBMIT("submit", "下单"),
+
+    /** 缴款到账确认（清算模块 M3 调用，申购 SUBMIT → PAID） */
+    PAY_CONFIRM("pay_confirm", "缴款到账"),
+
+    /** 份额确认（TA 模块 M4 调用，申购 PAID → CONFIRMED / 赎回 SUBMIT → CONFIRMED） */
+    SHARE_CONFIRM("share_confirm", "份额确认"),
+
+    /** 份额登记（TA 模块 M4 调用，申购 CONFIRMED → REGISTERED） */
+    REGISTER("register", "份额登记"),
+
+    /** 返款到账（清算模块 M3 调用，赎回 CONFIRMED → COMPLETED） */
+    PAYOUT_DONE("payout_done", "返款完成"),
+
+    /** 撤单（交易岗，非终态 → CANCELLED） */
+    CANCEL("cancel", "撤单");
+
+    private final String code;
+    private final String label;
+
+    OrderActionEnum(String code, String label) {
+        this.code = code;
+        this.label = label;
+    }
+}

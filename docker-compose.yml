@@ -1,0 +1,38 @@
+# 一键启动：MySQL 8.4 + SAM 后端
+#   docker compose up -d
+#   后端: http://127.0.0.1:48080/swagger-ui/index.html
+#   前端: cd web && npm install && npm run dev -- --port 5175
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: sam-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: sam_dev_only
+      MYSQL_DATABASE: sam_invest
+      TZ: Asia/Shanghai
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_0900_ai_ci
+    ports:
+      - "3306:3306"
+    volumes:
+      - sam-mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-psam_dev_only"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  backend:
+    build: .
+    container_name: sam-backend
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      SAM_DB_URL: jdbc:mysql://mysql:3306/sam_invest?characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true&createDatabaseIfNotExist=true
+      SAM_DB_USERNAME: root
+      SAM_DB_PASSWORD: sam_dev_only
+    ports:
+      - "48080:48080"
+
+volumes:
+  sam-mysql-data:

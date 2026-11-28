@@ -1,0 +1,207 @@
+<script setup lang="ts">
+import { onMounted, reactive, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import request from '@/api/request'
+import { useUserStore } from '@/stores/user'
+
+const userStore = useUserStore()
+
+interface UserRow {
+  id: string
+  username: string
+  nickname: string
+  mobile?: string
+  email?: string
+  status: number
+  createTime: string
+  roleIds: string[]
+}
+
+const loading = ref(false)
+const rows = ref<UserRow[]>([])
+const total = ref(0)
+const roles = ref<{ id: string; name: string }[]>([])
+
+const query = reactive({ pageNo: 1, pageSize: 10, keyword: '', status: undefined as number | undefined })
+
+const dialogVisible = ref(false)
+const dialogTitle = ref('新增用户')
+const form = reactive({
+  id: undefined as string | undefined,
+  username: '',
+  nickname: '',
+  mobile: '',
+  email: '',
+  roleIds: [] as string[],
+})
+
+async function load() {
+  loading.value = true
+  try {
+    const data = await request.get('/system/user/page', { params: query }) as any as {
+      total: number
+      list: UserRow[]
+    }
+    rows.value = data.list
+    total.value = data.total
+  } finally {
+    loading.value = false
+  }
+}
+
+async function loadRoles() {
+  roles.value = (await request.get('/system/role/list')) as any as { id: string; name: string }[]
+}
+
+function openCreate() {
+  dialogTitle.value = '新增用户'
+  Object.assign(form, { id: undefined, username: '', nickname: '', mobile: '', email: '', roleIds: [] })
+  dialogVisible.value = true
+}
+
+function openEdit(row: UserRow) {
+  dialogTitle.value = '编辑用户'
+  Object.assign(form, { ...row })
+  dialogVisible.value = true
+}
+
+async function save() {
+  if (form.id) {
+    await request.put('/system/user/update', form)
+  } else {
+    await request.post('/system/user/create', form)
+    ElMessage.info(`初始密码为 sam@2026，请提醒用户登录后修改`)
+  }
+  dialogVisible.value = false
+  await load()
+}
+
+async function toggleStatus(row: UserRow) {
+  const next = row.status === 0 ? 1 : 0
+  await ElMessageBox.confirm(`确认${next === 1 ? '停用' : '启用'}用户「${row.nickname}」？`, '提示', {
+    type: 'warning',
+  })
+  await request.put('/system/user/status', { id: row.id, status: next })
+  await load()
+}
+
+async function resetPwd(row: UserRow) {
+  const { value } = await ElMessageBox.prompt(`为「${row.nickname}」设置新密码（8-32 位）`, '重置密码', {
+    inputType: 'password',
+    inputValidator: (v: string) => (v && v.length >= 8 && v.length <= 32) || '长度需在 8-32 位之间',
+  })
+  await request.put('/system/user/reset-password', { id: row.id, password: value })
+  ElMessage.success('密码已重置')
+}
+
+onMounted(() => {
+  load()
+  loadRoles()
+})
+</script>
+
+<template>
+  <div class="page">
+    <div class="toolbar card">
+      <el-input
+        v-model="query.keyword"
+        placeholder="用户名 / 姓名"
+        clearable
+        style="width: 220px"
+        @keyup.enter="load"
+      />
+      <el-select v-model="query.status" placeholder="状态" clearable style="width: 120px">
+        <el-option label="启用" :value="0" />
+        <el-option label="停用" :value="1" />
+      </el-select>
+      <el-button type="primary" @click="load">查询</el-button>
+      <el-button v-if="userStore.hasPerm('system:user:save')" type="primary" plain @click="openCreate">
+        新增用户
+      </el-button>
+    </div>
+
+    <div class="table card">
+      <el-table v-loading="loading" :data="rows" stripe>
+        <el-table-column prop="username" label="账号" width="140" />
+        <el-table-column prop="nickname" label="姓名" width="140" />
+        <el-table-column prop="mobile" label="手机号" width="150" />
+        <el-table-column prop="email" label="邮箱" min-width="180" />
+        <el-table-column label="角色" width="160">
+          <template #default="{ row }">
+            {{ row.roleIds.map((id: string) => roles.find((r) => r.id === id)?.name || id).join('、') }}
+          </template>
+        </el-table-column>
+        <el-table-column label="状态" width="90">
+          <template #default="{ row }">
+            <el-tag :type="row.status === 0 ? 'success' : 'danger'" size="small">
+              {{ row.status === 0 ? '启用' : '停用' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="createTime" label="创建时间" width="170" />
+        <el-table-column label="操作" width="200" fixed="right">
+          <template #default="{ row }">
+            <el-button v-if="userStore.hasPerm('system:user:save')" link type="primary" @click="openEdit(row as UserRow)">
+              编辑
+            </el-button>
+            <el-button v-if="userStore.hasPerm('system:user:reset-pwd')" link type="warning" @click="resetPwd(row as UserRow)">
+              重置密码
+            </el-button>
+            <el-button v-if="userStore.hasPerm('system:user:save')" link :type="(row as UserRow).status === 0 ? 'danger' : 'success'" @click="toggleStatus(row as UserRow)">
+              {{ (row as UserRow).status === 0 ? '停用' : '启用' }}
+            </el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <el-pagination
+        v-model:current-page="query.pageNo"
+        v-model:page-size="query.pageSize"
+        :total="total"
+        layout="total, prev, pager, next, sizes"
+        style="margin-top: 14px; justify-content: flex-end"
+        @change="load"
+      />
+    </div>
+
+    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="480px">
+      <el-form :model="form" label-width="80px">
+        <el-form-item label="用户名" required>
+          <el-input v-model="form.username" :disabled="!!form.id" />
+        </el-form-item>
+        <el-form-item label="姓名" required>
+          <el-input v-model="form.nickname" />
+        </el-form-item>
+        <el-form-item label="手机号">
+          <el-input v-model="form.mobile" />
+        </el-form-item>
+        <el-form-item label="邮箱">
+          <el-input v-model="form.email" />
+        </el-form-item>
+        <el-form-item label="角色">
+          <el-select v-model="form.roleIds" multiple style="width: 100%">
+            <el-option v-for="r in roles" :key="r.id" :label="r.name" :value="r.id" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="dialogVisible = false">取消</el-button>
+        <el-button type="primary" @click="save">保存</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<style scoped>
+.toolbar {
+  padding: 14px 16px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.table {
+  margin-top: 16px;
+  padding: 16px;
+}
+</style>

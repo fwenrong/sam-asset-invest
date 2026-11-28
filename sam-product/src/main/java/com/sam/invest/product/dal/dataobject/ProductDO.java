@@ -1,0 +1,65 @@
+package com.sam.invest.product.dal.dataobject;
+
+import com.baomidou.mybatisplus.annotation.TableName;
+import com.sam.invest.common.pojo.BaseDO;
+import lombok.Data;
+import lombok.EqualsAndHashCode;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+
+/**
+ * 基金产品。
+ */
+@Data
+@EqualsAndHashCode(callSuper = true)
+@TableName("product")
+public class ProductDO extends BaseDO {
+
+    /** 产品代码（6 位，演示数据使用 9xxxxx 虚构段） */
+    private String productCode;
+
+    /** 产品全称 */
+    private String name;
+
+    private String shortName;
+
+    /** 类型：0-股票型 1-债券型 2-混合型 3-货币型 4-指数型 5-QDII */
+    private Integer type;
+
+    /** 风险等级 R1-R5 */
+    private String riskLevel;
+
+    /** 最新单位净值 */
+    private BigDecimal nav;
+
+    /** 累计净值 */
+    private BigDecimal navAcc;
+
+    /** 净值日期 */
+    private LocalDate navDate;
+
+    /** 产品规模（元） */
+    private BigDecimal scale;
+
+    private String manager;
+
+    private String custodian;
+
+    /** 申购费率（0.0150 = 1.5%） */
+    private BigDecimal feePurchase;
+
+    /** 赎回费率 */
+    private BigDecimal feeRedeem;
+
+    /** 管理费率 */
+    private BigDecimal feeManagement;
+
+    /** 成立日期 */
+    private LocalDate estDate;
+
+    /** 状态：0-正常 1-暂停申购 2-清算中 */
+    private Integer status;
+
+    private String remark;
+}

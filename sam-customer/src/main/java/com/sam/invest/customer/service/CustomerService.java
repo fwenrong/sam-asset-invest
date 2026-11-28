@@ -1,0 +1,32 @@
+package com.sam.invest.customer.service;
+
+import com.sam.invest.common.pojo.PageResult;
+import com.sam.invest.customer.controller.vo.CustomerPageReqVO;
+import com.sam.invest.customer.controller.vo.CustomerRespVO;
+import com.sam.invest.customer.controller.vo.CustomerSaveReqVO;
+import com.sam.invest.customer.dal.dataobject.CustomerDO;
+import com.sam.invest.customer.dal.dataobject.CustomerFundAccountDO;
+
+import java.util.List;
+
+/**
+ * 客户服务。
+ */
+public interface CustomerService {
+
+    PageResult<CustomerRespVO> getCustomerPage(CustomerPageReqVO pageReqVO);
+
+    /** 客户详情（含资金账户） */
+    CustomerRespVO getCustomerDetail(Long id);
+
+    /** 供其他模块按 ID 批量取客户（下拉选择等） */
+    List<CustomerDO> getCustomerListByIds(List<Long> ids);
+
+    CustomerDO getValidCustomer(Long id);
+
+    Long createCustomer(CustomerSaveReqVO reqVO);
+
+    void updateCustomer(CustomerSaveReqVO reqVO);
+
+    void updateStatus(Long id, Integer status);
+}

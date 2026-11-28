@@ -1,0 +1,36 @@
+package com.sam.invest.trade.controller.vo;
+
+import lombok.Data;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+
+@Data
+public class OrderRespVO {
+
+    private Long id;
+    private String orderNo;
+    private Integer bizType;
+    private Long customerId;
+    private String customerName;
+    private Long productId;
+    private String productCode;
+    private String productName;
+    private LocalDate applyDate;
+    private LocalDate confirmDate;
+    private BigDecimal amount;
+    private BigDecimal shares;
+    private BigDecimal nav;
+    private BigDecimal fee;
+    private String status;
+    private String statusLabel;
+    private String cancelReason;
+    private String remark;
+    private LocalDateTime createTime;
+    private LocalDateTime updateTime;
+
+    /** 状态时间线（详情用） */
+    private List<OrderLogRespVO> logs;
+}

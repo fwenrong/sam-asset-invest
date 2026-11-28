@@ -1,0 +1,112 @@
+import { createRouter, createWebHistory } from 'vue-router'
+import { useUserStore } from '@/stores/user'
+
+const router = createRouter({
+  history: createWebHistory(),
+  routes: [
+    {
+      path: '/login',
+      name: 'Login',
+      component: () => import('@/views/login/index.vue'),
+      meta: { title: '登录' },
+    },
+    {
+      path: '/',
+      component: () => import('@/layout/MainLayout.vue'),
+      redirect: '/dashboard',
+      children: [
+        {
+          path: 'dashboard',
+          name: 'Dashboard',
+          component: () => import('@/views/dashboard/index.vue'),
+          meta: { title: '工作台' },
+        },
+        // 业务页面：M1 主数据已实现，其余按里程碑逐个替换占位页
+        {
+          path: 'customer',
+          component: () => import('@/views/customer/index.vue'),
+          meta: { title: '客户管理' },
+        },
+        {
+          path: 'product',
+          component: () => import('@/views/product/index.vue'),
+          meta: { title: '产品管理' },
+        },
+        {
+          path: 'trade',
+          component: () => import('@/views/trade/index.vue'),
+          meta: { title: '交易管理' },
+        },
+        {
+          path: 'holding',
+          component: () => import('@/views/holding/index.vue'),
+          meta: { title: '持仓查询' },
+        },
+        {
+          path: 'settlement',
+          component: () => import('@/views/settlement/index.vue'),
+          meta: { title: '资金清算' },
+        },
+        {
+          path: 'dividend',
+          component: () => import('@/views/dividend/index.vue'),
+          meta: { title: '分红管理' },
+        },
+        {
+          path: 'ta',
+          component: () => import('@/views/ta/index.vue'),
+          meta: { title: '份额登记' },
+        },
+        {
+          path: 'system/user',
+          component: () => import('@/views/system/user/index.vue'),
+          meta: { title: '用户管理' },
+        },
+        {
+          path: 'system/role',
+          component: () => import('@/views/placeholder/ComingSoon.vue'),
+          meta: { title: '角色管理' },
+        },
+        {
+          path: 'system/menu',
+          component: () => import('@/views/placeholder/ComingSoon.vue'),
+          meta: { title: '菜单管理' },
+        },
+      ],
+    },
+    {
+      path: '/:pathMatch(.*)*',
+      redirect: '/dashboard',
+    },
+  ],
+})
+
+router.beforeEach(async (to) => {
+  const userStore = useUserStore()
+  if (to.path === '/login') {
+    return true
+  }
+  if (!userStore.token) {
+    return { path: '/login', query: { redirect: to.fullPath } }
+  }
+  // 进入首个业务页面前拉取权限信息（刷新后 store 丢失）
+  if (userStore.menus.length === 0) {
+    try {
+      await userStore.loadPermissionInfo()
+    } catch {
+      return { path: '/login' }
+    }
+  }
+  return true
+})
+
+router.afterEach((to) => {
+  document.title = to.meta.title ? `${to.meta.title} · 汇盈通` : '汇盈通 · 投资交易管理系统'
+})
+
+// 路由异步组件加载失败（如动态 import 网络异常）必须显式记录，避免导航静默中断
+router.onError((error) => {
+  console.error('[router error]', error)
+})
+
+export default router

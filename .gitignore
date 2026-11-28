@@ -1,0 +1,38 @@
+# ---- build artifacts ----
+target/
+*.class
+*.jar
+!.mvn/wrapper/maven-wrapper.jar
+
+# ---- frontend ----
+web/node_modules/
+web/dist/
+web/.vite/
+*.local
+
+# ---- IDE ----
+.idea/
+*.iml
+.vscode/
+.settings/
+.classpath
+.project
+
+# ---- logs & runtime ----
+logs/
+logs-*.log
+*.log
+hs_err_pid*
+*.log.gz
+
+# ---- OS ----
+.DS_Store
+Thumbs.db
+
+# ---- local scratch（调研/试验性内容不入库）----
+.research/
+
+# ---- local config（含真实凭据的本地配置不入库）----
+**/application-local.yaml
+**/application-local.yml
+.env

@@ -1,0 +1,62 @@
+/**
+ * 视觉 Token —— 从原型 DESIGN.md 反向提取的真实实测值。
+ * 机构金融工作台：浅色内容区 + 深藏青导航 + 电光蓝主操作色 + 财富金规模指标。
+ * 盈亏遵循国内惯例：红涨绿跌（并用 +/− 符号与百分比文字双重表达，色盲可读）。
+ */
+:root {
+  /* 背景 */
+  --bg: #f3f5f9;
+  --surface: #ffffff;
+  --surface-2: #f8fafc;
+  --ink-900: #081627;
+  --ink-800: #0b1f3a;
+
+  /* 文字 */
+  --text-1: #16233b;
+  --text-2: #5b6b84;
+  --text-3: #93a1b8;
+
+  /* 主色与语义色 */
+  --blue-600: #2e6bff;
+  --blue-700: #1e56e8;
+  --gold-500: #e8a33d;
+  --up: #e5484d;   /* 涨/盈（国内惯例红涨） */
+  --down: #17a45d; /* 跌/亏（绿跌） */
+  --warn: #d18a21;
+  --info: #2e6bff;
+  --neutral: #64748b;
+
+  /* 语义浅底 */
+  --up-bg: rgba(229, 72, 77, 0.08);
+  --down-bg: rgba(23, 164, 93, 0.08);
+  --warn-bg: rgba(209, 138, 33, 0.1);
+  --info-bg: rgba(46, 107, 255, 0.08);
+  --neutral-bg: rgba(100, 116, 139, 0.08);
+
+  /* 边框、圆角、阴影 */
+  --border: #e4e9f2;
+  --border-strong: #d3dbe8;
+  --radius: 12px;
+  --radius-s: 8px;
+  --shadow-1: 0 1px 2px rgba(8, 22, 39, 0.05), 0 4px 16px rgba(8, 22, 39, 0.06);
+  --shadow-2: 0 8px 32px rgba(8, 22, 39, 0.18);
+
+  /* 图表色板 */
+  --c1: #2e6bff;
+  --c2: #e8a33d;
+  --c3: #17a45d;
+  --c4: #8b5cf6;
+  --c5: #0ea5e9;
+  --c6: #e5484d;
+  --c7: #f97316;
+  --c8: #64748b;
+
+  /* 布局尺寸 */
+  --sidebar-w: 228px;
+  --topbar-h: 60px;
+  --page-pad: 24px;
+
+  /* 字体 */
+  --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
+}

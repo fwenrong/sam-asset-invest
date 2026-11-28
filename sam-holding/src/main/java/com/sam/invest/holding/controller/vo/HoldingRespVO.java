@@ -1,0 +1,31 @@
+package com.sam.invest.holding.controller.vo;
+
+import lombok.Data;
+
+import java.math.BigDecimal;
+
+/**
+ * 持仓视图：市值与浮盈按产品最新净值实时计算。
+ */
+@Data
+public class HoldingRespVO {
+
+    private Long id;
+    private Long customerId;
+    private String customerName;
+    private Long productId;
+    private String productCode;
+    private String productName;
+
+    private BigDecimal shares;
+    private BigDecimal costAmount;
+
+    /** 最新单位净值 */
+    private BigDecimal nav;
+    /** 市值 = shares × nav */
+    private BigDecimal marketValue;
+    /** 浮动盈亏 = marketValue - costAmount（正-盈红 负-亏绿） */
+    private BigDecimal profit;
+    /** 盈亏比例（%） */
+    private BigDecimal profitRate;
+}

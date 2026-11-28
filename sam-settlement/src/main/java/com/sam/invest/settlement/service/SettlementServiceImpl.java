@@ -1,0 +1,294 @@
+package com.sam.invest.settlement.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.sam.invest.common.exception.ServiceException;
+import com.sam.invest.common.pojo.PageResult;
+import com.sam.invest.common.sequence.SerialService;
+import com.sam.invest.customer.dal.dataobject.CustomerFundAccountDO;
+import com.sam.invest.customer.dal.mysql.CustomerFundAccountMapper;
+import com.sam.invest.settlement.channel.BankChannel;
+import com.sam.invest.settlement.channel.TransferInstruction;
+import com.sam.invest.settlement.channel.TransferResult;
+import com.sam.invest.settlement.dal.dataobject.BillAggRow;
+import com.sam.invest.settlement.dal.dataobject.SettlementBillDO;
+import com.sam.invest.settlement.dal.mysql.SettlementBillMapper;
+import com.sam.invest.settlement.enums.ErrorCodeConstants;
+import com.sam.invest.trade.dal.dataobject.TradeOrderDO;
+import com.sam.invest.trade.enums.OrderActionEnum;
+import com.sam.invest.trade.enums.OrderStatusEnum;
+import com.sam.invest.trade.service.TradeOrderService;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import static com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem;
+
+/**
+ * 清算单据状态机。
+ *
+ * <p>并发安全同订单域：单据状态推进一律「update ... where status = 期望原态」；
+ * 与订单的联动在同一事务内完成，任一侧失败整体回滚，避免资金与状态不一致。
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class SettlementServiceImpl implements SettlementService {
+
+    private static final int BIZ_PURCHASE_BILL = 0;
+    private static final int BIZ_REDEEM_BILL = 1;
+    private static final int SOURCE_ORDER = 0;
+    private static final int SOURCE_DIVIDEND = 1;
+
+    /** 单次补单上限：防止百万级积压时页面加载触发巨型事务 */
+    private static final int ENSURE_BATCH_LIMIT = 200;
+
+    private final SettlementBillMapper billMapper;
+    private final TradeOrderService tradeOrderService;
+    private final CustomerFundAccountMapper fundAccountMapper;
+    private final BankChannel bankChannel;
+    private final SerialService serialService;
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public int ensurePurchaseBills() {
+        // 扫描「待缴款」申购订单，幂等补齐缴款单（uk_order_biz 唯一键兜底并发）
+        List<TradeOrderDO> submitted = tradeOrderService.findOrdersByStatus(OrderStatusEnum.SUBMIT, 0);
+        if (submitted.size() > ENSURE_BATCH_LIMIT) {
+            submitted = submitted.subList(0, ENSURE_BATCH_LIMIT);
+        }
+        int created = 0;
+        for (TradeOrderDO order : submitted) {
+            if (billMapper.selectByOrderId(order.getId(), BIZ_PURCHASE_BILL) != null) {
+                continue;
+            }
+            try {
+                createPurchaseBill(order);
+                created++;
+            } catch (DuplicateKeyException ex) {
+                // 并发补单：另一请求已建，幂等跳过
+                log.info("[ensurePurchaseBills] bill exists for orderId={}, skipped", order.getId());
+            }
+        }
+        return created;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void confirmArrival(Long billId) {
+        SettlementBillDO bill = getValidBill(billId);
+        String operator = getUsernameOrSystem();
+        LocalDateTime now = LocalDateTime.now();
+
+        LambdaUpdateWrapper<SettlementBillDO> guard = new LambdaUpdateWrapper<SettlementBillDO>()
+                .eq(SettlementBillDO::getId, billId)
+                .eq(SettlementBillDO::getStatus, "PENDING")
+                .set(SettlementBillDO::getStatus, "ARRIVED")
+                .set(SettlementBillDO::getConfirmTime, now)
+                .set(SettlementBillDO::getUpdater, operator);
+        if (billMapper.update(null, guard) == 0) {
+            throw ErrorCodeConstants.BILL_STATUS_TRANSFER_INVALID.exception();
+        }
+        // 申购订单 SUBMIT → PAID（同事务联动；失败整体回滚）
+        if (bill.getSourceType() == SOURCE_ORDER && bill.getOrderId() != null) {
+            tradeOrderService.advanceStatus(bill.getOrderId(), OrderActionEnum.PAY_CONFIRM, operator, "缴款到账 " + bill.getBillNo());
+        }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void executeTransfer(Long billId) {
+        SettlementBillDO bill = getValidBill(billId);
+        String operator = getUsernameOrSystem();
+
+        // 发起通道划款：失败时单据保持 PENDING，操作者可重试
+        TransferResult result = bankChannel.transfer(new TransferInstruction(
+                bill.getBillNo(), bill.getCustomerId(), bill.getCustomerName(),
+                bill.getBankName(), bill.getBankAccountNo(), bill.getAmount()));
+        if (!result.success()) {
+            throw new ServiceException(400, "通道划款失败：" + result.message());
+        }
+
+        LambdaUpdateWrapper<SettlementBillDO> guard = new LambdaUpdateWrapper<SettlementBillDO>()
+                .eq(SettlementBillDO::getId, billId)
+                .eq(SettlementBillDO::getStatus, "PENDING")
+                .set(SettlementBillDO::getStatus, "TRANSFERRED")
+                .set(SettlementBillDO::getChannelName, bankChannel.name())
+                .set(SettlementBillDO::getChannelTxnNo, result.channelTxnNo())
+                .set(SettlementBillDO::getConfirmTime, LocalDateTime.now())
+                .set(SettlementBillDO::getUpdater, operator);
+        if (billMapper.update(null, guard) == 0) {
+            throw ErrorCodeConstants.BILL_STATUS_TRANSFER_INVALID.exception();
+        }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void confirmPayoutArrival(Long billId) {
+        SettlementBillDO bill = getValidBill(billId);
+        String operator = getUsernameOrSystem();
+
+        LambdaUpdateWrapper<SettlementBillDO> guard = new LambdaUpdateWrapper<SettlementBillDO>()
+                .eq(SettlementBillDO::getId, billId)
+                .eq(SettlementBillDO::getStatus, "TRANSFERRED")
+                .set(SettlementBillDO::getStatus, "COMPLETED")
+                .set(SettlementBillDO::getConfirmTime, LocalDateTime.now())
+                .set(SettlementBillDO::getUpdater, operator);
+        if (billMapper.update(null, guard) == 0) {
+            throw ErrorCodeConstants.BILL_STATUS_TRANSFER_INVALID.exception();
+        }
+        if (bill.getSourceType() == SOURCE_ORDER && bill.getOrderId() != null) {
+            tradeOrderService.advanceStatus(bill.getOrderId(), OrderActionEnum.PAYOUT_DONE, operator, "返款到账 " + bill.getBillNo());
+        }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public SettlementBillDO createRedeemBill(Long orderId, Long dividendDetailId) {
+        TradeOrderDO order = tradeOrderService.getValidOrder(orderId);
+        SettlementBillDO exists = billMapper.selectByOrderId(orderId, BIZ_REDEEM_BILL);
+        if (exists != null) {
+            return exists;
+        }
+        SettlementBillDO bill = new SettlementBillDO();
+        bill.setBillNo("FK" + serialService.nextFormatted(serialService.dateKey("FK"), 4));
+        bill.setBizType(BIZ_REDEEM_BILL);
+        bill.setSourceType(dividendDetailId != null ? SOURCE_DIVIDEND : SOURCE_ORDER);
+        bill.setOrderId(orderId);
+        bill.setOrderNo(order.getOrderNo());
+        bill.setDividendDetailId(dividendDetailId);
+        bill.setCustomerId(order.getCustomerId());
+        bill.setCustomerName(order.getCustomerName());
+        bill.setAmount(order.getAmount());
+        fillBankInfo(bill, order.getCustomerId());
+        bill.setStatus("PENDING");
+        try {
+            billMapper.insert(bill);
+        } catch (DuplicateKeyException ex) {
+            // uk_order_biz 兜底并发：返回既有单据
+            return billMapper.selectByOrderId(orderId, BIZ_REDEEM_BILL);
+        }
+        return bill;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public SettlementBillDO createDividendBill(Long dividendDetailId, Long customerId, String customerName,
+                                               BigDecimal amount) {
+        SettlementBillDO exists = billMapper.selectByDividendDetailId(dividendDetailId);
+        if (exists != null) {
+            return exists;
+        }
+        SettlementBillDO bill = new SettlementBillDO();
+        bill.setBillNo("FK" + serialService.nextFormatted(serialService.dateKey("FK"), 4));
+        bill.setBizType(BIZ_REDEEM_BILL);
+        bill.setSourceType(SOURCE_DIVIDEND);
+        bill.setDividendDetailId(dividendDetailId);
+        bill.setCustomerId(customerId);
+        bill.setCustomerName(customerName);
+        bill.setAmount(amount);
+        fillBankInfo(bill, customerId);
+        bill.setStatus("PENDING");
+        try {
+            billMapper.insert(bill);
+        } catch (DuplicateKeyException ex) {
+            // uk_div_detail 兜底并发双发
+            return billMapper.selectByDividendDetailId(dividendDetailId);
+        }
+        return bill;
+    }
+
+    @Override
+    public PageResult<SettlementBillDO> getBillPage(Integer bizType, String status, String keyword, int pageNo, int pageSize) {
+        Page<SettlementBillDO> page = billMapper.selectPage(new Page<>(pageNo, pageSize),
+                new LambdaQueryWrapper<SettlementBillDO>()
+                        .eq(bizType != null, SettlementBillDO::getBizType, bizType)
+                        .eq(StringUtils.hasText(status), SettlementBillDO::getStatus, status)
+                        .and(StringUtils.hasText(keyword), w -> w
+                                .like(SettlementBillDO::getCustomerName, keyword)
+                                .or().like(SettlementBillDO::getBillNo, keyword)
+                                .or().like(SettlementBillDO::getOrderNo, keyword))
+                        .orderByDesc(SettlementBillDO::getId));
+        return PageResult.of(page.getTotal(), page.getRecords());
+    }
+
+    @Override
+    public Map<String, Object> getSummary() {
+        // 单次聚合 SQL 替代 4 次全状态扫描（百万级单据友好）
+        List<BillAggRow> rows = billMapper.aggregateByBizStatus();
+        Map<String, Map<String, Object>> byKey = new HashMap<>();
+        for (BillAggRow row : rows) {
+            String key = (row.getBizType() == BIZ_PURCHASE_BILL ? "purchase" : "redeem")
+                    + statusKeyOf(row.getStatus());
+            Map<String, Object> item = byKey.computeIfAbsent(key, k -> new HashMap<>());
+            item.put("count", row.getCnt() == null ? 0 : row.getCnt());
+            item.put("amount", row.getTotal() == null ? BigDecimal.ZERO : row.getTotal());
+        }
+        Map<String, Object> result = new HashMap<>();
+        result.put("purchasePending", byKey.getOrDefault("purchasePending", emptyAgg()));
+        result.put("purchaseArrived", byKey.getOrDefault("purchaseArrived", emptyAgg()));
+        result.put("redeemPending", byKey.getOrDefault("redeemPending", emptyAgg()));
+        result.put("redeemTransferred", byKey.getOrDefault("redeemTransferred", emptyAgg()));
+        return result;
+    }
+
+    private String statusKeyOf(String status) {
+        return switch (status) {
+            case "PENDING" -> "Pending";
+            case "ARRIVED" -> "Arrived";
+            case "TRANSFERRED" -> "Transferred";
+            case "COMPLETED" -> "Completed";
+            default -> "Other";
+        };
+    }
+
+    private Map<String, Object> emptyAgg() {
+        Map<String, Object> item = new HashMap<>();
+        item.put("count", 0);
+        item.put("amount", BigDecimal.ZERO);
+        return item;
+    }
+
+    private void createPurchaseBill(TradeOrderDO order) {
+        SettlementBillDO bill = new SettlementBillDO();
+        bill.setBillNo("JK" + serialService.nextFormatted(serialService.dateKey("JK"), 4));
+        bill.setBizType(BIZ_PURCHASE_BILL);
+        bill.setSourceType(SOURCE_ORDER);
+        bill.setOrderId(order.getId());
+        bill.setOrderNo(order.getOrderNo());
+        bill.setCustomerId(order.getCustomerId());
+        bill.setCustomerName(order.getCustomerName());
+        bill.setAmount(order.getAmount());
+        fillBankInfo(bill, order.getCustomerId());
+        bill.setStatus("PENDING");
+        billMapper.insert(bill);
+    }
+
+    /** 取客户第一张正常状态资金账户作为清算收付账户 */
+    private void fillBankInfo(SettlementBillDO bill, Long customerId) {
+        List<CustomerFundAccountDO> accounts = fundAccountMapper.selectListByCustomerId(customerId);
+        accounts.stream().filter(a -> a.getStatus() == 0).findFirst().ifPresent(acc -> {
+            bill.setBankName(acc.getBankName());
+            bill.setBankAccountNo(acc.getBankAccountNo());
+        });
+    }
+
+    private SettlementBillDO getValidBill(Long billId) {
+        SettlementBillDO bill = billMapper.selectById(billId);
+        if (bill == null) {
+            throw ErrorCodeConstants.BILL_NOT_EXISTS.exception();
+        }
+        return bill;
+    }
+}

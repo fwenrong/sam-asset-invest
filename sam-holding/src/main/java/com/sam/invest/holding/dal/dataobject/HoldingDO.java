@@ -1,0 +1,32 @@
+package com.sam.invest.holding.dal.dataobject;
+
+import com.baomidou.mybatisplus.annotation.TableName;
+import com.sam.invest.common.pojo.BaseDO;
+import lombok.Data;
+import lombok.EqualsAndHashCode;
+
+import java.math.BigDecimal;
+
+/**
+ * 持仓（客户 × 产品）。
+ *
+ * <p>shares / cost_amount 是唯一事实；nav / market_value / profit 为展示缓存，
+ * 查询时按产品最新净值实时计算，日终核对任务用份额台账分录重算校验。
+ */
+@Data
+@EqualsAndHashCode(callSuper = true)
+@TableName("holding")
+public class HoldingDO extends BaseDO {
+
+    private Long customerId;
+
+    private Long productId;
+    private String productCode;
+    private String productName;
+
+    /** 持仓份额（赎回确认后扣减） */
+    private BigDecimal shares;
+
+    /** 持仓成本（申购确认金额含费；赎回按比例结转） */
+    private BigDecimal costAmount;
+}
