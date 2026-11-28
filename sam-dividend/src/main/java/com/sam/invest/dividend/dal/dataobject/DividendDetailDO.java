@@ -23,8 +23,8 @@ public class DividendDetailDO extends BaseDO {
     /** 登记日持仓份额 */
     private BigDecimal holdingShares;
 
-    /** 分红金额（现金=实发金额；再投=折算金额） */
-    private BigDecimal dividendAmount;
+    /** 分红金额（现金=实发金额；再投=折算金额，分） */
+    private Long dividendAmount;
 
     /** 再投新增份额（method=1） */
     private BigDecimal reinvestShares;

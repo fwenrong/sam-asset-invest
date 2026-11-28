@@ -6,6 +6,7 @@ export interface FundAccount {
   bankName?: string
   bankAccountNo: string
   bankAccountName: string
+  /** 余额（分），展示用 utils/money.ts fenToYuan 转元 */
   balance: string
   status: number
 }
@@ -23,6 +24,7 @@ export interface CustomerRow {
   status: number // 0 正常 1 冻结
   remark?: string
   createTime: string
+  /** 余额合计（分） */
   totalBalance?: string
   fundAccounts?: FundAccount[]
 }

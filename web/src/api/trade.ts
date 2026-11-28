@@ -21,9 +21,11 @@ export interface OrderRow {
   productName: string
   applyDate: string
   confirmDate?: string
+  /** 金额（分），展示用 utils/money.ts fenToYuan 转元 */
   amount: string
   shares?: string
   nav?: string
+  /** 费用（分） */
   fee?: string
   status: string
   statusLabel: string
@@ -55,7 +57,8 @@ export function createOrder(data: {
   bizType: number
   customerId: string
   productId: string
-  amount: string
+  /** 金额（分），页面输入元后经 yuanToFen 转换 */
+  amount: number
   remark?: string
   clientReqId?: string
 }) {

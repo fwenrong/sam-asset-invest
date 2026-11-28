@@ -30,8 +30,8 @@ public interface SettlementService {
     /** 供 TA/分红模块调用：为已确认订单生成返款单（幂等） */
     SettlementBillDO createRedeemBill(Long orderId, Long dividendDetailId);
 
-    /** 供分红模块调用：为现金分红明细生成返款单（幂等，按明细 ID 去重） */
-    SettlementBillDO createDividendBill(Long dividendDetailId, Long customerId, String customerName, java.math.BigDecimal amount);
+    /** 供分红模块调用：为现金分红明细生成返款单（幂等，按明细 ID 去重；金额单位：分） */
+    SettlementBillDO createDividendBill(Long dividendDetailId, Long customerId, String customerName, java.lang.Long amount);
 
     /** 单据分页 */
     PageResult<SettlementBillDO> getBillPage(Integer bizType, String status, String keyword, int pageNo, int pageSize);

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/stores/user'
@@ -14,6 +14,8 @@ import {
 } from '@/api/customer'
 import { getHoldingsByCustomer, type HoldingRow } from '@/api/holding'
 import { getOrderPage, type OrderRow } from '@/api/trade'
+import { fetchDictOptions, type DictDataRow } from '@/api/system'
+import { fenToYuan } from '@/utils/money'
 
 const userStore = useUserStore()
 const route = useRoute()
@@ -34,6 +36,37 @@ const query = reactive({
 const TYPE_LABELS = ['个人', '机构']
 const CERT_LABELS = ['身份证', '统一社会信用代码', '护照']
 
+/* ---------- 数据字典（系统管理·数据字典 维护，内置常量兜底） ---------- */
+const dictTypeOptions = ref<DictDataRow[]>([])
+const dictCertOptions = ref<DictDataRow[]>([])
+const dictRiskOptions = ref<DictDataRow[]>([])
+
+async function loadDicts() {
+  const [typeRes, certRes, riskRes] = await Promise.allSettled([
+    fetchDictOptions('customer_type'),
+    fetchDictOptions('cert_type'),
+    fetchDictOptions('risk_level'),
+  ])
+  if (typeRes.status === 'fulfilled') dictTypeOptions.value = typeRes.value
+  if (certRes.status === 'fulfilled') dictCertOptions.value = certRes.value
+  if (riskRes.status === 'fulfilled') dictRiskOptions.value = riskRes.value
+}
+
+/** 数字值字典选项（value 转 number，供类型/证件绑定） */
+const typeSelectOptions = computed(() =>
+  dictTypeOptions.value.map((r) => ({ label: r.label, value: Number(r.value) })),
+)
+const certSelectOptions = computed(() =>
+  dictCertOptions.value.map((r) => ({ label: r.label, value: Number(r.value) })),
+)
+
+/** 字典翻译显示名；字典未加载或无匹配时回退内置常量 */
+function dictLabel(rows: DictDataRow[], value: string | number | null | undefined, fallback: string[]) {
+  if (value === null || value === undefined) return '—'
+  const hit = rows.find((r) => r.value === String(value))
+  return hit?.label ?? fallback[Number(value)] ?? String(value)
+}
+
 async function load() {
   loading.value = true
   try {
@@ -42,7 +75,7 @@ async function load() {
       riskLevel: query.riskLevel || undefined,
     })
     rows.value = data.list
-    total.value = data.total
+    total.value = Number(data.total)
   } finally {
     loading.value = false
   }
@@ -164,6 +197,7 @@ onMounted(() => {
     query.keyword = route.query.keyword as string
   }
   load()
+  loadDicts()
 })
 </script>
 
@@ -178,11 +212,10 @@ onMounted(() => {
         @keyup.enter="load"
       />
       <el-select v-model="query.type" placeholder="客户类型" clearable style="width: 120px">
-        <el-option label="个人" :value="0" />
-        <el-option label="机构" :value="1" />
+        <el-option v-for="o in typeSelectOptions" :key="o.value" :label="o.label" :value="o.value" />
       </el-select>
       <el-select v-model="query.riskLevel" placeholder="风险等级" clearable style="width: 120px">
-        <el-option v-for="r in ['R1', 'R2', 'R3', 'R4', 'R5']" :key="r" :label="r" :value="r" />
+        <el-option v-for="o in dictRiskOptions" :key="o.value" :label="o.label" :value="o.value" />
       </el-select>
       <el-select v-model="query.status" placeholder="状态" clearable style="width: 110px">
         <el-option label="正常" :value="0" />
@@ -201,7 +234,7 @@ onMounted(() => {
         <el-table-column label="类型" width="80">
           <template #default="{ row }">
             <el-tag :type="row.type === 1 ? 'warning' : 'info'" size="small" effect="plain">
-              {{ TYPE_LABELS[row.type] }}
+              {{ dictLabel(dictTypeOptions, row.type, TYPE_LABELS) }}
             </el-tag>
           </template>
         </el-table-column>
@@ -265,12 +298,12 @@ onMounted(() => {
                   <span class="dot" />{{ detail.status === 0 ? '正常' : '冻结' }}
                 </span>
               </div>
-              <div class="detail-sub">{{ detail.customerNo }} · {{ TYPE_LABELS[detail.type] }} · {{ detail.riskLevel }}</div>
+              <div class="detail-sub">{{ detail.customerNo }} · {{ dictLabel(dictTypeOptions, detail.type, TYPE_LABELS) }} · {{ detail.riskLevel }}</div>
             </div>
           </div>
 
           <el-descriptions :column="2" border size="small" style="margin-top: 14px">
-            <el-descriptions-item label="证件类型">{{ CERT_LABELS[detail.certType] }}</el-descriptions-item>
+            <el-descriptions-item label="证件类型">{{ dictLabel(dictCertOptions, detail.certType, CERT_LABELS) }}</el-descriptions-item>
             <el-descriptions-item label="证件号码">{{ detail.certNo }}</el-descriptions-item>
             <el-descriptions-item label="手机号">{{ detail.mobile || '—' }}</el-descriptions-item>
             <el-descriptions-item label="邮箱">{{ detail.email || '—' }}</el-descriptions-item>
@@ -283,7 +316,7 @@ onMounted(() => {
             <el-table-column prop="bankAccountNo" label="银行账号" width="150" show-overflow-tooltip />
             <el-table-column label="余额" width="120" align="right">
               <template #default="{ row }">
-                <span class="num">{{ Number(row.balance).toLocaleString('zh-CN', { minimumFractionDigits: 2 }) }}</span>
+                <span class="num">{{ fenToYuan(row.balance) }}</span>
               </template>
             </el-table-column>
           </el-table>
@@ -299,13 +332,13 @@ onMounted(() => {
             </el-table-column>
             <el-table-column label="市值" width="110" align="right">
               <template #default="{ row }">
-                <span class="num">{{ Number(row.marketValue).toLocaleString('zh-CN', { minimumFractionDigits: 2 }) }}</span>
+                <span class="num">{{ fenToYuan(row.marketValue) }}</span>
               </template>
             </el-table-column>
             <el-table-column label="浮盈" width="90" align="right">
               <template #default="{ row }">
                 <span class="num" :class="Number(row.profit) >= 0 ? 'up' : 'down'">
-                  {{ Number(row.profit) >= 0 ? '+' : '' }}{{ Number(row.profit).toFixed(2) }}
+                  {{ Number(row.profit) >= 0 ? '+' : '' }}{{ fenToYuan(row.profit) }}
                 </span>
               </template>
             </el-table-column>
@@ -324,7 +357,7 @@ onMounted(() => {
             </el-table-column>
             <el-table-column label="金额" width="100" align="right">
               <template #default="{ row }">
-                <span class="num">{{ Number(row.amount).toLocaleString('zh-CN', { minimumFractionDigits: 2 }) }}</span>
+                <span class="num">{{ fenToYuan(row.amount) }}</span>
               </template>
             </el-table-column>
             <el-table-column prop="statusLabel" label="状态" width="80" />
@@ -343,15 +376,12 @@ onMounted(() => {
         </el-form-item>
         <el-form-item label="客户类型">
           <el-radio-group v-model="form.type">
-            <el-radio :value="0">个人</el-radio>
-            <el-radio :value="1">机构</el-radio>
+            <el-radio v-for="o in typeSelectOptions" :key="o.value" :value="o.value">{{ o.label }}</el-radio>
           </el-radio-group>
         </el-form-item>
         <el-form-item label="证件类型">
           <el-select v-model="form.certType" style="width: 200px">
-            <el-option label="身份证" :value="0" />
-            <el-option label="统一社会信用代码" :value="1" />
-            <el-option label="护照" :value="2" />
+            <el-option v-for="o in certSelectOptions" :key="o.value" :label="o.label" :value="o.value" />
           </el-select>
         </el-form-item>
         <el-form-item label="证件号码" prop="certNo">
@@ -365,7 +395,7 @@ onMounted(() => {
         </el-form-item>
         <el-form-item label="风险等级">
           <el-select v-model="form.riskLevel" style="width: 120px">
-            <el-option v-for="r in ['R1', 'R2', 'R3', 'R4', 'R5']" :key="r" :label="r" :value="r" />
+            <el-option v-for="o in dictRiskOptions" :key="o.value" :label="o.label" :value="o.value" />
           </el-select>
         </el-form-item>
         <template v-if="!form.id">

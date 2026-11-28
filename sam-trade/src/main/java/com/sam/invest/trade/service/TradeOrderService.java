@@ -37,9 +37,9 @@ public interface TradeOrderService {
     /** 按状态（可选业务类型）查询订单，供清算/TA 批处理扫描 */
     List<TradeOrderDO> findOrdersByStatus(com.sam.invest.trade.enums.OrderStatusEnum status, Integer bizType);
 
-    /** TA 确认后回填确认信息（份额/净值/费用），仅限 CONFIRMED 之后状态 */
-    void updateConfirmInfo(Long orderId, java.math.BigDecimal shares, java.math.BigDecimal nav, java.math.BigDecimal fee);
+    /** TA 确认后回填确认信息（份额/净值 BigDecimal，费用分 Long），仅限 CONFIRMED 之后状态 */
+    void updateConfirmInfo(Long orderId, java.math.BigDecimal shares, java.math.BigDecimal nav, java.lang.Long fee);
 
-    /** 赎回确认后按净额更新订单金额（返款额 = 金额 - 费用） */
-    void updateOrderAmount(Long orderId, java.math.BigDecimal amount);
+    /** 赎回确认后按净额更新订单金额（返款额 = 金额 - 费用，分） */
+    void updateOrderAmount(Long orderId, java.lang.Long amount);
 }

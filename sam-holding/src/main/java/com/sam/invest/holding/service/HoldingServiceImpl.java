@@ -3,6 +3,7 @@ package com.sam.invest.holding.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.sam.invest.common.pojo.PageResult;
+import com.sam.invest.common.util.MoneyUtil;
 import com.sam.invest.customer.dal.dataobject.CustomerDO;
 import com.sam.invest.customer.dal.mysql.CustomerMapper;
 import com.sam.invest.holding.controller.vo.HoldingRespVO;
@@ -54,7 +55,7 @@ public class HoldingServiceImpl implements HoldingService {
         fresh.setProductCode(product.getProductCode());
         fresh.setProductName(product.getName());
         fresh.setShares(BigDecimal.ZERO);
-        fresh.setCostAmount(BigDecimal.ZERO);
+        fresh.setCostAmount(0L);
         fresh.setCreator(getUsernameOrSystem());
         fresh.setUpdater(getUsernameOrSystem());
         fresh.setCreateTime(LocalDateTime.now());
@@ -67,21 +68,21 @@ public class HoldingServiceImpl implements HoldingService {
     }
 
     @Override
-    public void applyDelta(HoldingDO locked, BigDecimal deltaShares, BigDecimal deltaCost) {
+    public void applyDelta(HoldingDO locked, BigDecimal deltaShares, Long deltaCost) {
         BigDecimal newShares = locked.getShares().add(deltaShares);
         if (newShares.compareTo(BigDecimal.ZERO) < 0) {
             throw new IllegalStateException(
                     "持仓份额不足: customerId=" + locked.getCustomerId() + ", productId=" + locked.getProductId());
         }
         locked.setShares(newShares);
-        locked.setCostAmount(locked.getCostAmount().add(deltaCost));
+        locked.setCostAmount(locked.getCostAmount() + deltaCost);
         locked.setUpdater(getUsernameOrSystem());
         holdingMapper.updateById(locked);
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void applyChange(Long customerId, Long productId, BigDecimal deltaShares, BigDecimal deltaCost) {
+    public void applyChange(Long customerId, Long productId, BigDecimal deltaShares, Long deltaCost) {
         HoldingDO locked = lockOrCreateHolding(customerId, productId);
         applyDelta(locked, deltaShares, deltaCost);
     }
@@ -145,12 +146,13 @@ public class HoldingServiceImpl implements HoldingService {
             ProductDO product = products.get(holding.getProductId());
             BigDecimal nav = product != null ? product.getNav() : BigDecimal.ZERO;
             vo.setNav(nav);
-            BigDecimal marketValue = holding.getShares().multiply(nav).setScale(2, RoundingMode.HALF_UP);
+            Long marketValue = MoneyUtil.toFen(holding.getShares().multiply(nav));
             vo.setMarketValue(marketValue);
-            BigDecimal profit = marketValue.subtract(holding.getCostAmount());
+            Long profit = marketValue - holding.getCostAmount();
             vo.setProfit(profit);
-            if (holding.getCostAmount().compareTo(BigDecimal.ZERO) > 0) {
-                vo.setProfitRate(profit.divide(holding.getCostAmount(), 8, RoundingMode.HALF_UP)
+            if (holding.getCostAmount() != null && holding.getCostAmount() > 0) {
+                vo.setProfitRate(BigDecimal.valueOf(profit)
+                        .divide(BigDecimal.valueOf(holding.getCostAmount()), 8, RoundingMode.HALF_UP)
                         .multiply(BigDecimal.valueOf(100)).setScale(RATE_SCALE, RoundingMode.HALF_UP));
             } else {
                 vo.setProfitRate(BigDecimal.ZERO);

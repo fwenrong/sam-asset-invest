@@ -2,12 +2,13 @@
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
-import { Search } from '@element-plus/icons-vue'
+import { Search, Fold, Expand } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
 import { logout } from '@/api/auth'
 import { getCustomerPage } from '@/api/customer'
 import { getProductPage } from '@/api/product'
 import { getOrderPage } from '@/api/trade'
+import logoUrl from '@/assets/logo.png'
 
 const userStore = useUserStore()
 const route = useRoute()
@@ -83,6 +84,15 @@ const navMenus = computed(() =>
 
 const activePath = computed(() => route.path)
 
+/* ---------- 侧边栏可收缩（状态持久化，展开时显示品牌文字） ---------- */
+const COLLAPSE_KEY = 'sam_sidebar_collapsed'
+const sidebarCollapsed = ref(localStorage.getItem(COLLAPSE_KEY) === '1')
+
+function toggleSidebar() {
+  sidebarCollapsed.value = !sidebarCollapsed.value
+  localStorage.setItem(COLLAPSE_KEY, sidebarCollapsed.value ? '1' : '0')
+}
+
 function onMenuSelect(path: string) {
   router.push(path)
 }
@@ -100,16 +110,22 @@ async function onLogout() {
 
 <template>
   <div class="layout">
-    <aside class="sidebar">
-      <div class="brand">
-        <div class="brand-logo">汇</div>
-        <div class="brand-text">
+    <aside class="sidebar" :class="{ collapsed: sidebarCollapsed }">
+      <div class="brand" :title="sidebarCollapsed ? '汇盈通 · 投资交易管理系统' : ''">
+        <div class="brand-logo"><img :src="logoUrl" alt="汇盈通" /></div>
+        <div v-if="!sidebarCollapsed" class="brand-text">
           <div class="brand-name">汇盈通</div>
           <div class="brand-sub">投资交易管理系统</div>
         </div>
       </div>
       <el-scrollbar>
-        <el-menu :default-active="activePath" class="sidebar-menu" @select="onMenuSelect">
+        <el-menu
+          :default-active="activePath"
+          class="sidebar-menu"
+          :collapse="sidebarCollapsed"
+          :collapse-transition="false"
+          @select="onMenuSelect"
+        >
           <template v-for="menu in navMenus" :key="menu.id">
             <el-sub-menu v-if="menu.children && menu.children.length > 0" :index="menu.path!">
               <template #title>
@@ -127,7 +143,12 @@ async function onLogout() {
           </template>
         </el-menu>
       </el-scrollbar>
-      <div class="sidebar-footer">演示数据 · 虚构主体</div>
+      <div class="sidebar-footer">
+        <button class="collapse-btn" :title="sidebarCollapsed ? '展开菜单' : '收起菜单'" @click="toggleSidebar">
+          <el-icon :size="15"><Fold v-if="!sidebarCollapsed" /><Expand v-else /></el-icon>
+          <span v-if="!sidebarCollapsed">收起菜单</span>
+        </button>
+      </div>
     </aside>
 
     <div class="main-wrap">
@@ -187,9 +208,48 @@ async function onLogout() {
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
+  transition: width 0.2s ease;
   background: radial-gradient(120% 60% at 0% 0%, rgba(46, 107, 255, 0.14), transparent 60%),
     linear-gradient(180deg, var(--ink-900), var(--ink-800));
   color: #e6ecf5;
+}
+
+.sidebar.collapsed {
+  width: 64px;
+}
+
+.sidebar.collapsed .brand {
+  justify-content: center;
+  padding: 16px 8px;
+}
+
+.sidebar-footer {
+  padding: 10px 12px;
+  border-top: 1px solid rgba(230, 236, 245, 0.08);
+}
+
+.sidebar.collapsed .sidebar-footer {
+  padding: 10px 8px;
+}
+
+.collapse-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px solid rgba(230, 236, 245, 0.14);
+  background: transparent;
+  color: rgba(230, 236, 245, 0.65);
+  border-radius: 8px;
+  padding: 7px 0;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.collapse-btn:hover {
+  background: rgba(46, 107, 255, 0.18);
+  color: #fff;
 }
 
 .brand {
@@ -200,15 +260,19 @@ async function onLogout() {
 }
 
 .brand-logo {
-  width: 34px;
-  height: 34px;
-  border-radius: 9px;
-  display: grid;
-  place-items: center;
-  font-weight: 700;
-  font-size: 16px;
-  color: #fff;
-  background: linear-gradient(135deg, var(--blue-600), var(--blue-700));
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.brand-logo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  /* 图片外围有深色底衬：放大裁切只保留品牌图形并放大汇字，圆角由容器接管 */
+  transform: scale(1.35);
 }
 
 .brand-name {
@@ -248,12 +312,6 @@ async function onLogout() {
   border-radius: 8px;
   height: 42px;
   line-height: 42px;
-}
-
-.sidebar-footer {
-  padding: 12px 18px;
-  font-size: 10.5px;
-  color: rgba(230, 236, 245, 0.35);
 }
 
 .main-wrap {
@@ -346,6 +404,28 @@ async function onLogout() {
   flex: 1;
   overflow: auto;
   padding: var(--page-pad);
+}
+</style>
+
+<!-- 非作用域样式：收缩态子菜单弹层被 Element Plus 传送至 body，scoped 样式无法覆盖 -->
+<style>
+.el-menu--vertical .el-menu--popup {
+  background: linear-gradient(180deg, var(--ink-900), var(--ink-800));
+  border: 1px solid rgba(230, 236, 245, 0.12);
+  border-radius: 10px;
+  padding: 6px;
+  min-width: 150px;
+}
+
+.el-menu--vertical .el-menu--popup .el-menu-item {
+  color: rgba(230, 236, 245, 0.78);
+  border-radius: 8px;
+}
+
+.el-menu--vertical .el-menu--popup .el-menu-item:hover,
+.el-menu--vertical .el-menu--popup .el-menu-item.is-active {
+  background: rgba(46, 107, 255, 0.24);
+  color: #fff;
 }
 </style>
 

@@ -54,7 +54,7 @@ web/                   Vue3 前端（/api 代理到后端 48080）
 
 ## 核心设计约定（修改代码前必读）
 
-1. **金额纪律**：金额 `DECIMAL(20,2)`、份额/净值 `DECIMAL(26,8)`，Java 侧一律 `BigDecimal`；Long ID 统一序列化为 String（前端 JS 精度安全）。
+1. **金额纪律**：金额一律 `BIGINT` 存"分"、Java 侧一律 `Long`（禁 double/float/BigDecimal 表示金额）；份额/净值/每份额分红等"单位值"保持 `DECIMAL(26,8)` + `BigDecimal`。金额与单位值混算以元（scale 2、HALF_UP）为中间量，结果经 `MoneyUtil.toFen()` 取分为止；传输层 `Long` 统一序列化为 String（前端 JS 精度安全），前端分↔元转换唯一入口 `web/src/utils/money.ts`，展示一律元。
 2. **状态机**：订单（SUBMIT→PAID→CONFIRMED→REGISTERED / COMPLETED，任意非终态可 CANCELLED）与清算单据（PENDING→ARRIVED / TRANSFERRED→COMPLETED）每次转移必须走「条件更新守卫」（`UPDATE ... WHERE status = 期望原态`，影响行数 0 即并发冲突）并追加 `*_log` 日志。分红方案状态链同理（`claimStatus`）。
 3. **持仓原子性**：一切持仓变更必须先 `lockOrCreateHolding`（`SELECT ... FOR UPDATE`）行锁，锁序恒为 **持仓行 → 订单行**；台账分录的 `after_shares` 必须在行锁内计算。
 4. **批量处理不包整体事务**：`batchConfirm` 逐单独立事务 + 每单 try/catch（整体事务下内层异常会标记 rollback-only，捕获后提交仍抛 `UnexpectedRollbackException`），并保留 CONFIRMED 未登记的恢复扫描。

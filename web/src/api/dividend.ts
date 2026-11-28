@@ -10,6 +10,7 @@ export interface DividendPlan {
   exNavDate: string
   payDate: string
   dividendPerUnit: string
+  /** 分红总额（分） */
   totalAmount?: string
   method: number // 0 现金 1 再投
   status: string // DRAFT/ANNOUNCED/GENERATED/PAID
@@ -23,6 +24,7 @@ export interface DividendDetail {
   customerId: string
   customerName: string
   holdingShares: string
+  /** 分红金额（分） */
   dividendAmount: string
   reinvestShares?: string
   reinvestNav?: string

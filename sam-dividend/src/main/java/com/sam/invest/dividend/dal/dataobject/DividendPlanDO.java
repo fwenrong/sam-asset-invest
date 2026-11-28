@@ -37,11 +37,11 @@ public class DividendPlanDO extends BaseDO {
     /** 发放日 */
     private LocalDate payDate;
 
-    /** 每份额分红金额 */
+    /** 每份额分红金额（元，单位值与净值同类，保留 4 位小数粒度） */
     private BigDecimal dividendPerUnit;
 
-    /** 分红总额（生成明细后回填） */
-    private BigDecimal totalAmount;
+    /** 分红总额（生成明细后回填，分） */
+    private Long totalAmount;
 
     /** 分红方式：0-现金分红 1-红利再投 */
     private Integer method;

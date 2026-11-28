@@ -35,8 +35,8 @@ public class ShareLedgerEntryDO extends BaseDO {
     /** 适用净值 */
     private BigDecimal nav;
 
-    /** 发生金额 */
-    private BigDecimal amount;
+    /** 发生金额（分） */
+    private Long amount;
 
     /** 变动后份额（便于台账逐笔展示期初→变动→期末） */
     private BigDecimal afterShares;

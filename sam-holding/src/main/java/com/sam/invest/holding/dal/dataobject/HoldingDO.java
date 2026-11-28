@@ -27,6 +27,6 @@ public class HoldingDO extends BaseDO {
     /** 持仓份额（赎回确认后扣减） */
     private BigDecimal shares;
 
-    /** 持仓成本（申购确认金额含费；赎回按比例结转） */
-    private BigDecimal costAmount;
+    /** 持仓成本（申购确认金额含费；赎回按比例结转，分） */
+    private Long costAmount;
 }

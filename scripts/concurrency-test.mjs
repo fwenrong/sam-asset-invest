@@ -1,6 +1,10 @@
 // 高并发加固验证：唯一性 / 幂等 / 超额赎回竞态 / 分红双发竞态 / 批量失败隔离 / 日终核对
 const BASE = 'http://127.0.0.1:48080';
 
+// 金额一律以"分"传输（后端 BIGINT 存分，见 AGENTS.md 代码约定 1）；
+// 本脚本按"元"定义金额、×FEN 转分发送。每份额分红（dividendPerUnit）仍为元（单位值，非金额）。
+const FEN = 100;
+
 async function api(path, { method = 'GET', token, body } = {}) {
   const res = await fetch(BASE + path, {
     method,
@@ -37,7 +41,7 @@ function check(name, pass, detail) {
   const t1 = await Promise.all(Array.from({ length: 20 }, (_, i) =>
     api('/trade/order/create', {
       method: 'POST', token: admin,
-      body: { bizType: 0, customerId: 3, productId: 3, amount: 1000 + i, clientReqId: 't1b-' + i },
+      body: { bizType: 0, customerId: 3, productId: 3, amount: (1000 + i) * FEN, clientReqId: 't1b-' + i },
     })));
   const t1ok = t1.filter(r => r.code === 0);
   const orderNos = new Set(t1ok.map(r => r.data.orderNo));
@@ -48,14 +52,14 @@ function check(name, pass, detail) {
   // ---------- T2: 幂等键重复提交 ----------
   console.log('\n[T2] 同一 clientReqId 重复提交两次');
   const reqId = 'idem2-' + Date.now();
-  const first = await api('/trade/order/create', { method: 'POST', token: admin, body: { bizType: 0, customerId: 3, productId: 3, amount: 888, clientReqId: reqId } });
-  const second = await api('/trade/order/create', { method: 'POST', token: admin, body: { bizType: 0, customerId: 3, productId: 3, amount: 888, clientReqId: reqId } });
+  const first = await api('/trade/order/create', { method: 'POST', token: admin, body: { bizType: 0, customerId: 3, productId: 3, amount: 888 * FEN, clientReqId: reqId } });
+  const second = await api('/trade/order/create', { method: 'POST', token: admin, body: { bizType: 0, customerId: 3, productId: 3, amount: 888 * FEN, clientReqId: reqId } });
   check('T2 两次返回同一订单（只建一单）', first.code === 0 && second.code === 0 && first.data.id === second.data.id,
     `order=${first.data.orderNo} 两次 id 相同=${first.data.id === second.data.id}`);
 
   // ---------- T3 前置：为客户1×产品2 建立持仓（全新库无存量持仓） ----------
   console.log('\n[T3-Setup] 客户1 申购 产品2 ¥100000 并完成缴款+确认+登记');
-  await api('/trade/order/create', { method: 'POST', token: admin, body: { bizType: 0, customerId: 1, productId: 2, amount: 24000, clientReqId: 'setup-holding' } });
+  await api('/trade/order/create', { method: 'POST', token: admin, body: { bizType: 0, customerId: 1, productId: 2, amount: 24000 * FEN, clientReqId: 'setup-holding' } });
   await api('/settlement/ensure-bills', { method: 'POST', token: admin });
   for (let i = 0; i < 30; i++) {
     const page = await api('/settlement/bill/page?bizType=0&status=PENDING&pageNo=1&pageSize=1', { token: admin });
@@ -64,13 +68,14 @@ function check(name, pass, detail) {
   }
   await api('/ta/batch-confirm', { method: 'POST', token: admin });
 
-  // ---------- T3: 并发超额赎回（6 笔并发 × 6000，余额约 23403 份 ≈ 够 4 笔）----------
-  console.log('\n[T3] 同一持仓并发赎回 6 笔 × 6000（余额约 23403 份）');
+  // ---------- T3: 并发超额赎回（6 笔并发 × 6000 元，余额约 23403 份 ≈ 够 4 笔）----------
+  const T3_REDEEM = 6000; // 元/笔
+  console.log('\n[T3] 同一持仓并发赎回 6 笔 × 6000 元（余额约 23403 份）');
   const before = (await api('/holding/list-by-customer?customerId=1', { token: admin })).data;
   const holdingBefore = before.find(h => h.productId === '2');
   console.log('  赎回前持仓份额:', holdingBefore.shares);
   const t3 = await Promise.all(Array.from({ length: 6 }, (_, i) =>
-    api('/trade/order/create', { method: 'POST', token: admin, body: { bizType: 1, customerId: 1, productId: 2, amount: 6000, clientReqId: 't3b-' + i } })));
+    api('/trade/order/create', { method: 'POST', token: admin, body: { bizType: 1, customerId: 1, productId: 2, amount: T3_REDEEM * FEN, clientReqId: 't3b-' + i } })));
   const t3ids = t3.filter(r => r.code === 0).map(r => r.data.id);
   t3.filter(r => r.code !== 0).forEach(r => console.log('  T3 创建失败详情:', JSON.stringify(r)));
   // 缴款单补齐申购（T1/T2 申购单），并确认到账
@@ -86,7 +91,7 @@ function check(name, pass, detail) {
 
   const after = (await api('/holding/list-by-customer?customerId=1', { token: admin })).data;
   const holdingAfter = after.find(h => h.productId === '2');
-  const confirmedRedeemShares = batch1.data.confirmedRedeem * (6000 / navP2);
+  const confirmedRedeemShares = batch1.data.confirmedRedeem * (T3_REDEEM / navP2);
   const expected = Number(holdingBefore.shares) - confirmedRedeemShares;
   check('T3a 批量确认响应无 500', batch1.code === 0, 'code=' + batch1.code);
   check('T3b 超额笔被拒未透支持仓', Number(holdingAfter.shares) >= 0,
@@ -94,12 +99,12 @@ function check(name, pass, detail) {
   check('T3c 持仓精确 = 余额 - Σ确认赎回份额', Math.abs(Number(holdingAfter.shares) - expected) < 0.05,
     `after=${holdingAfter.shares} vs expected≈${expected.toFixed(2)}（确认 ${batch1.data.confirmedRedeem} 笔）`);
   const failPart = batch1.data.failed >= 1 ? '超额笔被隔离计 failed' : '（无超额失败——余额充足）';
-  console.log('  说明:', failPart, 'redeemShares/笔 =', (6000 / navP2).toFixed(2));
+  console.log('  说明:', failPart, 'redeemShares/笔 =', (T3_REDEEM / navP2).toFixed(2));
 
   // ---------- T5: 批量确认失败隔离（故意制造一笔超额赎回） ----------
   console.log('\n[T5] 批量确认失败隔离（1 笔巨额赎回 + 1 笔正常申购）');
-  const huge = await api('/trade/order/create', { method: 'POST', token: admin, body: { bizType: 1, customerId: 1, productId: 2, amount: 9999999 } });
-  const normal = await api('/trade/order/create', { method: 'POST', token: admin, body: { bizType: 0, customerId: 3, productId: 3, amount: 5000, clientReqId: 't5c-normal-' + Date.now() } });
+  const huge = await api('/trade/order/create', { method: 'POST', token: admin, body: { bizType: 1, customerId: 1, productId: 2, amount: 9999999 * FEN } });
+  const normal = await api('/trade/order/create', { method: 'POST', token: admin, body: { bizType: 0, customerId: 3, productId: 3, amount: 5000 * FEN, clientReqId: 't5c-normal-' + Date.now() } });
   await api('/settlement/ensure-bills', { method: 'POST', token: admin });
   for (let i = 0; i < 5; i++) {
     const page = await api('/settlement/bill/page?bizType=0&status=PENDING&pageNo=1&pageSize=1', { token: admin });
@@ -129,7 +134,6 @@ function check(name, pass, detail) {
   const okPays = [pay1, pay2].filter(r => r.code === 0).length;
   check('T4a 并发双发仅一次成功', okPays === 1, `成功 ${okPays}/2（败者 code=${(pay1.code !== 0 ? pay1 : pay2).code}）`);
   const h1after = (await api('/holding/list-by-customer?customerId=1', { token: admin })).data.find(h => h.productId === '2');
-  const navP1 = 1.1023;
   const reinvestShares = (Number(h1before.shares) * 0.01 / navP2);
   check('T4b 再投份额只加一次（无翻倍）', Math.abs(Number(h1after.shares) - Number(h1before.shares) - reinvestShares) < 0.05,
     `+${(Number(h1after.shares) - Number(h1before.shares)).toFixed(2)} vs 预期 +${reinvestShares.toFixed(2)}`);

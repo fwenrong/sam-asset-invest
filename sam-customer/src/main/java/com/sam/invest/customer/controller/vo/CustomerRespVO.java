@@ -22,8 +22,8 @@ public class CustomerRespVO {
     private String remark;
     private LocalDateTime createTime;
 
-    /** 资金账户余额合计（详情展示用，列表为空） */
-    private BigDecimal totalBalance;
+    /** 资金账户余额合计（详情展示用，列表为空，分） */
+    private Long totalBalance;
 
     private List<FundAccount> fundAccounts;
 
@@ -34,7 +34,8 @@ public class CustomerRespVO {
         private String bankName;
         private String bankAccountNo;
         private String bankAccountName;
-        private BigDecimal balance;
+        /** 余额（分） */
+        private Long balance;
         private Integer status;
     }
 }

@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.sam.invest.common.pojo.PageParam;
 import com.sam.invest.common.pojo.PageResult;
 import com.sam.invest.common.sequence.SerialService;
+import com.sam.invest.common.util.MoneyUtil;
 import com.sam.invest.holding.dal.dataobject.HoldingDO;
 import com.sam.invest.holding.service.HoldingService;
 import com.sam.invest.product.dal.dataobject.ProductDO;
@@ -46,7 +47,8 @@ import java.util.Map;
  *   <li>单号走号段服务（{@link SerialService}），多实例全局唯一。</li>
  * </ul>
  *
- * <p>金额口径：申购外扣法 fee = amount × r / (1 + r)；赎回 fee = amount × r，返款 = 金额 - 费用。
+ * <p>金额口径：金额一律 Long"分"；与净值/费率混算时以元（scale 2、HALF_UP）为中间量。
+ * 申购外扣法 fee = amount × r / (1 + r)；赎回 fee = amount × r，返款 = 金额 - 费用。
  * 确认净值 = 产品最新净值。
  */
 @Slf4j
@@ -102,7 +104,8 @@ public class TaServiceImpl implements TaService {
             // 外扣法：fee = amount × r / (1 + r)，份额 = 净申购金额 / 净值
             FeeCalculator.PurchaseBreakdown breakdown =
                     feeCalculator.calcPurchase(order.getAmount(), product.getFeePurchase());
-            BigDecimal shares = breakdown.netAmount().divide(nav, SHARES_SCALE, RoundingMode.HALF_UP);
+            BigDecimal shares = MoneyUtil.toYuan(breakdown.netAmount())
+                    .divide(nav, SHARES_SCALE, RoundingMode.HALF_UP);
             tradeOrderService.advanceStatus(orderId, OrderActionEnum.SHARE_CONFIRM, operator, "TA 份额确认");
             confirm.setConfirmShares(shares);
             confirm.setConfirmAmount(order.getAmount());
@@ -111,7 +114,8 @@ public class TaServiceImpl implements TaService {
         } else {
             // 行锁串行化：同一客户×产品的并发赎回在持仓行上排队，余额校验与扣减原子
             HoldingDO locked = holdingService.lockOrCreateHolding(order.getCustomerId(), order.getProductId());
-            BigDecimal redeemShares = order.getAmount().divide(nav, SHARES_SCALE, RoundingMode.HALF_UP);
+            BigDecimal redeemShares = MoneyUtil.toYuan(order.getAmount())
+                    .divide(nav, SHARES_SCALE, RoundingMode.HALF_UP);
             if (locked.getShares().compareTo(redeemShares) < 0) {
                 throw ErrorCodeConstants.HOLDING_INSUFFICIENT.exception();
             }
@@ -126,8 +130,8 @@ public class TaServiceImpl implements TaService {
             applyLedger(order.getCustomerId(), order.getProductId(), order.getProductCode(),
                     LEDGER_REDEEM, redeemShares.negate(), nav, order.getAmount(),
                     confirm.getConfirmNo(), afterShares);
-            BigDecimal costDeduct = locked.getCostAmount().min(breakdown.payout()).max(BigDecimal.ZERO);
-            holdingService.applyDelta(locked, redeemShares.negate(), costDeduct.negate());
+            Long costDeduct = Math.max(0L, Math.min(locked.getCostAmount(), breakdown.payout()));
+            holdingService.applyDelta(locked, redeemShares.negate(), -costDeduct);
             updateOrderConfirmInfo(orderId, redeemShares, nav, breakdown.fee());
             // 返款单金额 = 净返款额
             updateOrderAmountForPayout(orderId, breakdown.payout());
@@ -243,11 +247,11 @@ public class TaServiceImpl implements TaService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public String reinvestForDividend(Long planId, String planNo, Long customerId, String customerName,
-                                      Long productId, BigDecimal reinvestAmount, BigDecimal reinvestNav, String operator) {
+                                      Long productId, Long reinvestAmount, BigDecimal reinvestNav, String operator) {
         ProductDO product = productService.getValidProduct(productId);
         // 行锁串行化，防止并发发放翻倍
         HoldingDO locked = holdingService.lockOrCreateHolding(customerId, productId);
-        BigDecimal shares = reinvestAmount.divide(reinvestNav, SHARES_SCALE, RoundingMode.HALF_UP);
+        BigDecimal shares = MoneyUtil.toYuan(reinvestAmount).divide(reinvestNav, SHARES_SCALE, RoundingMode.HALF_UP);
 
         TaConfirmDO confirm = new TaConfirmDO();
         confirm.setConfirmNo(nextConfirmNo());
@@ -261,14 +265,14 @@ public class TaServiceImpl implements TaService {
         confirm.setNav(reinvestNav);
         confirm.setConfirmShares(shares);
         confirm.setConfirmAmount(reinvestAmount);
-        confirm.setFee(BigDecimal.ZERO);
+        confirm.setFee(0L);
         confirm.setStatus(0);
         confirmMapper.insert(confirm);
 
         BigDecimal afterShares = locked.getShares().add(shares);
         applyLedger(customerId, productId, product.getProductCode(),
                 LEDGER_REINVEST, shares, reinvestNav, reinvestAmount, confirm.getConfirmNo(), afterShares);
-        holdingService.applyDelta(locked, shares, BigDecimal.ZERO);
+        holdingService.applyDelta(locked, shares, 0L);
         return confirm.getConfirmNo();
     }
 
@@ -297,17 +301,17 @@ public class TaServiceImpl implements TaService {
         Map<String, Object> summary = new HashMap<>();
         summary.put("count", confirms.size());
         BigDecimal shares = confirms.stream().map(TaConfirmDO::getConfirmShares).reduce(BigDecimal.ZERO, BigDecimal::add);
-        BigDecimal amount = confirms.stream().map(TaConfirmDO::getConfirmAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
-        BigDecimal fee = confirms.stream().map(TaConfirmDO::getFee).reduce(BigDecimal.ZERO, BigDecimal::add);
+        long amount = confirms.stream().mapToLong(c -> c.getConfirmAmount() == null ? 0L : c.getConfirmAmount()).sum();
+        long fee = confirms.stream().mapToLong(c -> c.getFee() == null ? 0L : c.getFee()).sum();
         summary.put("shares", shares);
         summary.put("amount", amount);
         summary.put("fee", fee);
         return summary;
     }
 
-    /** 写台账分录；afterShares 必须由调用方在行锁内计算，保证台账逐笔连续 */
+    /** 写台账分录（金额单位：分）；afterShares 必须由调用方在行锁内计算，保证台账逐笔连续 */
     private void applyLedger(Long customerId, Long productId, String productCode, int ledgerBizType,
-                             BigDecimal changeShares, BigDecimal nav, BigDecimal amount,
+                             BigDecimal changeShares, BigDecimal nav, Long amount,
                              String confirmNo, BigDecimal afterShares) {
         ShareLedgerEntryDO entry = new ShareLedgerEntryDO();
         entry.setCustomerId(customerId);
@@ -337,11 +341,11 @@ public class TaServiceImpl implements TaService {
         return diff;
     }
 
-    private void updateOrderConfirmInfo(Long orderId, BigDecimal shares, BigDecimal nav, BigDecimal fee) {
+    private void updateOrderConfirmInfo(Long orderId, BigDecimal shares, BigDecimal nav, Long fee) {
         tradeOrderService.updateConfirmInfo(orderId, shares, nav, fee);
     }
 
-    private void updateOrderAmountForPayout(Long orderId, BigDecimal payout) {
+    private void updateOrderAmountForPayout(Long orderId, Long payout) {
         tradeOrderService.updateOrderAmount(orderId, payout);
     }
 }

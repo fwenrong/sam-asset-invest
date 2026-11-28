@@ -12,7 +12,7 @@ import java.time.LocalDate;
  * 交易订单（申购 / 赎回）。
  *
  * <p>冗余 customer_name / product_code / product_name 仅供列表展示，
- * 关联以 ID 为准；金额与份额一律 BigDecimal。
+ * 关联以 ID 为准；金额一律 Long（分），份额/净值一律 BigDecimal。
  */
 @Data
 @EqualsAndHashCode(callSuper = true)
@@ -38,8 +38,8 @@ public class TradeOrderDO extends BaseDO {
     /** 预计确认日（T+N，默认 T+1，跳过节假日为后续增强项） */
     private LocalDate confirmDate;
 
-    /** 申购：申购金额；赎回：赎回金额（按份额 × 净值于确认时回填；MVP 按金额赎回） */
-    private BigDecimal amount;
+    /** 申购：申购金额；赎回：赎回金额（按份额 × 净值于确认时回填；MVP 按金额赎回）。单位：分 */
+    private Long amount;
 
     /** 份额（申购确认后回填；赎回为按金额折算，确认时回填） */
     private BigDecimal shares;
@@ -47,8 +47,8 @@ public class TradeOrderDO extends BaseDO {
     /** 适用净值（确认时回填） */
     private BigDecimal nav;
 
-    /** 费用（确认时计算） */
-    private BigDecimal fee;
+    /** 费用（确认时计算，分） */
+    private Long fee;
 
     /** 状态：见 {@link com.sam.invest.trade.enums.OrderStatusEnum} */
     private String status;

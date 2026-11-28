@@ -43,7 +43,7 @@ web/（前端，独立 npm 工程）
 
 ## 代码约定（违反会导致真实生产缺陷）
 
-1. **金额/份额/净值**：`DECIMAL(20,2)` / `DECIMAL(26,8)`，Java 一律 `BigDecimal`，禁 double/float；Long ID 序列化为 String（Jackson 模块 `sam-invest-web` 已配置，见 `sam-server` 的 `WebConfig`）
+1. **金额/份额/净值**：金额一律 **`BIGINT` 存"分"、Java 一律 `Long`**（V10 迁移已全量转换，禁 double/float/BigDecimal 表示金额）；份额/净值/每份额分红等"单位值"保持 `DECIMAL(26,8)` + `BigDecimal`，费率保持 `DECIMAL(6,4)`。金额与单位值混算以元（scale 2、HALF_UP）为中间量，结果经 `MoneyUtil.toFen()` 取分为止；金额展示串用 `MoneyUtil.toYuanPlain()`。传输层：`Long` 经全局 `Long→String` 序列化为 JSON 字符串（Jackson 模块 `sam-invest-web`，见 `sam-server` 的 `WebConfig`），前端分↔元唯一入口 `web/src/utils/money.ts`（展示一律元）
 2. **状态机**：订单/清算单/分红方案的状态推进必须用条件更新守卫（`UPDATE ... WHERE status=期望原态`，0 行即冲突报错），并追加日志表（`trade_order_log`）；禁止读-改-写整实体 `updateById`（会覆盖并发变更的状态），必须定向列更新（`LambdaUpdateWrapper.set`）
 3. **持仓变更**：必须经 `HoldingService.lockOrCreateHolding`（`SELECT ... FOR UPDATE`）→ `applyDelta`；锁序恒为 持仓行 → 订单行；台账分录 `afterShares` 在行锁内计算
 4. **批量处理**：不要把逐单业务包进一个整体事务（内层异常标记 rollback-only，即使 catch 提交仍抛 `UnexpectedRollbackException`）；每单独立事务 + try/catch 隔离，参照 `TaServiceImpl.batchConfirm`，并保留恢复扫描（CONFIRMED 未登记）

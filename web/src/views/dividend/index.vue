@@ -13,6 +13,7 @@ import {
   type DividendPlan,
 } from '@/api/dividend'
 import { getProductPage, type ProductRow } from '@/api/product'
+import { fenToYuan } from '@/utils/money'
 
 const userStore = useUserStore()
 
@@ -45,7 +46,7 @@ async function load() {
       keyword: query.keyword || undefined,
     })
     rows.value = data.list
-    total.value = data.total
+    total.value = Number(data.total)
   } finally {
     loading.value = false
   }
@@ -54,6 +55,12 @@ async function load() {
 function fmt(v?: string | number, digits = 2): string {
   if (v === undefined || v === null) return '—'
   return Number(v).toLocaleString('zh-CN', { minimumFractionDigits: digits, maximumFractionDigits: digits })
+}
+
+/** 金额展示：后端存分，统一转元；每份额分红（单位值）用 fmt */
+function fmtMoney(v?: string | number): string {
+  if (v === undefined || v === null) return '—'
+  return fenToYuan(v)
 }
 
 /* ---------- 详情抽屉 ---------- */
@@ -212,7 +219,7 @@ onMounted(load)
         </el-table-column>
         <el-table-column label="分红总额" width="130" align="right">
           <template #default="{ row }">
-            <span class="num">{{ fmt((row as DividendPlan).totalAmount) }}</span>
+            <span class="num">{{ fmtMoney((row as DividendPlan).totalAmount) }}</span>
           </template>
         </el-table-column>
         <el-table-column prop="recordDate" label="登记日" width="105" />
@@ -294,7 +301,7 @@ onMounted(load)
             </el-table-column>
             <el-table-column label="分红金额" width="110" align="right">
               <template #default="{ row }">
-                <span class="num">{{ fmt(row.dividendAmount) }}</span>
+                <span class="num">{{ fmtMoney(row.dividendAmount) }}</span>
               </template>
             </el-table-column>
             <el-table-column label="再投份额" width="100" align="right">

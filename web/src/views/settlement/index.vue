@@ -11,6 +11,7 @@ import {
   getSummary,
   type SettlementBill,
 } from '@/api/settlement'
+import { fenToYuan } from '@/utils/money'
 
 const userStore = useUserStore()
 
@@ -62,9 +63,10 @@ const kpis = computed(() => [
   },
 ])
 
+/** 金额展示：后端存分，统一转元（千分位 + 2 位小数） */
 function fmtMoney(v?: string | number): string {
   if (!v) return '0.00'
-  return Number(v).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  return fenToYuan(v)
 }
 
 async function load() {
@@ -83,7 +85,7 @@ async function load() {
       getSummary(),
     ])
     rows.value = page.list
-    total.value = page.total
+    total.value = Number(page.total)
     summary.value = s
   } finally {
     loading.value = false

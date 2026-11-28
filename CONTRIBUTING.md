@@ -15,7 +15,7 @@
    - 状态机推进必须用条件更新守卫 + 落日志
    - 持仓变更必须走 `lockOrCreateHolding` 行锁
    - 单号必须走 `SerialService`，禁止 count+1
-   - 金额一律 `BigDecimal`、更新一律定向列
+   - 金额一律 `Long`（分，中间运算用 `MoneyUtil` 以元 HALF_UP 取分）、更新一律定向列
 3. 涉及并发/资金正确性的改动，必须通过验证脚本：
    ```bash
    # 后端启动后

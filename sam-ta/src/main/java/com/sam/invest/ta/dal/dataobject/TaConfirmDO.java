@@ -42,11 +42,11 @@ public class TaConfirmDO extends BaseDO {
     /** 确认份额（赎回为减少份额） */
     private BigDecimal confirmShares;
 
-    /** 确认金额 */
-    private BigDecimal confirmAmount;
+    /** 确认金额（分） */
+    private Long confirmAmount;
 
-    /** 费用 */
-    private BigDecimal fee;
+    /** 费用（分） */
+    private Long fee;
 
     /** 状态：0-有效 1-已撤销 */
     private Integer status;

@@ -20,17 +20,19 @@ public interface HoldingService {
     /**
      * 在已持有行锁的持仓实体上应用变动（调用方须先经 {@link #lockOrCreateHolding} 取得实体）。
      * 扣减导致负份额时抛出异常并回滚调用方事务。
+     *
+     * @param deltaCost 变动成本（分）
      */
     void applyDelta(com.sam.invest.holding.dal.dataobject.HoldingDO locked,
-                    java.math.BigDecimal deltaShares, java.math.BigDecimal deltaCost);
+                    java.math.BigDecimal deltaShares, java.lang.Long deltaCost);
 
     /**
      * 应用持仓变动（申购确认加仓 / 赎回确认减仓），幂等由调用方（TA 确认事务）保证。
      *
-     * @param deltaShares  变动份额（正-加仓 负-减仓）
-     * @param deltaCost    变动成本（申购为确认金额；赎回按比例结转出）
+     * @param deltaShares 变动份额（正-加仓 负-减仓）
+     * @param deltaCost   变动成本（分；申购为确认金额，赎回按比例结转出）
      */
-    void applyChange(Long customerId, Long productId, java.math.BigDecimal deltaShares, java.math.BigDecimal deltaCost);
+    void applyChange(Long customerId, Long productId, java.math.BigDecimal deltaShares, java.lang.Long deltaCost);
 
     /** 持仓分页（市值/浮盈按产品最新净值实时计算，红涨绿跌） */
     PageResult<HoldingRespVO> getHoldingPage(Long customerId, Long productId, int pageNo, int pageSize);

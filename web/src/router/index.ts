@@ -64,13 +64,18 @@ const router = createRouter({
         },
         {
           path: 'system/role',
-          component: () => import('@/views/placeholder/ComingSoon.vue'),
+          component: () => import('@/views/system/role/index.vue'),
           meta: { title: '角色管理' },
         },
         {
           path: 'system/menu',
-          component: () => import('@/views/placeholder/ComingSoon.vue'),
+          component: () => import('@/views/system/menu/index.vue'),
           meta: { title: '菜单管理' },
+        },
+        {
+          path: 'system/dict',
+          component: () => import('@/views/system/dict/index.vue'),
+          meta: { title: '数据字典' },
         },
       ],
     },

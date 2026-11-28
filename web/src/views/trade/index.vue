@@ -14,6 +14,7 @@ import {
 import { batchConfirm } from '@/api/ta'
 import { getCustomerPage, type CustomerRow } from '@/api/customer'
 import { getProductPage, type ProductRow } from '@/api/product'
+import { fenToYuan, yuanToFen } from '@/utils/money'
 
 const userStore = useUserStore()
 const route = useRoute()
@@ -109,7 +110,7 @@ async function load() {
       status: query.status || undefined,
     })
     rows.value = data.list
-    total.value = data.total
+    total.value = Number(data.total)
   } finally {
     loading.value = false
   }
@@ -211,7 +212,7 @@ async function save() {
       bizType: form.bizType,
       customerId: form.customerId,
       productId: form.productId,
-      amount: String(form.amount),
+      amount: yuanToFen(form.amount),
       remark: form.remark || undefined,
       clientReqId: form.clientReqId || undefined,
     })
@@ -226,7 +227,7 @@ async function save() {
 /* ---------- 撤单 ---------- */
 async function onCancel(row: OrderRow) {
   const { value } = await ElMessageBox.prompt(
-    `确认撤销订单 ${row.orderNo}（${TYPE_LABELS[row.bizType]} · ${row.customerName} · ¥${Number(row.amount).toLocaleString('zh-CN')}）？`,
+    `确认撤销订单 ${row.orderNo}（${TYPE_LABELS[row.bizType]} · ${row.customerName} · ¥${fenToYuan(row.amount)}）？`,
     '撤单确认',
     { inputPlaceholder: '撤单原因（可留空）', type: 'warning' },
   )
@@ -235,9 +236,10 @@ async function onCancel(row: OrderRow) {
   await load()
 }
 
+/** 金额展示：后端存分，统一转元（千分位 + 2 位小数）；空值显示 — */
 function fmtMoney(v?: string | number): string {
   if (v === undefined || v === null) return '—'
-  return Number(v).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  return fenToYuan(v)
 }
 
 /* ---------- 批量份额确认（调用 TA 批处理） ---------- */

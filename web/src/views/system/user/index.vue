@@ -1,26 +1,25 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import request from '@/api/request'
 import { useUserStore } from '@/stores/user'
+import {
+  createUser,
+  getRoleList,
+  getUserPage,
+  resetUserPassword,
+  updateUser,
+  updateUserStatus,
+  type RoleRow,
+  type UserRow,
+  type UserSave,
+} from '@/api/system'
 
 const userStore = useUserStore()
-
-interface UserRow {
-  id: string
-  username: string
-  nickname: string
-  mobile?: string
-  email?: string
-  status: number
-  createTime: string
-  roleIds: string[]
-}
 
 const loading = ref(false)
 const rows = ref<UserRow[]>([])
 const total = ref(0)
-const roles = ref<{ id: string; name: string }[]>([])
+const roles = ref<RoleRow[]>([])
 
 const query = reactive({ pageNo: 1, pageSize: 10, keyword: '', status: undefined as number | undefined })
 
@@ -38,19 +37,16 @@ const form = reactive({
 async function load() {
   loading.value = true
   try {
-    const data = await request.get('/system/user/page', { params: query }) as any as {
-      total: number
-      list: UserRow[]
-    }
+    const data = await getUserPage({ ...query })
     rows.value = data.list
-    total.value = data.total
+    total.value = Number(data.total)
   } finally {
     loading.value = false
   }
 }
 
 async function loadRoles() {
-  roles.value = (await request.get('/system/role/list')) as any as { id: string; name: string }[]
+  roles.value = await getRoleList()
 }
 
 function openCreate() {
@@ -61,15 +57,30 @@ function openCreate() {
 
 function openEdit(row: UserRow) {
   dialogTitle.value = '编辑用户'
-  Object.assign(form, { ...row })
+  Object.assign(form, {
+    id: row.id,
+    username: row.username,
+    nickname: row.nickname,
+    mobile: row.mobile || '',
+    email: row.email || '',
+    roleIds: [...row.roleIds],
+  })
   dialogVisible.value = true
 }
 
 async function save() {
+  const payload: UserSave = {
+    id: form.id,
+    username: form.username,
+    nickname: form.nickname,
+    mobile: form.mobile || undefined,
+    email: form.email || undefined,
+    roleIds: form.roleIds,
+  }
   if (form.id) {
-    await request.put('/system/user/update', form)
+    await updateUser(payload)
   } else {
-    await request.post('/system/user/create', form)
+    await createUser(payload)
     ElMessage.info(`初始密码为 sam@2026，请提醒用户登录后修改`)
   }
   dialogVisible.value = false
@@ -81,7 +92,7 @@ async function toggleStatus(row: UserRow) {
   await ElMessageBox.confirm(`确认${next === 1 ? '停用' : '启用'}用户「${row.nickname}」？`, '提示', {
     type: 'warning',
   })
-  await request.put('/system/user/status', { id: row.id, status: next })
+  await updateUserStatus(row.id, next)
   await load()
 }
 
@@ -90,7 +101,7 @@ async function resetPwd(row: UserRow) {
     inputType: 'password',
     inputValidator: (v: string) => (v && v.length >= 8 && v.length <= 32) || '长度需在 8-32 位之间',
   })
-  await request.put('/system/user/reset-password', { id: row.id, password: value })
+  await resetUserPassword(row.id, value)
   ElMessage.success('密码已重置')
 }
 

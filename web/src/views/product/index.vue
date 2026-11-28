@@ -16,6 +16,7 @@ import {
   type ProductSave,
 } from '@/api/product'
 import { getPlanPage, type DividendPlan } from '@/api/dividend'
+import { fenToYuan } from '@/utils/money'
 
 const userStore = useUserStore()
 const route = useRoute()
@@ -41,15 +42,16 @@ async function load() {
   try {
     const data = await getProductPage({ ...query })
     rows.value = data.list
-    total.value = data.total
+    total.value = Number(data.total)
   } finally {
     loading.value = false
   }
 }
 
+/** 金额展示：后端存分，统一转元（规模 scale 为分）；净值/费率不适用 */
 function fmtMoney(v?: string | number): string {
   if (v === undefined || v === null) return '—'
-  return Number(v).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  return fenToYuan(v)
 }
 
 /* ---------- 详情抽屉 + 净值走势 ---------- */
@@ -466,7 +468,7 @@ onMounted(() => {
             </el-table-column>
             <el-table-column label="分红总额" width="110" align="right">
               <template #default="{ row }">
-                <span class="num">{{ row.totalAmount ? Number(row.totalAmount).toLocaleString('zh-CN', { minimumFractionDigits: 2 }) : '—' }}</span>
+                <span class="num">{{ row.totalAmount ? fenToYuan(row.totalAmount) : '—' }}</span>
               </template>
             </el-table-column>
             <el-table-column label="状态" width="90">

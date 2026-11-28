@@ -1,0 +1,212 @@
+import request from './request'
+
+/* ---------- 用户 ---------- */
+
+export interface UserRow {
+  id: string
+  username: string
+  nickname: string
+  mobile?: string
+  email?: string
+  status: number
+  createTime: string
+  roleIds: string[]
+}
+
+export interface UserSave {
+  id?: string
+  username?: string
+  nickname: string
+  mobile?: string
+  email?: string
+  roleIds?: string[]
+}
+
+export function getUserPage(params: { pageNo: number; pageSize: number; keyword?: string; status?: number }) {
+  return request.get('/system/user/page', { params }) as Promise<{ total: number; list: UserRow[] }>
+}
+
+export function createUser(data: UserSave) {
+  return request.post('/system/user/create', data) as Promise<string>
+}
+
+export function updateUser(data: UserSave) {
+  return request.put('/system/user/update', data)
+}
+
+export function updateUserStatus(id: string, status: number) {
+  return request.put('/system/user/status', { id, status })
+}
+
+export function resetUserPassword(id: string, password: string) {
+  return request.put('/system/user/reset-password', { id, password })
+}
+
+/* ---------- 角色 ---------- */
+
+export interface RoleRow {
+  id: string
+  name: string
+  code: string
+  sort: number
+  status: number
+  remark?: string
+  createTime: string
+}
+
+/** 启用角色列表（用户管理下拉用） */
+export function getRoleList() {
+  return request.get('/system/role/list') as Promise<RoleRow[]>
+}
+
+export function getRolePage(params: { pageNo: number; pageSize: number; keyword?: string; status?: number }) {
+  return request.get('/system/role/page', { params }) as Promise<{ total: number; list: RoleRow[] }>
+}
+
+export interface RoleSave {
+  id?: string
+  name: string
+  code: string
+  sort?: number
+  status?: number
+  remark?: string
+}
+
+export function createRole(data: RoleSave) {
+  return request.post('/system/role/create', data) as Promise<string>
+}
+
+export function updateRole(data: RoleSave) {
+  return request.put('/system/role/update', data)
+}
+
+export function updateRoleStatus(id: string, status: number) {
+  return request.put('/system/role/status', { id, status })
+}
+
+export function deleteRole(id: string) {
+  return request.delete('/system/role/delete', { params: { id } })
+}
+
+export function getRoleMenuIds(roleId: string) {
+  return request.get('/system/role/menu-ids', { params: { roleId } }) as Promise<string[]>
+}
+
+export function assignRoleMenus(roleId: string, menuIds: string[]) {
+  return request.put('/system/role/assign-menus', { roleId, menuIds })
+}
+
+/* ---------- 菜单 ---------- */
+
+export interface MenuRow {
+  id: string
+  name: string
+  /** D-目录 M-菜单 B-按钮 */
+  type: 'D' | 'M' | 'B'
+  parentId: string
+  permission?: string
+  path?: string
+  component?: string
+  icon?: string
+  sort: number
+  status: number
+  children: MenuRow[]
+}
+
+export function getMenuTree() {
+  return request.get('/system/menu/tree') as Promise<MenuRow[]>
+}
+
+export interface MenuSave {
+  id?: string
+  name: string
+  permission?: string
+  type: 'D' | 'M' | 'B'
+  parentId: string
+  path?: string
+  component?: string
+  icon?: string
+  sort?: number
+  status?: number
+}
+
+export function saveMenu(data: MenuSave) {
+  return request.post('/system/menu/save', data) as Promise<string>
+}
+
+export function deleteMenu(id: string) {
+  return request.delete('/system/menu/delete', { params: { id } })
+}
+
+/* ---------- 数据字典 ---------- */
+
+export interface DictTypeRow {
+  id: string
+  name: string
+  code: string
+  remark?: string
+  status: number
+  createTime: string
+}
+
+export interface DictDataRow {
+  id: string
+  dictTypeId: string
+  label: string
+  value: string
+  sort: number
+  remark?: string
+  status: number
+  createTime: string
+}
+
+export function getDictTypePage(params: { pageNo: number; pageSize: number; keyword?: string; status?: number }) {
+  return request.get('/system/dict/type/page', { params }) as Promise<{ total: number; list: DictTypeRow[] }>
+}
+
+export interface DictTypeSave {
+  id?: string
+  name: string
+  code: string
+  remark?: string
+  status?: number
+}
+
+export function createDictType(data: DictTypeSave) {
+  return request.post('/system/dict/type/create', data) as Promise<string>
+}
+
+export function updateDictType(data: DictTypeSave) {
+  return request.put('/system/dict/type/update', data)
+}
+
+export function deleteDictType(id: string) {
+  return request.delete('/system/dict/type/delete', { params: { id } })
+}
+
+export function getDictDataList(dictTypeId: string) {
+  return request.get('/system/dict/data/list', { params: { dictTypeId } }) as Promise<DictDataRow[]>
+}
+
+export interface DictDataSave {
+  id?: string
+  dictTypeId: string
+  label: string
+  value: string
+  sort?: number
+  remark?: string
+  status?: number
+}
+
+export function saveDictData(data: DictDataSave) {
+  return request.post('/system/dict/data/save', data) as Promise<string>
+}
+
+export function deleteDictData(id: string) {
+  return request.delete('/system/dict/data/delete', { params: { id } })
+}
+
+/** 业务表单下拉取值：按编码取启用字典项（登录即可调用，无需字典权限） */
+export function fetchDictOptions(code: string) {
+  return request.get('/system/dict/data/by-code', { params: { code } }) as Promise<DictDataRow[]>
+}

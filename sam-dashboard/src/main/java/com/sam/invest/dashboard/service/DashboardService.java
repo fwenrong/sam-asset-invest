@@ -1,6 +1,7 @@
 package com.sam.invest.dashboard.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.sam.invest.common.util.MoneyUtil;
 import com.sam.invest.dashboard.vo.DashboardSummaryRespVO;
 import com.sam.invest.dividend.dal.dataobject.DividendPlanDO;
 import com.sam.invest.dividend.dal.mysql.DividendPlanMapper;
@@ -15,7 +16,6 @@ import com.sam.invest.trade.dal.mysql.TradeOrderMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
-import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -42,21 +42,21 @@ public class DashboardService {
         LocalDate today = LocalDate.now();
         List<ProductDO> products = productMapper.selectList(null);
 
-        BigDecimal totalScale = products.stream()
-                .map(ProductDO::getScale)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        long totalScale = products.stream()
+                .mapToLong(p -> p.getScale() == null ? 0L : p.getScale())
+                .sum();
 
         List<TradeOrderDO> todayOrders = tradeOrderMapper.selectList(new LambdaQueryWrapper<TradeOrderDO>()
                 .eq(TradeOrderDO::getApplyDate, today)
                 .ne(TradeOrderDO::getStatus, "CANCELLED"));
-        BigDecimal todayPurchase = todayOrders.stream()
+        long todayPurchase = todayOrders.stream()
                 .filter(o -> o.getBizType() == 0)
-                .map(TradeOrderDO::getAmount)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-        BigDecimal todayRedeem = todayOrders.stream()
+                .mapToLong(o -> o.getAmount() == null ? 0L : o.getAmount())
+                .sum();
+        long todayRedeem = todayOrders.stream()
                 .filter(o -> o.getBizType() == 1)
-                .map(TradeOrderDO::getAmount)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
+                .mapToLong(o -> o.getAmount() == null ? 0L : o.getAmount())
+                .sum();
 
         // 待办：待缴款 / 待划返款 / 待确认订单 / 待发放分红
         List<SettlementBillDO> pendingPay = settlementBillMapper.selectList(new LambdaQueryWrapper<SettlementBillDO>()
@@ -133,15 +133,15 @@ public class DashboardService {
         for (int i = 6; i >= 0; i--) {
             dates.add(LocalDate.now().minusDays(i).toString());
         }
-        Map<String, Map<Integer, BigDecimal>> byDate = orders.stream().collect(Collectors.groupingBy(
+        Map<String, Map<Integer, Long>> byDate = orders.stream().collect(Collectors.groupingBy(
                 o -> o.getApplyDate().toString(),
                 Collectors.groupingBy(TradeOrderDO::getBizType,
-                        Collectors.reducing(BigDecimal.ZERO, TradeOrderDO::getAmount, BigDecimal::add))));
-        List<BigDecimal> purchase = new ArrayList<>();
-        List<BigDecimal> redeem = new ArrayList<>();
+                        Collectors.reducing(0L, o -> o.getAmount() == null ? 0L : o.getAmount(), Long::sum))));
+        List<Long> purchase = new ArrayList<>();
+        List<Long> redeem = new ArrayList<>();
         for (String date : dates) {
-            purchase.add(byDate.getOrDefault(date, Map.of()).getOrDefault(0, BigDecimal.ZERO));
-            redeem.add(byDate.getOrDefault(date, Map.of()).getOrDefault(1, BigDecimal.ZERO));
+            purchase.add(byDate.getOrDefault(date, Map.of()).getOrDefault(0, 0L));
+            redeem.add(byDate.getOrDefault(date, Map.of()).getOrDefault(1, 0L));
         }
         List<Map<String, Object>> result = new ArrayList<>();
         Map<String, Object> p = new HashMap<>();
@@ -192,7 +192,7 @@ public class DashboardService {
                     "%s %s %s ¥%s · %s".formatted(order.getCustomerName(),
                             order.getBizType() == 0 ? "申购" : "赎回",
                             order.getProductName(),
-                            order.getAmount().toPlainString(),
+                            MoneyUtil.toYuanPlain(order.getAmount()),
                             action),
                     type));
         }
@@ -207,7 +207,7 @@ public class DashboardService {
                     bill.getConfirmTime().toString(),
                     "%s %s ¥%s · %s".formatted(bill.getCustomerName(),
                             bill.getBizType() == 0 ? "缴款单" : "返款单",
-                            bill.getAmount().toPlainString(),
+                            MoneyUtil.toYuanPlain(bill.getAmount()),
                             action),
                     "settle"));
         }

@@ -26,7 +26,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
-import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.HashMap;
@@ -185,7 +184,7 @@ public class SettlementServiceImpl implements SettlementService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public SettlementBillDO createDividendBill(Long dividendDetailId, Long customerId, String customerName,
-                                               BigDecimal amount) {
+                                               Long amount) {
         SettlementBillDO exists = billMapper.selectByDividendDetailId(dividendDetailId);
         if (exists != null) {
             return exists;
@@ -233,7 +232,7 @@ public class SettlementServiceImpl implements SettlementService {
                     + statusKeyOf(row.getStatus());
             Map<String, Object> item = byKey.computeIfAbsent(key, k -> new HashMap<>());
             item.put("count", row.getCnt() == null ? 0 : row.getCnt());
-            item.put("amount", row.getTotal() == null ? BigDecimal.ZERO : row.getTotal());
+            item.put("amount", row.getTotal() == null ? 0L : row.getTotal());
         }
         Map<String, Object> result = new HashMap<>();
         result.put("purchasePending", byKey.getOrDefault("purchasePending", emptyAgg()));
@@ -256,7 +255,7 @@ public class SettlementServiceImpl implements SettlementService {
     private Map<String, Object> emptyAgg() {
         Map<String, Object> item = new HashMap<>();
         item.put("count", 0);
-        item.put("amount", BigDecimal.ZERO);
+        item.put("amount", 0L);
         return item;
     }
 

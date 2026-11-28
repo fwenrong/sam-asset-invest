@@ -9,11 +9,13 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -38,5 +40,13 @@ public class SysMenuController {
     @PostMapping("/save")
     public CommonResult<Long> saveMenu(@Valid @RequestBody MenuSaveReqVO reqVO) {
         return CommonResult.success(menuService.saveMenu(reqVO));
+    }
+
+    @Operation(summary = "删除菜单（有子级时拒绝）")
+    @SaCheckPermission("system:menu:save")
+    @DeleteMapping("/delete")
+    public CommonResult<Void> deleteMenu(@RequestParam("id") Long id) {
+        menuService.deleteMenu(id);
+        return CommonResult.success();
     }
 }

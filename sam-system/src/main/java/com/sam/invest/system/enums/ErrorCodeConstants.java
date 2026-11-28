@@ -15,7 +15,17 @@ public enum ErrorCodeConstants implements ErrorCode {
     USER_USERNAME_DUPLICATE(1_002_000_003, "用户名已存在"),
     MENU_NOT_EXISTS(1_002_001_000, "菜单不存在"),
     MENU_NAME_DUPLICATE(1_002_001_001, "同级菜单名称已存在"),
-    MENU_PARENT_INVALID(1_002_001_002, "父菜单不合法");
+    MENU_PARENT_INVALID(1_002_001_002, "父菜单不合法"),
+    MENU_HAS_CHILDREN(1_002_001_003, "存在子菜单，请先删除子级"),
+    ROLE_NOT_EXISTS(1_002_002_000, "角色不存在"),
+    ROLE_CODE_DUPLICATE(1_002_002_001, "角色编码已存在"),
+    ROLE_SUPER_ADMIN_PROTECTED(1_002_002_002, "内置超级管理员角色不允许修改或删除"),
+    ROLE_HAS_USERS(1_002_002_003, "角色已分配给用户，请先解除绑定后再删除"),
+    DICT_TYPE_NOT_EXISTS(1_002_003_000, "字典类型不存在"),
+    DICT_TYPE_CODE_DUPLICATE(1_002_003_001, "字典编码已存在"),
+    DICT_TYPE_HAS_DATA(1_002_003_002, "字典类型下存在字典项，请先清空后再删除"),
+    DICT_DATA_NOT_EXISTS(1_002_003_003, "字典项不存在"),
+    DICT_DATA_VALUE_DUPLICATE(1_002_003_004, "同一字典下存储值已存在");
 
     private final int code;
     private final String msg;

@@ -9,6 +9,7 @@ export interface SettlementBill {
   orderNo?: string
   customerId: string
   customerName: string
+  /** 金额（分），展示用 utils/money.ts fenToYuan 转元 */
   amount: string
   bankName?: string
   bankAccountNo?: string
@@ -31,7 +32,7 @@ export function getBillPage(params: {
 }
 
 export function getSummary() {
-  return request.get('/settlement/summary') as Promise<Record<string, { count: number; amount: string }>>
+  return request.get('/settlement/summary') as Promise<Record<string, { count: number; /** 金额（分） */ amount: string }>>
 }
 
 export function ensureBills() {

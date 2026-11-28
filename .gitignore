@@ -38,3 +38,4 @@ config/
 **/application-local.yaml
 **/application-local.yml
 .env
+.zcode/

@@ -39,8 +39,8 @@ public class ProductDO extends BaseDO {
     /** 净值日期 */
     private LocalDate navDate;
 
-    /** 产品规模（元） */
-    private BigDecimal scale;
+    /** 产品规模（分） */
+    private Long scale;
 
     private String manager;
 

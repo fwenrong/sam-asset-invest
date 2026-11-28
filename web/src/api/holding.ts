@@ -8,9 +8,12 @@ export interface HoldingRow {
   productCode: string
   productName: string
   shares: string
+  /** 持仓成本（分） */
   costAmount: string
   nav?: string
+  /** 市值（分） */
   marketValue?: string
+  /** 浮动盈亏（分） */
   profit?: string
   profitRate?: string
 }

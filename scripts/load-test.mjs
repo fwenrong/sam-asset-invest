@@ -1,6 +1,9 @@
 // 压测：50 并发下单唯一性 + 150 单批量确认吞吐
 const BASE = 'http://127.0.0.1:48080';
 
+// 金额一律以"分"传输（后端 BIGINT 存分，见 AGENTS.md 代码约定 1）；按元定义、×FEN 转分发送
+const FEN = 100;
+
 async function login() {
   const res = await fetch(BASE + '/auth/login', {
     method: 'POST',
@@ -28,7 +31,7 @@ async function api(path, { method = 'GET', token, body } = {}) {
   console.log('[P1] 50 并发申购下单（全新幂等键）');
   const t0 = Date.now();
   const r1 = await Promise.all(Array.from({ length: 50 }, (_, i) =>
-    api('/trade/order/create', { method: 'POST', token: admin, body: { bizType: 0, customerId: 3, productId: 3, amount: 2000 + i, clientReqId: 'load-' + Date.now() + '-' + i } })));
+    api('/trade/order/create', { method: 'POST', token: admin, body: { bizType: 0, customerId: 3, productId: 3, amount: (2000 + i) * FEN, clientReqId: 'load-' + Date.now() + '-' + i } })));
   const ok1 = r1.filter(r => r.code === 0);
   const uniq = new Set(ok1.map(r => r.data.orderNo));
   const fails1 = r1.filter(r => r.code !== 0);
@@ -42,7 +45,7 @@ async function api(path, { method = 'GET', token, body } = {}) {
   let seededOk = 0;
   for (let batch = 0; batch < 3; batch++) {
     const rs = await Promise.all(Array.from({ length: 50 }, (_, i) =>
-      api('/trade/order/create', { method: 'POST', token: admin, body: { bizType: 0, customerId: 3, productId: 3, amount: 1000 + batch * 50 + i, clientReqId: 'seed-' + Date.now() + '-' + batch + '-' + i } })));
+      api('/trade/order/create', { method: 'POST', token: admin, body: { bizType: 0, customerId: 3, productId: 3, amount: (1000 + batch * 50 + i) * FEN, clientReqId: 'seed-' + Date.now() + '-' + batch + '-' + i } })));
     seededOk += rs.filter(r => r.code === 0).length;
   }
   console.log(`  API 播种 ${seededOk}/150 笔 SUBMIT 申购订单，耗时 ${Date.now() - tSeed}ms`);

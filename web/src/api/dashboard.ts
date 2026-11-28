@@ -1,8 +1,11 @@
 import request from './request'
 
 export interface DashboardSummary {
+  /** 管理规模（分） */
   totalScale: string
+  /** 今日申购金额（分） */
   todayPurchase: string
+  /** 今日赎回金额（分） */
   todayRedeem: string
   todoPayBills: number
   todoRedeemBills: number
@@ -30,6 +33,7 @@ export function getNavTrend() {
 export interface BarSeries {
   name: string
   dates: string[]
+  /** 金额（分），图表展示前用 utils/money.ts fenToYuan 转元 */
   values: string[]
 }
 
@@ -39,6 +43,7 @@ export function getPurchaseRedeem() {
 
 export interface PieItem {
   name: string
+  /** 产品规模（分） */
   value: string
 }
 

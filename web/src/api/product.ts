@@ -17,6 +17,7 @@ export interface ProductRow {
   navAcc: string
   navDate?: string
   navChangePct?: string
+  /** 产品规模（分） */
   scale: string
   manager?: string
   custodian?: string

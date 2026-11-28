@@ -13,6 +13,7 @@ import {
   type DashboardSummary,
   type RecentEvent,
 } from '@/api/dashboard'
+import { fenToYuan, fenToYuanNumber } from '@/utils/money'
 
 const userStore = useUserStore()
 const router = useRouter()
@@ -47,9 +48,10 @@ const greeting = computed(() => {
   return '晚上好'
 })
 
+/** 金额展示：后端存分，统一转元（千分位 + 2 位小数）；空值显示 -- */
 function fmtMoney(v?: string | number): string {
   if (v === undefined || v === null) return '--'
-  return Number(v).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  return fenToYuan(v)
 }
 
 function render() {
@@ -112,14 +114,14 @@ function renderBar() {
           type: 'bar',
           barMaxWidth: 18,
           itemStyle: { color: '#2E6BFF', borderRadius: [4, 4, 0, 0] },
-          data: series.find((s) => s.name === '申购')?.values.map(Number) || [],
+          data: series.find((s) => s.name === '申购')?.values.map(fenToYuanNumber) || [],
         },
         {
           name: '赎回',
           type: 'bar',
           barMaxWidth: 18,
           itemStyle: { color: '#8B5CF6', borderRadius: [4, 4, 0, 0] },
-          data: series.find((s) => s.name === '赎回')?.values.map(Number) || [],
+          data: series.find((s) => s.name === '赎回')?.values.map(fenToYuanNumber) || [],
         },
       ],
     })
@@ -133,7 +135,8 @@ function renderPie() {
   charts.push(chart)
   getProductDistribution().then((items) => {
     chart.setOption({
-      tooltip: { trigger: 'item', valueFormatter: (v: number) => fmtMoney(v) },
+      // 环图数据保持分（占比与单位无关），tooltip 转元展示
+      tooltip: { trigger: 'item', valueFormatter: (v: number) => fenToYuan(v) },
       legend: { bottom: 0, itemWidth: 12, textStyle: { fontSize: 11, color: '#5B6B84' } },
       series: [
         {

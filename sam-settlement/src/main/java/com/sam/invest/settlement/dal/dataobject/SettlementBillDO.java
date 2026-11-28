@@ -5,7 +5,6 @@ import com.sam.invest.common.pojo.BaseDO;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
-import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 /**
@@ -39,7 +38,8 @@ public class SettlementBillDO extends BaseDO {
     private Long customerId;
     private String customerName;
 
-    private BigDecimal amount;
+    /** 金额（分） */
+    private Long amount;
 
     private String bankName;
     private String bankAccountNo;

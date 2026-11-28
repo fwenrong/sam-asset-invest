@@ -62,7 +62,7 @@ public class TradeOrderServiceImpl implements TradeOrderService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public OrderRespVO createOrder(OrderCreateReqVO reqVO) {
-        if (reqVO.getAmount().compareTo(BigDecimal.ZERO) <= 0) {
+        if (reqVO.getAmount() == null || reqVO.getAmount() <= 0) {
             throw ErrorCodeConstants.ORDER_AMOUNT_INVALID.exception();
         }
         // 幂等防重：同一 client_req_id 直接返回已建订单（网络重试/双击提交安全）
@@ -196,7 +196,7 @@ public class TradeOrderServiceImpl implements TradeOrderService {
     }
 
     @Override
-    public void updateConfirmInfo(Long orderId, BigDecimal shares, BigDecimal nav, BigDecimal fee) {
+    public void updateConfirmInfo(Long orderId, BigDecimal shares, BigDecimal nav, Long fee) {
         // 定向列更新：禁止整实体回写（并发下会把读取时的旧 status 覆盖回去，破坏状态机）
         orderMapper.update(null, new LambdaUpdateWrapper<TradeOrderDO>()
                 .eq(TradeOrderDO::getId, orderId)
@@ -207,7 +207,7 @@ public class TradeOrderServiceImpl implements TradeOrderService {
     }
 
     @Override
-    public void updateOrderAmount(Long orderId, BigDecimal amount) {
+    public void updateOrderAmount(Long orderId, Long amount) {
         orderMapper.update(null, new LambdaUpdateWrapper<TradeOrderDO>()
                 .eq(TradeOrderDO::getId, orderId)
                 .set(TradeOrderDO::getAmount, amount)

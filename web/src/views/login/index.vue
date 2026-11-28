@@ -6,6 +6,7 @@ import type { FormInstance, FormRules } from 'element-plus'
 import { User, Lock } from '@element-plus/icons-vue'
 import { login } from '@/api/auth'
 import { useUserStore } from '@/stores/user'
+import logoUrl from '@/assets/logo.png'
 
 const userStore = useUserStore()
 const router = useRouter()
@@ -40,7 +41,7 @@ async function onSubmit() {
   <div class="login-page">
     <div class="login-panel">
       <div class="login-brand">
-        <div class="brand-logo">汇</div>
+        <div class="brand-logo"><img :src="logoUrl" alt="汇盈通" /></div>
         <div>
           <div class="brand-name">汇盈通</div>
           <div class="brand-sub">投资交易管理系统</div>
@@ -102,16 +103,20 @@ async function onSubmit() {
 }
 
 .brand-logo {
-  width: 52px;
-  height: 52px;
-  border-radius: 14px;
-  display: grid;
-  place-items: center;
-  font-size: 24px;
-  font-weight: 700;
-  color: #fff;
-  background: linear-gradient(135deg, var(--blue-600), var(--blue-700));
+  width: 58px;
+  height: 58px;
+  border-radius: 15px;
+  overflow: hidden;
+  flex-shrink: 0;
   box-shadow: var(--shadow-2);
+}
+
+.brand-logo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  /* 图片外围有深色底衬：放大裁切只保留品牌图形并放大汇字，圆角由容器接管 */
+  transform: scale(1.35);
 }
 
 .brand-name {

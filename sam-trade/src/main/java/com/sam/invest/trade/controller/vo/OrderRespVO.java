@@ -20,10 +20,12 @@ public class OrderRespVO {
     private String productName;
     private LocalDate applyDate;
     private LocalDate confirmDate;
-    private BigDecimal amount;
+    /** 金额（分） */
+    private Long amount;
     private BigDecimal shares;
     private BigDecimal nav;
-    private BigDecimal fee;
+    /** 费用（分） */
+    private Long fee;
     private String status;
     private String statusLabel;
     private String cancelReason;

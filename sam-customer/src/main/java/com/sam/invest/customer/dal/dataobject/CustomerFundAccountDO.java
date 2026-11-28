@@ -5,8 +5,6 @@ import com.sam.invest.common.pojo.BaseDO;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
-import java.math.BigDecimal;
-
 /**
  * 客户资金账户（绑定的银行账户 + 系统内余额视图）。
  */
@@ -26,8 +24,8 @@ public class CustomerFundAccountDO extends BaseDO {
 
     private String bankAccountName;
 
-    /** 账户余额（元） */
-    private BigDecimal balance;
+    /** 账户余额（分） */
+    private Long balance;
 
     /** 状态：0-正常 1-冻结 */
     private Integer status;

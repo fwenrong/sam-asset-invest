@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.sam.invest.common.pojo.PageResult;
 import com.sam.invest.common.sequence.SerialService;
+import com.sam.invest.common.util.MoneyUtil;
 import com.sam.invest.dividend.dal.dataobject.DividendDetailDO;
 import com.sam.invest.dividend.dal.dataobject.DividendPlanDO;
 import com.sam.invest.dividend.dal.mysql.DividendDetailMapper;
@@ -86,23 +87,24 @@ public class DividendServiceImpl implements DividendService {
         ProductDO product = productService.getValidProduct(plan.getProductId());
         BigDecimal reinvestNav = product.getNav();
 
-        BigDecimal totalAmount = BigDecimal.ZERO;
+        long totalAmount = 0L;
         for (var holding : productHoldings) {
             DividendDetailDO detail = new DividendDetailDO();
             detail.setPlanId(planId);
             detail.setCustomerId(holding.getCustomerId());
             detail.setCustomerName(holding.getCustomerName());
             detail.setHoldingShares(holding.getShares());
-            BigDecimal amount = holding.getShares().multiply(plan.getDividendPerUnit())
-                    .setScale(2, RoundingMode.HALF_UP);
+            // 分红金额（分）= 登记份额 × 每份额分红（元），HALF_UP 取分为止
+            Long amount = MoneyUtil.toFen(holding.getShares().multiply(plan.getDividendPerUnit()));
             detail.setDividendAmount(amount);
             if (plan.getMethod() == METHOD_REINVEST) {
                 detail.setReinvestNav(reinvestNav);
-                detail.setReinvestShares(amount.divide(reinvestNav, SHARES_SCALE, RoundingMode.HALF_UP));
+                detail.setReinvestShares(MoneyUtil.toYuan(amount)
+                        .divide(reinvestNav, SHARES_SCALE, RoundingMode.HALF_UP));
             }
             detail.setStatus("PENDING");
             detailMapper.insert(detail);
-            totalAmount = totalAmount.add(amount);
+            totalAmount += amount;
         }
         // 定向列更新分红总额（不整实体回写）
         planMapper.update(null, new LambdaUpdateWrapper<DividendPlanDO>()

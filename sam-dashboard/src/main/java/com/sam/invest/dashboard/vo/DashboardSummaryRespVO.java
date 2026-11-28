@@ -11,12 +11,12 @@ import java.util.List;
 @Data
 public class DashboardSummaryRespVO {
 
-    /** 管理规模（Σ 产品规模，元） */
-    private BigDecimal totalScale;
-    /** 今日申购金额 */
-    private BigDecimal todayPurchase;
-    /** 今日赎回金额 */
-    private BigDecimal todayRedeem;
+    /** 管理规模（Σ 产品规模，分） */
+    private Long totalScale;
+    /** 今日申购金额（分） */
+    private Long todayPurchase;
+    /** 今日赎回金额（分） */
+    private Long todayRedeem;
 
     private int todoPayBills;
     private int todoRedeemBills;

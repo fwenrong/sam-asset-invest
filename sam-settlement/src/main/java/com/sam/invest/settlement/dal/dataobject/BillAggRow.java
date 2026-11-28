@@ -2,10 +2,8 @@ package com.sam.invest.settlement.dal.dataobject;
 
 import lombok.Data;
 
-import java.math.BigDecimal;
-
 /**
- * 清算汇总聚合行：业务类型 × 状态的笔数与金额合计。
+ * 清算汇总聚合行：业务类型 × 状态的笔数与金额合计（金额单位：分）。
  */
 @Data
 public class BillAggRow {
@@ -16,5 +14,5 @@ public class BillAggRow {
 
     private Long cnt;
 
-    private BigDecimal total;
+    private Long total;
 }

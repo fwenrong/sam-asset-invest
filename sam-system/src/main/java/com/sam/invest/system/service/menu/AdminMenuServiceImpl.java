@@ -15,6 +15,7 @@ import com.sam.invest.system.enums.ErrorCodeConstants;
 import com.sam.invest.system.service.AdminMenuService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.util.Comparator;
@@ -99,8 +100,12 @@ public class AdminMenuServiceImpl implements AdminMenuService {
     @Override
     public Long saveMenu(MenuSaveReqVO reqVO) {
         if (reqVO.getId() == null) {
+            validateParent(reqVO.getParentId());
+            validateNameUnique(reqVO.getParentId(), reqVO.getName(), null);
             SysMenuDO menu = new SysMenuDO();
             copyFromReq(reqVO, menu);
+            menu.setCreator(getUsernameOrSystem());
+            menu.setUpdater(getUsernameOrSystem());
             menuMapper.insert(menu);
             return menu.getId();
         }
@@ -111,10 +116,50 @@ public class AdminMenuServiceImpl implements AdminMenuService {
         if (Objects.equals(reqVO.getId(), reqVO.getParentId())) {
             throw ErrorCodeConstants.MENU_PARENT_INVALID.exception();
         }
+        validateParent(reqVO.getParentId());
+        validateNameUnique(reqVO.getParentId(), reqVO.getName(), reqVO.getId());
         copyFromReq(reqVO, exists);
         exists.setUpdater(getUsernameOrSystem());
         menuMapper.updateById(exists);
         return exists.getId();
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteMenu(Long id) {
+        SysMenuDO exists = menuMapper.selectById(id);
+        if (exists == null) {
+            throw ErrorCodeConstants.MENU_NOT_EXISTS.exception();
+        }
+        Long children = menuMapper.selectCount(new LambdaQueryWrapper<SysMenuDO>()
+                .eq(SysMenuDO::getParentId, id));
+        if (children != null && children > 0) {
+            throw ErrorCodeConstants.MENU_HAS_CHILDREN.exception();
+        }
+        // 连带清理授权关系（关联表无逻辑删除位，物理删），避免残留指向已删菜单的死授权
+        roleMenuMapper.delete(new LambdaQueryWrapper<SysRoleMenuDO>().eq(SysRoleMenuDO::getMenuId, id));
+        menuMapper.deleteById(id);
+    }
+
+    /** 父节点校验：根节点 parent=0 合法，其余必须存在且为目录/菜单（按钮不能作父级） */
+    private void validateParent(Long parentId) {
+        if (parentId == null || parentId == 0) {
+            return;
+        }
+        SysMenuDO parent = menuMapper.selectById(parentId);
+        if (parent == null || "B".equals(parent.getType())) {
+            throw ErrorCodeConstants.MENU_PARENT_INVALID.exception();
+        }
+    }
+
+    /** 同级菜单名称唯一 */
+    private void validateNameUnique(Long parentId, String name, Long excludeId) {
+        SysMenuDO same = menuMapper.selectOne(new LambdaQueryWrapper<SysMenuDO>()
+                .eq(SysMenuDO::getParentId, parentId)
+                .eq(SysMenuDO::getName, name));
+        if (same != null && !Objects.equals(same.getId(), excludeId)) {
+            throw ErrorCodeConstants.MENU_NAME_DUPLICATE.exception();
+        }
     }
 
     private void copyFromReq(MenuSaveReqVO reqVO, SysMenuDO menu) {

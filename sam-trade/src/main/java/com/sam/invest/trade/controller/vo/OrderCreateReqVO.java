@@ -1,13 +1,11 @@
 package com.sam.invest.trade.controller.vo;
 
-import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
-
-import java.math.BigDecimal;
 
 @Data
 public class OrderCreateReqVO {
@@ -23,10 +21,10 @@ public class OrderCreateReqVO {
     @NotNull(message = "产品不能为空")
     private Long productId;
 
-    /** 申购金额 / 赎回金额（元），MVP 按金额申赎 */
+    /** 申购金额 / 赎回金额（单位：分，前端由元 ×100 转换），MVP 按金额申赎 */
     @NotNull(message = "交易金额不能为空")
-    @DecimalMin(value = "0.01", message = "交易金额必须大于 0")
-    private BigDecimal amount;
+    @Positive(message = "交易金额必须大于 0")
+    private Long amount;
 
     @Size(max = 200, message = "备注最长 200 字符")
     private String remark;

@@ -38,10 +38,11 @@ public interface TaService {
      * 红利再投登记（分红模块发放时调用）：按除息净值折算份额，
      * 写 TA 确认记录（bizType=2）+ 台账分录（bizType=2）并加持仓。
      *
+     * @param reinvestAmount 再投折算金额（分）
      * @return 确认编号
      */
     String reinvestForDividend(Long planId, String planNo, Long customerId, String customerName,
-                               Long productId, BigDecimal reinvestAmount, BigDecimal reinvestNav, String operator);
+                               Long productId, Long reinvestAmount, BigDecimal reinvestNav, String operator);
 
     /** 确认记录分页 */
     PageResult<TaConfirmDO> getConfirmPage(Long customerId, Long productId, int pageNo, int pageSize);

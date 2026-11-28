@@ -11,6 +11,7 @@ import {
   type LedgerEntry,
   type TaConfirm,
 } from '@/api/ta'
+import { fenToYuan } from '@/utils/money'
 
 const userStore = useUserStore()
 
@@ -36,7 +37,7 @@ async function load() {
       getTodaySummary(),
     ])
     confirms.value = c.list
-    confirmTotal.value = c.total
+    confirmTotal.value = Number(c.total)
     summary.value = s
     const l = await getLedgerPage({
       pageNo: ledgerQuery.pageNo,
@@ -44,7 +45,7 @@ async function load() {
       bizType: ledgerQuery.bizType,
     })
     entries.value = l.list
-    ledgerTotal.value = l.total
+    ledgerTotal.value = Number(l.total)
   } finally {
     loading.value = false
   }
@@ -53,6 +54,12 @@ async function load() {
 function fmt(v?: string | number, digits = 2): string {
   if (v === undefined || v === null) return '—'
   return Number(v).toLocaleString('zh-CN', { minimumFractionDigits: digits, maximumFractionDigits: digits })
+}
+
+/** 金额展示：后端存分，统一转元（千分位 + 2 位小数）；份额/净值用 fmt */
+function fmtMoney(v?: string | number): string {
+  if (v === undefined || v === null) return '—'
+  return fenToYuan(v)
 }
 
 /** 批量确认（T+1） */
@@ -102,11 +109,11 @@ onMounted(load)
       </div>
       <div class="kpi card">
         <div class="kpi-label">今日确认金额（元）</div>
-        <div class="kpi-value num gold">¥{{ fmt(summary.amount) }}</div>
+        <div class="kpi-value num gold">¥{{ fmtMoney(summary.amount) }}</div>
       </div>
       <div class="kpi card">
         <div class="kpi-label">今日费用（元）</div>
-        <div class="kpi-value num">¥{{ fmt(summary.fee) }}</div>
+        <div class="kpi-value num">¥{{ fmtMoney(summary.fee) }}</div>
       </div>
     </div>
 
@@ -150,12 +157,12 @@ onMounted(load)
         </el-table-column>
         <el-table-column label="确认金额" width="120" align="right">
           <template #default="{ row }">
-            <span class="num">{{ fmt((row as TaConfirm).confirmAmount) }}</span>
+            <span class="num">{{ fmtMoney((row as TaConfirm).confirmAmount) }}</span>
           </template>
         </el-table-column>
         <el-table-column label="费用" width="90" align="right">
           <template #default="{ row }">
-            <span class="num">{{ fmt((row as TaConfirm).fee) }}</span>
+            <span class="num">{{ fmtMoney((row as TaConfirm).fee) }}</span>
           </template>
         </el-table-column>
         <el-table-column prop="confirmDate" label="确认日" width="110" />
@@ -210,7 +217,7 @@ onMounted(load)
         </el-table-column>
         <el-table-column label="发生金额" width="120" align="right">
           <template #default="{ row }">
-            <span class="num">{{ fmt((row as LedgerEntry).amount) }}</span>
+            <span class="num">{{ fmtMoney((row as LedgerEntry).amount) }}</span>
           </template>
         </el-table-column>
       </el-table>

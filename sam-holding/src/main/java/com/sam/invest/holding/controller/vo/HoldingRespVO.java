@@ -18,14 +18,15 @@ public class HoldingRespVO {
     private String productName;
 
     private BigDecimal shares;
-    private BigDecimal costAmount;
+    /** 持仓成本（分） */
+    private Long costAmount;
 
     /** 最新单位净值 */
     private BigDecimal nav;
-    /** 市值 = shares × nav */
-    private BigDecimal marketValue;
-    /** 浮动盈亏 = marketValue - costAmount（正-盈红 负-亏绿） */
-    private BigDecimal profit;
+    /** 市值 = shares × nav（分） */
+    private Long marketValue;
+    /** 浮动盈亏 = marketValue - costAmount（正-盈红 负-亏绿，分） */
+    private Long profit;
     /** 盈亏比例（%） */
     private BigDecimal profitRate;
 }

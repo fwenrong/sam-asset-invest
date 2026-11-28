@@ -17,7 +17,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
-import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Objects;
@@ -55,8 +54,8 @@ public class CustomerServiceImpl implements CustomerService {
         List<CustomerFundAccountDO> accounts = fundAccountMapper.selectListByCustomerId(id);
         vo.setFundAccounts(accounts.stream().map(this::toAccountVO).toList());
         vo.setTotalBalance(accounts.stream()
-                .map(CustomerFundAccountDO::getBalance)
-                .reduce(BigDecimal.ZERO, BigDecimal::add));
+                .mapToLong(a -> a.getBalance() == null ? 0L : a.getBalance())
+                .sum());
         return vo;
     }
 
@@ -133,7 +132,7 @@ public class CustomerServiceImpl implements CustomerService {
         account.setBankAccountName(StringUtils.hasText(bank.getBankAccountName()) ? bank.getBankAccountName() : reqVO.getName());
         // 修复：原 SerialNoGenerator.dateSerial(4) 传入常量导致账号恒为 0004，第二个建户即撞唯一键
         account.setAccountNo("FA" + serialService.nextFormatted(serialService.dateKey("FA"), 4));
-        account.setBalance(BigDecimal.ZERO);
+        account.setBalance(0L);
         account.setStatus(0);
         fundAccountMapper.insert(account);
     }

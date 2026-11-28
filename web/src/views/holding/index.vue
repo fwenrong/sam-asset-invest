@@ -2,6 +2,7 @@
 import { onMounted, reactive, ref } from 'vue'
 import { ArrowDown, ArrowUp } from '@element-plus/icons-vue'
 import { getHoldingPage, type HoldingRow } from '@/api/holding'
+import { fenToYuan } from '@/utils/money'
 
 const loading = ref(false)
 const rows = ref<HoldingRow[]>([])
@@ -13,7 +14,7 @@ async function load() {
   try {
     const data = await getHoldingPage({ ...query })
     rows.value = data.list
-    total.value = data.total
+    total.value = Number(data.total)
   } finally {
     loading.value = false
   }
@@ -22,6 +23,12 @@ async function load() {
 function fmt(v?: string | number, digits = 2): string {
   if (v === undefined || v === null) return '—'
   return Number(v).toLocaleString('zh-CN', { minimumFractionDigits: digits, maximumFractionDigits: digits })
+}
+
+/** 金额展示：后端存分，统一转元；份额/净值/比例用 fmt */
+function fmtMoney(v?: string | number): string {
+  if (v === undefined || v === null) return '—'
+  return fenToYuan(v)
 }
 
 onMounted(load)
@@ -48,18 +55,18 @@ onMounted(load)
         </el-table-column>
         <el-table-column label="市值（元）" width="140" align="right">
           <template #default="{ row }">
-            <span class="num">{{ fmt((row as HoldingRow).marketValue) }}</span>
+            <span class="num">{{ fmtMoney((row as HoldingRow).marketValue) }}</span>
           </template>
         </el-table-column>
         <el-table-column label="持仓成本（元）" width="140" align="right">
           <template #default="{ row }">
-            <span class="num">{{ fmt((row as HoldingRow).costAmount) }}</span>
+            <span class="num">{{ fmtMoney((row as HoldingRow).costAmount) }}</span>
           </template>
         </el-table-column>
         <el-table-column label="浮动盈亏" width="130" align="right">
           <template #default="{ row }">
             <span class="num" :class="Number((row as HoldingRow).profit) >= 0 ? 'up' : 'down'">
-              {{ Number((row as HoldingRow).profit) >= 0 ? '+' : '' }}{{ fmt((row as HoldingRow).profit) }}
+              {{ Number((row as HoldingRow).profit) >= 0 ? '+' : '' }}{{ fmtMoney((row as HoldingRow).profit) }}
             </span>
           </template>
         </el-table-column>

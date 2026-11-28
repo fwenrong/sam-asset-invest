@@ -14,7 +14,9 @@ export interface TaConfirm {
   confirmDate: string
   nav: string
   confirmShares: string
+  /** 确认金额（分） */
   confirmAmount: string
+  /** 费用（分） */
   fee?: string
   status: number
 }
@@ -29,6 +31,7 @@ export interface LedgerEntry {
   bizDate: string
   changeShares: string
   nav?: string
+  /** 发生金额（分） */
   amount?: string
   afterShares: string
 }
@@ -58,7 +61,9 @@ export function getTodaySummary() {
   return request.get('/ta/today-summary') as Promise<{
     count: number
     shares: string
+    /** 确认金额（分） */
     amount: string
+    /** 费用（分） */
     fee: string
   }>
 }

@@ -21,7 +21,8 @@ public class ProductRespVO {
     private LocalDate navDate;
     /** 日涨跌幅（较前一净值日，%）；列表展示用 */
     private BigDecimal navChangePct;
-    private BigDecimal scale;
+    /** 产品规模（分） */
+    private Long scale;
     private String manager;
     private String custodian;
     private BigDecimal feePurchase;

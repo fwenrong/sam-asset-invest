@@ -23,6 +23,9 @@ public interface AdminMenuService {
     /** 指定用户的角色编码集合 */
     Set<String> getRoleCodeSetByUserId(Long userId);
 
-    /** 创建/更新菜单 */
+    /** 创建/更新菜单（同级名称唯一；父节点须存在且不能选自己） */
     Long saveMenu(MenuSaveReqVO reqVO);
+
+    /** 删除菜单：有子级时拒绝；删除时连带清理角色授权关系（sys_role_menu 物理删） */
+    void deleteMenu(Long id);
 }
