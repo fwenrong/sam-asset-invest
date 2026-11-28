@@ -32,6 +32,8 @@ Thumbs.db
 # ---- local scratch（调研/试验性内容不入库）----
 .research/
 
+config/
+
 # ---- local config（含真实凭据的本地配置不入库）----
 **/application-local.yaml
 **/application-local.yml
