@@ -1,5 +1,5 @@
 // 压测：50 并发下单唯一性 + 150 单批量确认吞吐
-const BASE = 'http://127.0.0.1:48080';
+const BASE = process.env.SAM_BASE_URL || 'http://127.0.0.1:48080';
 
 // 金额一律以"分"传输（后端 BIGINT 存分，见 AGENTS.md 代码约定 1）；按元定义、×FEN 转分发送
 const FEN = 100;

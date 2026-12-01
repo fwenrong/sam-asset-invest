@@ -77,10 +77,19 @@ web/（前端，独立 npm 工程）
 6. **Vite HMR 偶发模块图陈旧**（新增 export 后导航报 "does not provide an export"）——重启 dev server 清缓存；路由层已挂 `router.onError` 防静默中断
 7. **新库/新前缀首日**：`biz_serial` 行由取号时自动初始化；若手工清理过数据，需同步对齐号段（参照 V9），否则重放撞号
 8. **DB 排查**：用数据库客户端直查（biz_serial / flyway_schema_history / 业务表）；敏感诊断逻辑不要以宽权限端点形式留在代码里
+9. **模块直接引用依赖必须显式声明**：例如 `sam-server` 的 `SaTokenConfig` 直接引用 `SaInterceptor`，必须在 `sam-server/pom.xml` 显式声明 `sa-token-spring-boot4-starter` 与 `sa-token-spring-boot-webmvc-v3v4-common`，否则 IDEA JPS 或单模块编译会报 `程序包 cn.dev33.satoken.interceptor 不存在`。Windows 下若 `48080` 偶发被 WSL2/WinNAT 保留端口占块，可用 `--server.port=38080` 配合环境变量 `SAM_BASE_URL=http://127.0.0.1:38080` 验证
 
-## 验证基线
+## 验证基线（必备开发流程）
 
-任何并发相关改动后必须复跑 `.research/concurrency-test.mjs`（11 项断言：20 并发下单唯一、幂等重放、超额赎回竞态、分红双发竞态、批量失败隔离、日终核对零差异）与 `.research/load-test.mjs`（50 并发 + 150 单吞吐）。压测暴露过的问题：单号竞态、持仓丢失更新、超额透支、分红双发、批量回滚陷阱——回归必须全绿。
+**任何后端、配置、依赖或 Flyway 迁移改动完成后，启动验证为必备流程，不可仅停留在编译通过：**
+
+1. **JDK 25 全量构建**：`mvn -s mvn-settings.xml -DskipTests clean install`（前端：`cd web && npm run build`）
+2. **JDK 25 真实启动验证**：确认本地 MySQL 8.4 已启动后执行 `java -jar sam-server/target/sam-server.jar`（确认 Flyway 迁移成功且日志输出 `Started InvestServerApplication`）
+3. **脚本回归全绿**：
+   - `node scripts/concurrency-test.mjs`（11 项断言：20 并发下单唯一、幂等重放、超额赎回竞态、分红双发竞态、批量失败隔离、日终核对零差异）
+   - `node scripts/load-test.mjs`（50 并发下单 + 150 单确认登记吞吐）
+   - `node .research/flow-test.mjs`（23 项断言：产品双账户 + 银行流水自动/人工匹配全链路）
+   压测暴露过的问题：单号竞态、持仓丢失更新、超额透支、分红双发、批量回滚陷阱——回归必须全绿。
 
 
 ## 开源红线（提交前必查）

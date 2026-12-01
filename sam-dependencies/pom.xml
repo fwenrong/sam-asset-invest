@@ -53,10 +53,15 @@
                 <version>${mybatis-plus.version}</version>
             </dependency>
 
-            <!-- 鉴权：Sa-Token（官方 boot4 starter） -->
+            <!-- 鉴权：Sa-Token（官方 boot4 starter；显式纳管 webmvc-v3v4-common 以确保 SaInterceptor 直接可见） -->
             <dependency>
                 <groupId>cn.dev33</groupId>
                 <artifactId>sa-token-spring-boot4-starter</artifactId>
+                <version>${sa-token.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>cn.dev33</groupId>
+                <artifactId>sa-token-spring-boot-webmvc-v3v4-common</artifactId>
                 <version>${sa-token.version}</version>
             </dependency>
             <dependency>

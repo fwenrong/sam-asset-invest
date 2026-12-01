@@ -1,5 +1,5 @@
 // 高并发加固验证：唯一性 / 幂等 / 超额赎回竞态 / 分红双发竞态 / 批量失败隔离 / 日终核对
-const BASE = 'http://127.0.0.1:48080';
+const BASE = process.env.SAM_BASE_URL || 'http://127.0.0.1:48080';
 
 // 金额一律以"分"传输（后端 BIGINT 存分，见 AGENTS.md 代码约定 1）；
 // 本脚本按"元"定义金额、×FEN 转分发送。每份额分红（dividendPerUnit）仍为元（单位值，非金额）。
