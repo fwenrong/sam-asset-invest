@@ -43,6 +43,13 @@ public interface HoldingService {
     /** 产品全部持仓（分红扫描登记日持仓用） */
     List<HoldingRespVO> getHoldingsByProduct(Long productId);
 
+    /** 游标分块读取产品有效持仓（shares > 0），供大规模分红生成明细用 */
+    List<com.sam.invest.holding.dal.dataobject.HoldingDO> listPositiveHoldingsByProductAfterId(
+            Long productId, Long afterId, int limit);
+
     /** 全量原始持仓（日终核对批量比对用） */
     List<com.sam.invest.holding.dal.dataobject.HoldingDO> getAllHoldings();
+
+    /** SQL 侧台账与持仓差量核对（仅返回有差异的行，避免千万级加载 OOM） */
+    List<java.util.Map<String, Object>> findHoldingLedgerDiffs();
 }

@@ -1,6 +1,7 @@
 package com.sam.invest.settlement.service.flow;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.sam.invest.common.exception.ServiceException;
 import com.sam.invest.common.pojo.PageResult;
@@ -18,6 +19,7 @@ import com.sam.invest.trade.service.TradeOrderService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -85,7 +87,11 @@ public class BankTransactionServiceImpl implements BankTransactionService {
         txn.setStatus(STATUS_UNMATCHED);
         txn.setCreator(getUsernameOrSystem());
         txn.setUpdater(getUsernameOrSystem());
-        txnMapper.insert(txn);
+        try {
+            txnMapper.insert(txn);
+        } catch (DuplicateKeyException ex) {
+            throw ErrorCodeConstants.FLOW_TXN_DUPLICATE.exception();
+        }
         autoMatchAndConfirm(txn);
         return txn.getId();
     }
@@ -111,8 +117,17 @@ public class BankTransactionServiceImpl implements BankTransactionService {
         txn.setStatus(STATUS_UNMATCHED);
         txn.setCreator(getUsernameOrSystem());
         txn.setUpdater(getUsernameOrSystem());
-        txnMapper.insert(txn);
-        autoMatchAndConfirm(txn);
+        try {
+            txnMapper.insert(txn);
+        } catch (DuplicateKeyException ex) {
+            return;
+        }
+        // 已配置产品专户时直接精确绑定当前单据，避免同产品同金额多客户错配；未配专户转人工匹配
+        if (StringUtils.hasText(bill.getChannelAccountNo())) {
+            bindMatch(txn, bill.getId());
+            settleService().confirmPayoutArrival(bill.getId());
+            log.info("[recordOutflow] direct matched txnNo={} to billNo={}", channelTxnNo, bill.getBillNo());
+        }
     }
 
     @Override
@@ -171,11 +186,21 @@ public class BankTransactionServiceImpl implements BankTransactionService {
     }
 
     private void bindMatch(BankTransactionDO txn, Long billId) {
+        String operator = getUsernameOrSystem();
+        LocalDateTime now = LocalDateTime.now();
+        int updated = txnMapper.update(null, new LambdaUpdateWrapper<BankTransactionDO>()
+                .eq(BankTransactionDO::getId, txn.getId())
+                .eq(BankTransactionDO::getStatus, STATUS_UNMATCHED)
+                .set(BankTransactionDO::getStatus, STATUS_MATCHED)
+                .set(BankTransactionDO::getBillId, billId)
+                .set(BankTransactionDO::getMatchedTime, now)
+                .set(BankTransactionDO::getUpdater, operator));
+        if (updated == 0) {
+            throw ErrorCodeConstants.FLOW_STATUS_INVALID.exception();
+        }
         txn.setStatus(STATUS_MATCHED);
         txn.setBillId(billId);
-        txn.setMatchedTime(LocalDateTime.now());
-        txn.setUpdater(getUsernameOrSystem());
-        txnMapper.updateById(txn);
+        txn.setMatchedTime(now);
     }
 
     private SettlementService settleService() {

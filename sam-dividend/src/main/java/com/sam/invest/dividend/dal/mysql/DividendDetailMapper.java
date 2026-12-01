@@ -18,4 +18,14 @@ public interface DividendDetailMapper extends BaseMapper<DividendDetailDO> {
                 .eq(DividendDetailDO::getPlanId, planId)
                 .orderByDesc(DividendDetailDO::getDividendAmount));
     }
+
+    /** 游标分块查询待发放分红明细（避免百万持有人产品分红发放时全量加载 OOM） */
+    default List<DividendDetailDO> selectPendingByPlanAfterId(Long planId, Long afterId, int limit) {
+        return selectList(new LambdaQueryWrapper<DividendDetailDO>()
+                .eq(DividendDetailDO::getPlanId, planId)
+                .eq(DividendDetailDO::getStatus, "PENDING")
+                .gt(afterId != null && afterId > 0, DividendDetailDO::getId, afterId)
+                .orderByAsc(DividendDetailDO::getId)
+                .last("LIMIT " + Math.max(1, limit)));
+    }
 }

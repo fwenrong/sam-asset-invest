@@ -1,6 +1,7 @@
 package com.sam.invest.customer.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.sam.invest.common.pojo.PageResult;
 import com.sam.invest.common.sequence.SerialService;
@@ -110,16 +111,20 @@ public class CustomerServiceImpl implements CustomerService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void updateStatus(Long id, Integer status) {
-        CustomerDO customer = getValidCustomer(id);
-        customer.setStatus(status);
-        customerMapper.updateById(customer);
-        // 冻结客户时同步冻结其资金账户，解冻不做级联（由清算岗逐户确认）
+        getValidCustomer(id);
+        String operator = getUsernameOrSystem();
+        customerMapper.update(null, new LambdaUpdateWrapper<CustomerDO>()
+                .eq(CustomerDO::getId, id)
+                .set(CustomerDO::getStatus, status)
+                .set(CustomerDO::getUpdater, operator));
+        // 冻结客户时同步级联冻结其资金账户，解冻不做级联（由清算岗逐户确认）
         if (status == 1) {
-            fundAccountMapper.selectListByCustomerId(id).forEach(acc -> {
-                acc.setStatus(1);
-                fundAccountMapper.updateById(acc);
-            });
+            fundAccountMapper.update(null, new LambdaUpdateWrapper<CustomerFundAccountDO>()
+                    .eq(CustomerFundAccountDO::getCustomerId, id)
+                    .set(CustomerFundAccountDO::getStatus, 1)
+                    .set(CustomerFundAccountDO::getUpdater, operator));
         }
     }
 
@@ -131,8 +136,7 @@ public class CustomerServiceImpl implements CustomerService {
         account.setBankNo(bank.getBankNo());
         account.setBankAccountNo(bank.getBankAccountNo());
         account.setBankAccountName(StringUtils.hasText(bank.getBankAccountName()) ? bank.getBankAccountName() : reqVO.getName());
-        // 修复：原 SerialNoGenerator.dateSerial(4) 传入常量导致账号恒为 0004，第二个建户即撞唯一键
-        account.setAccountNo("FA" + serialService.nextFormatted(serialService.dateKey("FA"), 4));
+        account.setAccountNo("FA" + serialService.nextFormatted(serialService.dateKey("FA"), 8));
         account.setBalance(0L);
         account.setStatus(0);
         fundAccountMapper.insert(account);
@@ -149,9 +153,9 @@ public class CustomerServiceImpl implements CustomerService {
         customer.setRemark(reqVO.getRemark() == null ? customer.getRemark() : reqVO.getRemark());
     }
 
-    /** 客户编号：C + yyMMdd + 4 位流水（号段服务原子发号，并发唯一） */
+    /** 客户编号：C + yyMMdd + 8 位流水（号段服务原子发号，并发唯一） */
     private String nextCustomerNo() {
-        return "C" + serialService.nextFormatted(serialService.dateKey("C"), 4);
+        return "C" + serialService.nextFormatted(serialService.dateKey("C"), 8);
     }
 
     private CustomerRespVO toRespVO(CustomerDO customer) {

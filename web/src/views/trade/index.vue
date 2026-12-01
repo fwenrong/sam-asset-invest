@@ -361,7 +361,7 @@ onMounted(load)
           <template #default="{ row }">
             <el-button link type="primary" @click.stop="openDetail(row as OrderRow)">详情</el-button>
             <el-button
-              v-if="userStore.hasPerm('trade:cancel') && !['REGISTERED', 'COMPLETED', 'CANCELLED'].includes((row as OrderRow).status)"
+              v-if="userStore.hasPerm('trade:cancel') && (row as OrderRow).status === 'SUBMIT'"
               link
               type="danger"
               @click.stop="onCancel(row as OrderRow)"

@@ -3,45 +3,84 @@ package com.sam.invest.dividend.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.sam.invest.common.exception.ServiceException;
 import com.sam.invest.common.pojo.PageResult;
 import com.sam.invest.common.sequence.SerialService;
 import com.sam.invest.common.util.MoneyUtil;
+import com.sam.invest.customer.dal.dataobject.CustomerDO;
+import com.sam.invest.customer.service.CustomerService;
 import com.sam.invest.dividend.dal.dataobject.DividendDetailDO;
 import com.sam.invest.dividend.dal.dataobject.DividendPlanDO;
 import com.sam.invest.dividend.dal.mysql.DividendDetailMapper;
 import com.sam.invest.dividend.dal.mysql.DividendPlanMapper;
 import com.sam.invest.dividend.enums.ErrorCodeConstants;
+import com.sam.invest.holding.dal.dataobject.HoldingDO;
 import com.sam.invest.holding.service.HoldingService;
 import com.sam.invest.product.dal.dataobject.ProductDO;
 import com.sam.invest.product.service.ProductService;
 import com.sam.invest.settlement.service.SettlementService;
 import com.sam.invest.ta.service.TaService;
-import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 import static com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem;
 
+/**
+ * 分红方案与发放服务（游标分块生成 + 独立短事务隔离发放，避免千万级/百万持有人 OOM 与长事务锁库）。
+ */
+@Slf4j
 @Service
-@RequiredArgsConstructor
 public class DividendServiceImpl implements DividendService {
 
     private static final int METHOD_CASH = 0;
     private static final int METHOD_REINVEST = 1;
     private static final int SHARES_SCALE = 2;
+    private static final int CHUNK_SIZE = 500;
 
     private final DividendPlanMapper planMapper;
     private final DividendDetailMapper detailMapper;
     private final ProductService productService;
+    private final CustomerService customerService;
     private final HoldingService holdingService;
     private final SettlementService settlementService;
     private final TaService taService;
     private final SerialService serialService;
+    private final TransactionTemplate requiresNewTx;
+
+    public DividendServiceImpl(DividendPlanMapper planMapper,
+                               DividendDetailMapper detailMapper,
+                               ProductService productService,
+                               CustomerService customerService,
+                               HoldingService holdingService,
+                               SettlementService settlementService,
+                               TaService taService,
+                               SerialService serialService,
+                               PlatformTransactionManager transactionManager) {
+        this.planMapper = planMapper;
+        this.detailMapper = detailMapper;
+        this.productService = productService;
+        this.customerService = customerService;
+        this.holdingService = holdingService;
+        this.settlementService = settlementService;
+        this.taService = taService;
+        this.serialService = serialService;
+        TransactionTemplate template = new TransactionTemplate(transactionManager);
+        template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.requiresNewTx = template;
+    }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -49,7 +88,7 @@ public class DividendServiceImpl implements DividendService {
         ProductDO product = productService.getValidProduct(plan.getProductId());
         plan.setProductCode(product.getProductCode());
         plan.setProductName(product.getName());
-        plan.setPlanNo("FH" + serialService.nextFormatted(serialService.dateKey("FH"), 3));
+        plan.setPlanNo("FH" + serialService.nextFormatted(serialService.dateKey("FH"), 5));
         plan.setStatus("DRAFT");
         plan.setCreator(getUsernameOrSystem());
         plan.setUpdater(getUsernameOrSystem());
@@ -60,7 +99,6 @@ public class DividendServiceImpl implements DividendService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void announce(Long planId) {
-        // 条件状态守卫（并发双公告安全）
         if (!claimStatus(planId, "DRAFT", "ANNOUNCED")) {
             throw ErrorCodeConstants.PLAN_STATUS_INVALID.exception();
         }
@@ -70,78 +108,129 @@ public class DividendServiceImpl implements DividendService {
     @Transactional(rollbackFor = Exception.class)
     public void generateDetails(Long planId) {
         DividendPlanDO plan = getValidPlan(planId);
-        // 条件状态守卫：并发双生成 → 明细翻倍（uk_plan_customer 兜底 + 守卫先占位）
         if (!claimStatus(planId, "ANNOUNCED", "GENERATED")) {
             throw ErrorCodeConstants.PLAN_STATUS_INVALID.exception();
         }
-        // 该产品的有效持仓（登记日快照，MVP 直接取当前持仓）
-        List<com.sam.invest.holding.controller.vo.HoldingRespVO> productHoldings =
-                holdingService.getHoldingsByProduct(plan.getProductId()).stream()
-                        .filter(h -> h.getShares().compareTo(BigDecimal.ZERO) > 0)
-                        .toList();
-        if (productHoldings.isEmpty()) {
-            throw ErrorCodeConstants.PLAN_NO_HOLDING.exception();
-        }
 
-        // 再投适用净值 = 除息净值日净值；缺失时回退产品最新净值
-        ProductDO product = productService.getValidProduct(plan.getProductId());
-        BigDecimal reinvestNav = product.getNav();
+        // 优先取除息净值日（含）及之前的最新历史净值，缺失时回退产品最新净值
+        BigDecimal reinvestNav = productService.getNavOnOrBefore(plan.getProductId(), plan.getExNavDate());
+        if (plan.getMethod() == METHOD_REINVEST
+                && (reinvestNav == null || reinvestNav.compareTo(BigDecimal.ZERO) <= 0)) {
+            throw new ServiceException(400, "缺少可用的除息再投净值");
+        }
 
         long totalAmount = 0L;
-        for (var holding : productHoldings) {
-            DividendDetailDO detail = new DividendDetailDO();
-            detail.setPlanId(planId);
-            detail.setCustomerId(holding.getCustomerId());
-            detail.setCustomerName(holding.getCustomerName());
-            detail.setHoldingShares(holding.getShares());
-            // 分红金额（分）= 登记份额 × 每份额分红（元），HALF_UP 取分为止
-            Long amount = MoneyUtil.toFen(holding.getShares().multiply(plan.getDividendPerUnit()));
-            detail.setDividendAmount(amount);
-            if (plan.getMethod() == METHOD_REINVEST) {
-                detail.setReinvestNav(reinvestNav);
-                detail.setReinvestShares(MoneyUtil.toYuan(amount)
-                        .divide(reinvestNav, SHARES_SCALE, RoundingMode.HALF_UP));
+        long detailCount = 0L;
+        long afterId = 0L;
+        String operator = getUsernameOrSystem();
+
+        // 游标分块扫描有效持仓，避免全量加载持仓与市值计算导致 OOM
+        while (true) {
+            List<HoldingDO> chunk = holdingService.listPositiveHoldingsByProductAfterId(
+                    plan.getProductId(), afterId, CHUNK_SIZE);
+            if (chunk.isEmpty()) {
+                break;
             }
-            detail.setStatus("PENDING");
-            detailMapper.insert(detail);
-            totalAmount += amount;
+            List<Long> customerIds = chunk.stream().map(HoldingDO::getCustomerId).distinct().toList();
+            Map<Long, CustomerDO> customerMap = customerService.getCustomerListByIds(customerIds).stream()
+                    .collect(Collectors.toMap(CustomerDO::getId, Function.identity()));
+
+            for (HoldingDO holding : chunk) {
+                Long amount = MoneyUtil.toFen(holding.getShares().multiply(plan.getDividendPerUnit()));
+                if (amount == null || amount <= 0L) {
+                    continue;
+                }
+                CustomerDO customer = customerMap.get(holding.getCustomerId());
+                DividendDetailDO detail = new DividendDetailDO();
+                detail.setPlanId(planId);
+                detail.setCustomerId(holding.getCustomerId());
+                detail.setCustomerName(customer != null ? customer.getName() : String.valueOf(holding.getCustomerId()));
+                detail.setHoldingShares(holding.getShares());
+                detail.setDividendAmount(amount);
+                if (plan.getMethod() == METHOD_REINVEST) {
+                    detail.setReinvestNav(reinvestNav);
+                    detail.setReinvestShares(MoneyUtil.toYuan(amount)
+                            .divide(reinvestNav, SHARES_SCALE, RoundingMode.HALF_UP));
+                }
+                detail.setStatus("PENDING");
+                try {
+                    detailMapper.insert(detail);
+                    totalAmount += amount;
+                    detailCount++;
+                } catch (DuplicateKeyException ex) {
+                    log.debug("[generateDetails] duplicate skipped planId={}, customerId={}",
+                            planId, holding.getCustomerId());
+                }
+            }
+            afterId = chunk.get(chunk.size() - 1).getId();
         }
-        // 定向列更新分红总额（不整实体回写）
+
+        if (detailCount == 0L) {
+            throw ErrorCodeConstants.PLAN_NO_HOLDING.exception();
+        }
         planMapper.update(null, new LambdaUpdateWrapper<DividendPlanDO>()
                 .eq(DividendPlanDO::getId, planId)
                 .set(DividendPlanDO::getTotalAmount, totalAmount)
-                .set(DividendPlanDO::getUpdater, getUsernameOrSystem()));
+                .set(DividendPlanDO::getUpdater, operator));
     }
 
+    /**
+     * 发放分红：短事务原子占位 GENERATED→PAID 防并发双发，随后游标分块、逐笔独立事务执行，
+     * 避免百万持有人大单事务拖死连接池与 undo log。
+     */
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public void pay(Long planId) {
-        DividendPlanDO plan = getValidPlan(planId);
-        // 条件状态守卫：并发双发 → 红利再投份额翻倍（资金级）。先占位 GENERATED→PAID，
-        // 同事务内处理全部明细；任一明细失败整体回滚（含占位），可安全重试。
-        if (!claimStatus(planId, "GENERATED", "PAID")) {
-            throw ErrorCodeConstants.PLAN_STATUS_INVALID.exception();
-        }
+        DividendPlanDO plan = requiresNewTx.execute(status -> {
+            DividendPlanDO p = getValidPlan(planId);
+            if (!claimStatus(planId, "GENERATED", "PAID")) {
+                throw ErrorCodeConstants.PLAN_STATUS_INVALID.exception();
+            }
+            return p;
+        });
+
         String operator = getUsernameOrSystem();
-        List<DividendDetailDO> details = detailMapper.selectByPlanId(planId);
-        for (DividendDetailDO detail : details) {
-            if ("PAID".equals(detail.getStatus())) {
-                continue;
+        long afterId = 0L;
+        int failed = 0;
+        while (true) {
+            List<DividendDetailDO> chunk = detailMapper.selectPendingByPlanAfterId(planId, afterId, CHUNK_SIZE);
+            if (chunk.isEmpty()) {
+                break;
+            }
+            for (DividendDetailDO detail : chunk) {
+                try {
+                    paySingleDetail(plan, detail, operator);
+                } catch (Exception ex) {
+                    failed++;
+                    log.error("[dividendPay] detailId={} failed: {}", detail.getId(), ex.getMessage(), ex);
+                }
+            }
+            afterId = chunk.get(chunk.size() - 1).getId();
+        }
+        if (failed > 0) {
+            throw new ServiceException(500, "部分分红明细发放失败，失败笔数：" + failed);
+        }
+    }
+
+    private void paySingleDetail(DividendPlanDO plan, DividendDetailDO detail, String operator) {
+        requiresNewTx.executeWithoutResult(status -> {
+            // 条件更新守卫占位当前明细，防止重入双发
+            int claimed = detailMapper.update(null, new LambdaUpdateWrapper<DividendDetailDO>()
+                    .eq(DividendDetailDO::getId, detail.getId())
+                    .eq(DividendDetailDO::getStatus, "PENDING")
+                    .set(DividendDetailDO::getStatus, "PAID")
+                    .set(DividendDetailDO::getUpdater, operator));
+            if (claimed == 0) {
+                return;
             }
             if (plan.getMethod() == METHOD_CASH) {
-                // 现金分红：生成返款单走清算（uk_div_detail 兜底并发）
                 settlementService.createDividendBill(detail.getId(), detail.getCustomerId(),
                         detail.getCustomerName(), plan.getProductId(), detail.getDividendAmount());
             } else {
-                // 红利再投：按除息净值折算份额，写 TA 确认 + 台账（行锁内）+ 持仓
                 taService.reinvestForDividend(plan.getId(), plan.getPlanNo(), detail.getCustomerId(),
                         detail.getCustomerName(), plan.getProductId(), detail.getDividendAmount(),
                         detail.getReinvestNav(), operator);
             }
-            detail.setStatus("PAID");
-            detail.setUpdater(operator);
-            detailMapper.updateById(detail);
-        }
+        });
     }
 
     /** 条件状态守卫：UPDATE ... WHERE status = 期望原态，占位成功返回 true */

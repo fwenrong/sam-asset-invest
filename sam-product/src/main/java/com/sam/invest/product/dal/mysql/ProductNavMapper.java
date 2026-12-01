@@ -24,4 +24,13 @@ public interface ProductNavMapper extends BaseMapper<ProductNavDO> {
                 .eq(ProductNavDO::getProductId, productId)
                 .eq(ProductNavDO::getNavDate, navDate));
     }
+
+    /** 查询不晚于指定日期的最新一条净值（分红除息日取净值） */
+    default ProductNavDO selectLatestOnOrBefore(Long productId, java.time.LocalDate navDate) {
+        return selectOne(new LambdaQueryWrapper<ProductNavDO>()
+                .eq(ProductNavDO::getProductId, productId)
+                .le(ProductNavDO::getNavDate, navDate)
+                .orderByDesc(ProductNavDO::getNavDate)
+                .last("LIMIT 1"));
+    }
 }

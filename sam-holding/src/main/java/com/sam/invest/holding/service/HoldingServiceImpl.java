@@ -1,6 +1,7 @@
 package com.sam.invest.holding.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.sam.invest.common.pojo.PageResult;
 import com.sam.invest.common.util.MoneyUtil;
@@ -74,10 +75,17 @@ public class HoldingServiceImpl implements HoldingService {
             throw new IllegalStateException(
                     "持仓份额不足: customerId=" + locked.getCustomerId() + ", productId=" + locked.getProductId());
         }
+        long newCost = locked.getCostAmount() + deltaCost;
+        String operator = getUsernameOrSystem();
+        // 定向列更新，禁止整实体回写
+        holdingMapper.update(null, new LambdaUpdateWrapper<HoldingDO>()
+                .eq(HoldingDO::getId, locked.getId())
+                .set(HoldingDO::getShares, newShares)
+                .set(HoldingDO::getCostAmount, newCost)
+                .set(HoldingDO::getUpdater, operator));
         locked.setShares(newShares);
-        locked.setCostAmount(locked.getCostAmount() + deltaCost);
-        locked.setUpdater(getUsernameOrSystem());
-        holdingMapper.updateById(locked);
+        locked.setCostAmount(newCost);
+        locked.setUpdater(operator);
     }
 
     @Override
@@ -89,14 +97,13 @@ public class HoldingServiceImpl implements HoldingService {
 
     @Override
     public PageResult<HoldingRespVO> getHoldingPage(Long customerId, Long productId, int pageNo, int pageSize) {
-        List<HoldingDO> all = holdingMapper.selectList(new LambdaQueryWrapper<HoldingDO>()
-                .eq(customerId != null, HoldingDO::getCustomerId, customerId)
-                .eq(productId != null, HoldingDO::getProductId, productId)
-                .orderByAsc(HoldingDO::getCustomerId, HoldingDO::getProductCode));
-        List<HoldingRespVO> vos = toVOs(all);
-        int from = Math.min((pageNo - 1) * pageSize, vos.size());
-        int to = Math.min(from + pageSize, vos.size());
-        return PageResult.of(vos.size(), vos.subList(from, to));
+        // 数据库真分页，禁止全表加载内存后 subList 切片
+        Page<HoldingDO> page = holdingMapper.selectPage(new Page<>(pageNo, pageSize),
+                new LambdaQueryWrapper<HoldingDO>()
+                        .eq(customerId != null, HoldingDO::getCustomerId, customerId)
+                        .eq(productId != null, HoldingDO::getProductId, productId)
+                        .orderByAsc(HoldingDO::getCustomerId, HoldingDO::getProductCode));
+        return PageResult.of(page.getTotal(), toVOs(page.getRecords()));
     }
 
     @Override
@@ -116,6 +123,16 @@ public class HoldingServiceImpl implements HoldingService {
     @Override
     public List<HoldingDO> getAllHoldings() {
         return holdingMapper.selectList(null);
+    }
+
+    @Override
+    public List<HoldingDO> listPositiveHoldingsByProductAfterId(Long productId, Long afterId, int limit) {
+        return holdingMapper.selectPositiveByProductAfterId(productId, afterId, limit);
+    }
+
+    @Override
+    public List<Map<String, Object>> findHoldingLedgerDiffs() {
+        return holdingMapper.findHoldingLedgerDiffs();
     }
 
     private List<HoldingRespVO> toVOs(List<HoldingDO> holdings) {

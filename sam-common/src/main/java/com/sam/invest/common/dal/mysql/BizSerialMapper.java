@@ -10,11 +10,9 @@ import org.apache.ibatis.annotations.Update;
 /**
  * 单号号段 Mapper。
  *
- * <p>取号模式：事务内 {@code SELECT ... FOR UPDATE} 行锁读当前值 → 应用侧 +1 → UPDATE 回写，
- * 行锁持至事务提交。两步必须在同一事务/连接内（见 {@link SerialService}，@Transactional 保证），
- * 并发正确性由 InnoDB 行锁保证，多实例部署安全。
- * 单行热更新在 InnoDB 下可达数千 TPS，百万级订单/日余量充足；
- * 进一步降低行锁持有时长的演进方向：Redis INCR 取号 / 号段表批量领取。
+ * <p>号段模式（见 {@link SerialService}）：短事务内 FOR UPDATE 读当前值 → 整体前移一个
+ * 号段步长（200）→ 回写，行锁仅持领取瞬间；业务取号在应用内存号段内无锁发放。
+ * 并发正确性由 InnoDB 行锁保证，多实例部署安全（各实例号段互斥领取、不重叠）。
  */
 @Mapper
 public interface BizSerialMapper {

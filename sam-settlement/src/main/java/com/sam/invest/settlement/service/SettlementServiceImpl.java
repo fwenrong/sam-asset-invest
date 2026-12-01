@@ -21,9 +21,11 @@ import com.sam.invest.settlement.service.BankTransactionService;
 import com.sam.invest.trade.dal.dataobject.TradeOrderDO;
 import com.sam.invest.trade.enums.OrderActionEnum;
 import com.sam.invest.trade.enums.OrderStatusEnum;
+import com.sam.invest.trade.event.OrderCancelledEvent;
 import com.sam.invest.trade.service.TradeOrderService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.event.EventListener;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -67,25 +69,36 @@ public class SettlementServiceImpl implements SettlementService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public int ensurePurchaseBills() {
-        // 扫描「待缴款」申购订单，幂等补齐缴款单（uk_order_biz 唯一键兜底并发）
-        List<TradeOrderDO> submitted = tradeOrderService.findOrdersByStatus(OrderStatusEnum.SUBMIT, 0);
-        if (submitted.size() > ENSURE_BATCH_LIMIT) {
-            submitted = submitted.subList(0, ENSURE_BATCH_LIMIT);
+        // SQL NOT EXISTS 精准扫描缺失缴款单的「待缴款」申购单，避免前 200 单已有单据时饿死后续订单
+        List<Long> missingOrderIds = billMapper.selectOrderIdsMissingPurchaseBill(ENSURE_BATCH_LIMIT);
+        if (missingOrderIds.isEmpty()) {
+            return 0;
         }
+        List<TradeOrderDO> orders = tradeOrderService.getOrderListByIds(missingOrderIds);
         int created = 0;
-        for (TradeOrderDO order : submitted) {
-            if (billMapper.selectByOrderId(order.getId(), BIZ_PURCHASE_BILL) != null) {
-                continue;
-            }
+        for (TradeOrderDO order : orders) {
             try {
                 createPurchaseBill(order);
                 created++;
             } catch (DuplicateKeyException ex) {
-                // 并发补单：另一请求已建，幂等跳过
                 log.info("[ensurePurchaseBills] bill exists for orderId={}, skipped", order.getId());
             }
         }
         return created;
+    }
+
+    /** 监听订单撤单事件：同事务内作废关联的未决（PENDING）清算单据 */
+    @EventListener
+    public void onOrderCancelled(OrderCancelledEvent event) {
+        int cancelled = billMapper.update(null, new LambdaUpdateWrapper<SettlementBillDO>()
+                .eq(SettlementBillDO::getOrderId, event.orderId())
+                .eq(SettlementBillDO::getStatus, "PENDING")
+                .set(SettlementBillDO::getStatus, "CANCELLED")
+                .set(SettlementBillDO::getRemark, "关联订单撤单：" + event.orderNo())
+                .set(SettlementBillDO::getUpdater, event.operator()));
+        if (cancelled > 0) {
+            log.info("[onOrderCancelled] cancelled {} pending bills for orderNo={}", cancelled, event.orderNo());
+        }
     }
 
     @Override
@@ -170,7 +183,7 @@ public class SettlementServiceImpl implements SettlementService {
             return exists;
         }
         SettlementBillDO bill = new SettlementBillDO();
-        bill.setBillNo("FK" + serialService.nextFormatted(serialService.dateKey("FK"), 4));
+        bill.setBillNo("FK" + serialService.nextFormatted(serialService.dateKey("FK"), 8));
         bill.setBizType(BIZ_REDEEM_BILL);
         bill.setSourceType(dividendDetailId != null ? SOURCE_DIVIDEND : SOURCE_ORDER);
         bill.setOrderId(orderId);
@@ -200,7 +213,7 @@ public class SettlementServiceImpl implements SettlementService {
             return exists;
         }
         SettlementBillDO bill = new SettlementBillDO();
-        bill.setBillNo("FK" + serialService.nextFormatted(serialService.dateKey("FK"), 4));
+        bill.setBillNo("FK" + serialService.nextFormatted(serialService.dateKey("FK"), 8));
         bill.setBizType(BIZ_REDEEM_BILL);
         bill.setSourceType(SOURCE_DIVIDEND);
         bill.setDividendDetailId(dividendDetailId);
@@ -272,7 +285,7 @@ public class SettlementServiceImpl implements SettlementService {
 
     private void createPurchaseBill(TradeOrderDO order) {
         SettlementBillDO bill = new SettlementBillDO();
-        bill.setBillNo("JK" + serialService.nextFormatted(serialService.dateKey("JK"), 4));
+        bill.setBillNo("JK" + serialService.nextFormatted(serialService.dateKey("JK"), 8));
         bill.setBizType(BIZ_PURCHASE_BILL);
         bill.setSourceType(SOURCE_ORDER);
         bill.setOrderId(order.getId());

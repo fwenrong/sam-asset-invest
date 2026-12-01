@@ -3,12 +3,14 @@ package com.sam.invest.dashboard.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.sam.invest.common.util.MoneyUtil;
 import com.sam.invest.dashboard.vo.DashboardSummaryRespVO;
+import com.sam.invest.trade.dal.dataobject.OrderDayAggRow;
 import com.sam.invest.dividend.dal.dataobject.DividendPlanDO;
 import com.sam.invest.dividend.dal.mysql.DividendPlanMapper;
 import com.sam.invest.product.dal.dataobject.ProductDO;
 import com.sam.invest.product.dal.dataobject.ProductNavDO;
 import com.sam.invest.product.dal.mysql.ProductMapper;
 import com.sam.invest.product.dal.mysql.ProductNavMapper;
+import com.sam.invest.settlement.dal.dataobject.BillAggRow;
 import com.sam.invest.settlement.dal.dataobject.SettlementBillDO;
 import com.sam.invest.settlement.dal.mysql.SettlementBillMapper;
 import com.sam.invest.trade.dal.dataobject.TradeOrderDO;
@@ -21,6 +23,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
@@ -46,25 +49,27 @@ public class DashboardService {
                 .mapToLong(p -> p.getScale() == null ? 0L : p.getScale())
                 .sum();
 
-        List<TradeOrderDO> todayOrders = tradeOrderMapper.selectList(new LambdaQueryWrapper<TradeOrderDO>()
-                .eq(TradeOrderDO::getApplyDate, today)
-                .ne(TradeOrderDO::getStatus, "CANCELLED"));
-        long todayPurchase = todayOrders.stream()
-                .filter(o -> o.getBizType() == 0)
-                .mapToLong(o -> o.getAmount() == null ? 0L : o.getAmount())
-                .sum();
-        long todayRedeem = todayOrders.stream()
-                .filter(o -> o.getBizType() == 1)
-                .mapToLong(o -> o.getAmount() == null ? 0L : o.getAmount())
-                .sum();
+        // 申赎金额走 SQL 聚合（百万级/日订单不加载明细到内存，遵循约定 7）
+        OrderDayAggRow todayAgg = tradeOrderMapper.aggregateByDate(today);
+        long todayPurchase = todayAgg == null || todayAgg.getPurchase() == null ? 0L : todayAgg.getPurchase().longValue();
+        long todayRedeem = todayAgg == null || todayAgg.getRedeem() == null ? 0L : todayAgg.getRedeem().longValue();
 
-        // 待办：待缴款 / 待划返款 / 待确认订单 / 待发放分红
-        List<SettlementBillDO> pendingPay = settlementBillMapper.selectList(new LambdaQueryWrapper<SettlementBillDO>()
-                .eq(SettlementBillDO::getBizType, 0).eq(SettlementBillDO::getStatus, "PENDING"));
-        List<SettlementBillDO> pendingRedeem = settlementBillMapper.selectList(new LambdaQueryWrapper<SettlementBillDO>()
-                .eq(SettlementBillDO::getBizType, 1).eq(SettlementBillDO::getStatus, "PENDING"));
-        List<SettlementBillDO> transferredRedeem = settlementBillMapper.selectList(new LambdaQueryWrapper<SettlementBillDO>()
-                .eq(SettlementBillDO::getBizType, 1).eq(SettlementBillDO::getStatus, "TRANSFERRED"));
+        // 待办：清算单据改用 SQL GROUP BY 聚合，避免千万级下全表加载 OOM
+        long pendingPayCnt = 0;
+        long pendingRedeemCnt = 0;
+        long transferredRedeemCnt = 0;
+        for (BillAggRow row : settlementBillMapper.aggregateByBizStatus()) {
+            long cnt = row.getCnt() == null ? 0L : row.getCnt();
+            if (row.getBizType() != null && row.getBizType() == 0 && "PENDING".equals(row.getStatus())) {
+                pendingPayCnt = cnt;
+            } else if (row.getBizType() != null && row.getBizType() == 1) {
+                if ("PENDING".equals(row.getStatus())) {
+                    pendingRedeemCnt = cnt;
+                } else if ("TRANSFERRED".equals(row.getStatus())) {
+                    transferredRedeemCnt = cnt;
+                }
+            }
+        }
         Long purchaseToConfirm = tradeOrderMapper.selectCount(new LambdaQueryWrapper<TradeOrderDO>()
                 .eq(TradeOrderDO::getBizType, 0).eq(TradeOrderDO::getStatus, "PAID"));
         Long redeemToConfirm = tradeOrderMapper.selectCount(new LambdaQueryWrapper<TradeOrderDO>()
@@ -78,8 +83,8 @@ public class DashboardService {
         vo.setTotalScale(totalScale);
         vo.setTodayPurchase(todayPurchase);
         vo.setTodayRedeem(todayRedeem);
-        vo.setTodoPayBills(pendingPay.size());
-        vo.setTodoRedeemBills(pendingRedeem.size() + transferredRedeem.size());
+        vo.setTodoPayBills((int) Math.min(Integer.MAX_VALUE, pendingPayCnt));
+        vo.setTodoRedeemBills((int) Math.min(Integer.MAX_VALUE, pendingRedeemCnt + transferredRedeemCnt));
         vo.setTodoShareConfirm((purchaseToConfirm == null ? 0 : purchaseToConfirm.intValue())
                 + (redeemToConfirm == null ? 0 : redeemToConfirm.intValue()));
         vo.setTodoRegister(purchaseToRegister == null ? 0 : purchaseToRegister.intValue());
@@ -105,14 +110,23 @@ public class DashboardService {
         return vo;
     }
 
-    /** 各产品净值走势（多线图数据） */
+    /** 各产品净值走势（单次批量查询 + 按产品内存分组，消除 N+1） */
     public List<Map<String, Object>> getNavTrend() {
         List<ProductDO> products = productMapper.selectList(null);
+        if (products.isEmpty()) {
+            return List.of();
+        }
+        LocalDate since = LocalDate.now().minusDays(90);
+        Map<Long, List<ProductNavDO>> navsByProduct = productNavMapper.selectList(
+                        new LambdaQueryWrapper<ProductNavDO>()
+                                .ge(ProductNavDO::getNavDate, since)
+                                .orderByAsc(ProductNavDO::getProductId, ProductNavDO::getNavDate))
+                .stream()
+                .collect(Collectors.groupingBy(ProductNavDO::getProductId));
+
         List<Map<String, Object>> result = new ArrayList<>();
         for (ProductDO product : products) {
-            List<ProductNavDO> navs = productNavMapper.selectList(new LambdaQueryWrapper<ProductNavDO>()
-                    .eq(ProductNavDO::getProductId, product.getId())
-                    .orderByAsc(ProductNavDO::getNavDate));
+            List<ProductNavDO> navs = navsByProduct.getOrDefault(product.getId(), List.of());
             Map<String, Object> series = new HashMap<>();
             series.put("productCode", product.getProductCode());
             series.put("productName", product.getShortName() == null ? product.getName() : product.getShortName());
@@ -123,25 +137,21 @@ public class DashboardService {
         return result;
     }
 
-    /** 近 7 日申赎对比（柱状图数据） */
+    /** 近 7 日申赎对比（柱状图数据，SQL 聚合） */
     public List<Map<String, Object>> getPurchaseRedeem7d() {
         LocalDate begin = LocalDate.now().minusDays(6);
-        List<TradeOrderDO> orders = tradeOrderMapper.selectList(new LambdaQueryWrapper<TradeOrderDO>()
-                .ge(TradeOrderDO::getApplyDate, begin)
-                .ne(TradeOrderDO::getStatus, "CANCELLED"));
         List<String> dates = new ArrayList<>();
         for (int i = 6; i >= 0; i--) {
             dates.add(LocalDate.now().minusDays(i).toString());
         }
-        Map<String, Map<Integer, Long>> byDate = orders.stream().collect(Collectors.groupingBy(
-                o -> o.getApplyDate().toString(),
-                Collectors.groupingBy(TradeOrderDO::getBizType,
-                        Collectors.reducing(0L, o -> o.getAmount() == null ? 0L : o.getAmount(), Long::sum))));
+        Map<String, OrderDayAggRow> byDate = tradeOrderMapper.aggregateByDateRange(begin).stream()
+                .collect(Collectors.toMap(OrderDayAggRow::getApplyDate, Function.identity()));
         List<Long> purchase = new ArrayList<>();
         List<Long> redeem = new ArrayList<>();
         for (String date : dates) {
-            purchase.add(byDate.getOrDefault(date, Map.of()).getOrDefault(0, 0L));
-            redeem.add(byDate.getOrDefault(date, Map.of()).getOrDefault(1, 0L));
+            OrderDayAggRow agg = byDate.get(date);
+            purchase.add(agg == null || agg.getPurchase() == null ? 0L : agg.getPurchase().longValue());
+            redeem.add(agg == null || agg.getRedeem() == null ? 0L : agg.getRedeem().longValue());
         }
         List<Map<String, Object>> result = new ArrayList<>();
         Map<String, Object> p = new HashMap<>();

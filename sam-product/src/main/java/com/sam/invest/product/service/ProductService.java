@@ -33,4 +33,7 @@ public interface ProductService {
 
     /** 录入净值：写 product_nav 并回写 product 最新净值 */
     void addNav(NavSaveReqVO reqVO);
+
+    /** 查询指定日期（含）及之前的最新净值（缺省回退产品当前最新净值） */
+    java.math.BigDecimal getNavOnOrBefore(Long productId, java.time.LocalDate navDate);
 }

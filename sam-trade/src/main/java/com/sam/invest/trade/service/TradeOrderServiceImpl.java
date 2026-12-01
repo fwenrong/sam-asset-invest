@@ -23,8 +23,10 @@ import com.sam.invest.trade.dal.mysql.TradeOrderMapper;
 import com.sam.invest.trade.enums.ErrorCodeConstants;
 import com.sam.invest.trade.enums.OrderActionEnum;
 import com.sam.invest.trade.enums.OrderStatusEnum;
+import com.sam.invest.trade.event.OrderCancelledEvent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -58,6 +60,7 @@ public class TradeOrderServiceImpl implements TradeOrderService {
     private final CustomerService customerService;
     private final ProductService productService;
     private final SerialService serialService;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -119,7 +122,16 @@ public class TradeOrderServiceImpl implements TradeOrderService {
     @Transactional(rollbackFor = Exception.class)
     public void cancelOrder(OrderCancelReqVO reqVO) {
         TradeOrderDO order = getValidOrder(reqVO.getId());
-        advanceStatus(order.getId(), OrderActionEnum.CANCEL, getUsernameOrSystem(), reqVO.getReason());
+        String operator = getUsernameOrSystem();
+        // 定向设置撤单原因并推进状态（内部条件更新守卫防并发）
+        TradeOrderDO updated = advanceStatusInternal(order, OrderActionEnum.CANCEL, operator, reqVO.getReason());
+        if (StringUtils.hasText(reqVO.getReason())) {
+            orderMapper.update(null, new LambdaUpdateWrapper<TradeOrderDO>()
+                    .eq(TradeOrderDO::getId, updated.getId())
+                    .set(TradeOrderDO::getCancelReason, reqVO.getReason()));
+        }
+        eventPublisher.publishEvent(new OrderCancelledEvent(
+                updated.getId(), updated.getOrderNo(), updated.getBizType(), operator));
     }
 
     @Override
@@ -151,6 +163,11 @@ public class TradeOrderServiceImpl implements TradeOrderService {
     @Transactional(rollbackFor = Exception.class)
     public TradeOrderDO advanceStatus(Long orderId, OrderActionEnum action, String operator, String remark) {
         TradeOrderDO order = getValidOrder(orderId);
+        return advanceStatusInternal(order, action, operator, remark);
+    }
+
+    private TradeOrderDO advanceStatusInternal(TradeOrderDO order, OrderActionEnum action, String operator, String remark) {
+        Long orderId = order.getId();
         OrderStatusEnum from = OrderStatusEnum.valueOf(order.getStatus());
         OrderStatusEnum to = targetOf(order, from, action);
 
@@ -193,6 +210,11 @@ public class TradeOrderServiceImpl implements TradeOrderService {
                 .eq(TradeOrderDO::getStatus, status.name())
                 .eq(bizType != null, TradeOrderDO::getBizType, bizType)
                 .orderByAsc(TradeOrderDO::getId));
+    }
+
+    @Override
+    public List<TradeOrderDO> findOrdersByStatusAfterId(OrderStatusEnum status, Integer bizType, Long afterId, int limit) {
+        return orderMapper.selectByStatusAfterId(status.name(), bizType, afterId, limit);
     }
 
     @Override
@@ -248,15 +270,19 @@ public class TradeOrderServiceImpl implements TradeOrderService {
                 if (from.isFinal()) {
                     throw ErrorCodeConstants.ORDER_ALREADY_FINAL.exception();
                 }
+                // 资金已到账（PAID）或已进入份额确认/扣仓（CONFIRMED）禁止直接撤单，防止资金/份额悬空
+                if (from != OrderStatusEnum.SUBMIT) {
+                    throw ErrorCodeConstants.ORDER_STATUS_TRANSFER_INVALID.exception();
+                }
                 yield OrderStatusEnum.CANCELLED;
             }
         };
     }
 
-    /** 订单号：SG/SH + yyMMdd + 5 位流水（号段服务原子发号，多实例安全） */
+    /** 订单号：SG/SH + yyMMdd + 8 位流水（号段服务原子发号，支撑每日千万级单量） */
     private String nextOrderNo(int bizType) {
         String prefix = (bizType == BIZ_TYPE_PURCHASE ? "SG" : "SH") + SerialNoGenerator.datePrefix();
-        return prefix + serialService.nextFormatted(prefix, 5);
+        return prefix + serialService.nextFormatted(prefix, 8);
     }
 
     private void insertLog(TradeOrderDO order, OrderStatusEnum from, OrderStatusEnum to,

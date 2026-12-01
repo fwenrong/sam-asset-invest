@@ -1,6 +1,7 @@
 package com.sam.invest.product.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.sam.invest.common.pojo.PageResult;
 import com.sam.invest.product.controller.vo.NavSaveReqVO;
@@ -110,15 +111,50 @@ public class ProductServiceImpl implements ProductService {
         if (sameCode != null && !Objects.equals(sameCode.getId(), product.getId())) {
             throw ErrorCodeConstants.PRODUCT_CODE_DUPLICATE.exception();
         }
-        copyFromReq(reqVO, product);
-        productMapper.updateById(product);
+        // 定向列更新，禁止整实体回写覆盖并发更新中的净值与状态
+        productMapper.update(null, new LambdaUpdateWrapper<ProductDO>()
+                .eq(ProductDO::getId, product.getId())
+                .set(ProductDO::getProductCode, reqVO.getProductCode())
+                .set(ProductDO::getName, reqVO.getName())
+                .set(ProductDO::getShortName, reqVO.getShortName())
+                .set(ProductDO::getType, reqVO.getType())
+                .set(ProductDO::getRiskLevel, reqVO.getRiskLevel())
+                .set(ProductDO::getManager, reqVO.getManager())
+                .set(ProductDO::getCustodian, reqVO.getCustodian())
+                .set(ProductDO::getFeePurchase, reqVO.getFeePurchase())
+                .set(ProductDO::getFeeRedeem, reqVO.getFeeRedeem())
+                .set(ProductDO::getFeeManagement, reqVO.getFeeManagement())
+                .set(ProductDO::getEstDate, reqVO.getEstDate())
+                .set(ProductDO::getRemark, reqVO.getRemark() == null ? product.getRemark() : reqVO.getRemark())
+                .set(ProductDO::getRaiseBankName, reqVO.getRaiseBankName())
+                .set(ProductDO::getRaiseBankAccountNo, reqVO.getRaiseBankAccountNo())
+                .set(ProductDO::getRaiseBankAccountName, reqVO.getRaiseBankAccountName())
+                .set(ProductDO::getRaiseBankNo, reqVO.getRaiseBankNo())
+                .set(ProductDO::getProductBankName, reqVO.getProductBankName())
+                .set(ProductDO::getProductBankAccountNo, reqVO.getProductBankAccountNo())
+                .set(ProductDO::getProductBankAccountName, reqVO.getProductBankAccountName())
+                .set(ProductDO::getProductBankNo, reqVO.getProductBankNo())
+                .set(ProductDO::getUpdater, getUsernameOrSystem()));
     }
 
     @Override
     public void updateStatus(Long id, Integer status) {
-        ProductDO product = getValidProduct(id);
-        product.setStatus(status);
-        productMapper.updateById(product);
+        getValidProduct(id);
+        productMapper.update(null, new LambdaUpdateWrapper<ProductDO>()
+                .eq(ProductDO::getId, id)
+                .set(ProductDO::getStatus, status)
+                .set(ProductDO::getUpdater, getUsernameOrSystem()));
+    }
+
+    @Override
+    public BigDecimal getNavOnOrBefore(Long productId, LocalDate navDate) {
+        if (navDate != null) {
+            ProductNavDO point = productNavMapper.selectLatestOnOrBefore(productId, navDate);
+            if (point != null && point.getNav() != null && point.getNav().compareTo(BigDecimal.ZERO) > 0) {
+                return point.getNav();
+            }
+        }
+        return getValidProduct(productId).getNav();
     }
 
     @Override

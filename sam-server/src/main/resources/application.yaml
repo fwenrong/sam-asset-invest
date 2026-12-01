@@ -14,13 +14,14 @@ spring:
     driver-class-name: com.mysql.cj.jdbc.Driver
     # createDatabaseIfNotExist：首次启动自动建库（sam_invest），随后 Flyway 自动执行 V1..V9 迁移
     # 生产部署用环境变量覆盖（SAM_DB_URL / SAM_DB_USERNAME / SAM_DB_PASSWORD），勿将真实凭据提交进仓库
-    url: ${SAM_DB_URL:jdbc:mysql://127.0.0.1:3306/sam_invest?characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true&createDatabaseIfNotExist=true}
+    url: ${SAM_DB_URL:jdbc:mysql://127.0.0.1:3306/sam_invest?characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true&createDatabaseIfNotExist=true&rewriteBatchedStatements=true&cachePrepStmts=true&prepStmtCacheSize=250&prepStmtCacheSqlLimit=2048&useServerPrepStmts=true}
     username: ${SAM_DB_USERNAME:root}
     password: ${SAM_DB_PASSWORD:}
     hikari:
-      minimum-idle: 5
-      maximum-pool-size: 20
-      connection-timeout: 30000
+      minimum-idle: 10
+      maximum-pool-size: 50
+      connection-timeout: 15000
+      leak-detection-threshold: 10000
   flyway:
     enabled: true
     locations: classpath:db/migration
@@ -85,3 +86,22 @@ mybatis-plus:
 logging:
   level:
     com.sam.invest: debug
+
+---
+# ================= 生产环境（启动加 --spring.profiles.active=prod） =================
+spring:
+  config:
+    activate:
+      on-profile: prod
+  flyway:
+    clean-disabled: true
+
+springdoc:
+  swagger-ui:
+    enabled: false
+  api-docs:
+    enabled: false
+
+logging:
+  level:
+    com.sam.invest: info
