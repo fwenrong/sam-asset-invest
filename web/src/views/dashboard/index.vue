@@ -13,6 +13,12 @@ import {
   type DashboardSummary,
   type RecentEvent,
 } from '@/api/dashboard'
+import {
+  CHART_AXIS_COLOR,
+  CHART_GRID_LINE_COLOR,
+  CHART_TOOLTIP_STYLE,
+  INSTITUTIONAL_CHART_COLORS,
+} from '@/styles/chart-theme'
 import { fenToYuan, fenToYuanNumber } from '@/utils/money'
 
 const userStore = useUserStore()
@@ -23,9 +29,12 @@ const events = ref<RecentEvent[]>([])
 const charts: echarts.ECharts[] = []
 let eventsTimer: number | undefined
 
-/** 实时动态：30s 轮询最近业务事件 */
 async function loadEvents() {
-  events.value = await getRecentEvents()
+  try {
+    events.value = await getRecentEvents()
+  } catch {
+    // 轮询失败静默保留上次状态
+  }
 }
 
 const EVENT_TYPE_LABELS: Record<string, string> = {
@@ -36,22 +45,30 @@ const EVENT_TYPE_LABELS: Record<string, string> = {
 const EVENT_TYPE_CLASS: Record<string, string> = {
   purchase: 'purchase',
   redeem: 'redeem',
-  settle: 'settle',
+  settle: 'reinvest',
 }
 
-const greeting = computed(() => {
-  const hour = new Date().getHours()
-  if (hour < 9) return '早上好'
-  if (hour < 12) return '上午好'
-  if (hour < 14) return '中午好'
-  if (hour < 18) return '下午好'
-  return '晚上好'
+const todoTotal = computed(
+  () =>
+    (summary.value?.todoPayBills || 0) +
+    (summary.value?.todoRedeemBills || 0) +
+    (summary.value?.todoShareConfirm || 0) +
+    (summary.value?.todoRegister || 0) +
+    (summary.value?.todoDividend || 0),
+)
+
+const todayLabel = computed(() => {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 })
 
-/** 金额展示：后端存分，统一转元（千分位 + 2 位小数）；空值显示 -- */
 function fmtMoney(v?: string | number): string {
   if (v === undefined || v === null) return '--'
   return fenToYuan(v)
+}
+
+function handleResize() {
+  charts.forEach((c) => c.resize())
 }
 
 function render() {
@@ -67,30 +84,46 @@ function renderNavTrend() {
   charts.push(chart)
   getNavTrend().then((series) => {
     chart.setOption({
-      grid: { left: 44, right: 16, top: 30, bottom: 26 },
-      legend: { top: 0, itemWidth: 14, textStyle: { fontSize: 11, color: '#5B6B84' } },
-      tooltip: { trigger: 'axis' },
+      grid: { left: 44, right: 14, top: 48, bottom: 26 },
+      legend: {
+        top: 0,
+        left: 0,
+        itemWidth: 10,
+        itemHeight: 3,
+        itemGap: 10,
+        textStyle: { fontSize: 10.5, color: CHART_AXIS_COLOR },
+      },
+      tooltip: {
+        trigger: 'axis',
+        ...CHART_TOOLTIP_STYLE,
+        axisPointer: { type: 'cross', lineStyle: { color: '#94A3B8', type: 'dashed' } },
+      },
       xAxis: {
         type: 'category',
+        boundaryGap: false,
         data: series[0]?.dates || [],
-        axisLabel: { fontSize: 10, color: '#93A1B8' },
+        axisLine: { lineStyle: { color: CHART_GRID_LINE_COLOR } },
+        axisLabel: { fontSize: 10.5, color: CHART_AXIS_COLOR },
       },
-      yAxis: { type: 'value', scale: true, axisLabel: { fontSize: 10, color: '#93A1B8' } },
+      yAxis: {
+        type: 'value',
+        scale: true,
+        splitLine: { lineStyle: { type: 'dashed', color: CHART_GRID_LINE_COLOR } },
+        axisLabel: { fontSize: 10.5, color: CHART_AXIS_COLOR },
+      },
       series: series.map((s, i) => ({
         name: s.productName,
         type: 'line',
-        smooth: true,
+        smooth: 0.15,
         symbol: 'circle',
         symbolSize: 4,
         data: s.navs.map(Number),
-        lineStyle: { width: 2, color: CHART_COLORS[i % CHART_COLORS.length] },
-        itemStyle: { color: CHART_COLORS[i % CHART_COLORS.length] },
+        lineStyle: { width: 2, color: INSTITUTIONAL_CHART_COLORS[i % INSTITUTIONAL_CHART_COLORS.length] },
+        itemStyle: { color: INSTITUTIONAL_CHART_COLORS[i % INSTITUTIONAL_CHART_COLORS.length] },
       })),
     })
   })
 }
-
-const CHART_COLORS = ['#2E6BFF', '#E8A33D', '#17A45D', '#8B5CF6', '#0EA5E9', '#E5484D', '#F97316', '#64748B']
 
 function renderBar() {
   const el = document.getElementById('chart-bar')
@@ -99,28 +132,44 @@ function renderBar() {
   charts.push(chart)
   getPurchaseRedeem().then((series) => {
     chart.setOption({
-      grid: { left: 48, right: 16, top: 30, bottom: 26 },
-      legend: { top: 0, textStyle: { fontSize: 11, color: '#5B6B84' } },
-      tooltip: { trigger: 'axis' },
+      grid: { left: 66, right: 14, top: 40, bottom: 26 },
+      legend: {
+        type: 'scroll',
+        top: 0,
+        left: 0,
+        itemWidth: 10,
+        itemHeight: 10,
+        textStyle: { fontSize: 11, color: CHART_AXIS_COLOR },
+      },
+      tooltip: {
+        trigger: 'axis',
+        ...CHART_TOOLTIP_STYLE,
+        axisPointer: { type: 'shadow' },
+      },
       xAxis: {
         type: 'category',
         data: series[0]?.dates.map((d) => d.slice(5)) || [],
-        axisLabel: { fontSize: 10, color: '#93A1B8' },
+        axisLine: { lineStyle: { color: CHART_GRID_LINE_COLOR } },
+        axisLabel: { fontSize: 10.5, color: CHART_AXIS_COLOR },
       },
-      yAxis: { type: 'value', axisLabel: { fontSize: 10, color: '#93A1B8' } },
+      yAxis: {
+        type: 'value',
+        splitLine: { lineStyle: { type: 'dashed', color: CHART_GRID_LINE_COLOR } },
+        axisLabel: { fontSize: 10.5, color: CHART_AXIS_COLOR },
+      },
       series: [
         {
           name: '申购',
           type: 'bar',
-          barMaxWidth: 18,
-          itemStyle: { color: '#2E6BFF', borderRadius: [4, 4, 0, 0] },
+          barMaxWidth: 16,
+          itemStyle: { color: '#1D4ED8', borderRadius: [2, 2, 0, 0] },
           data: series.find((s) => s.name === '申购')?.values.map(fenToYuanNumber) || [],
         },
         {
           name: '赎回',
           type: 'bar',
-          barMaxWidth: 18,
-          itemStyle: { color: '#8B5CF6', borderRadius: [4, 4, 0, 0] },
+          barMaxWidth: 16,
+          itemStyle: { color: '#B4781E', borderRadius: [2, 2, 0, 0] },
           data: series.find((s) => s.name === '赎回')?.values.map(fenToYuanNumber) || [],
         },
       ],
@@ -135,19 +184,36 @@ function renderPie() {
   charts.push(chart)
   getProductDistribution().then((items) => {
     chart.setOption({
-      // 环图数据保持分（占比与单位无关），tooltip 转元展示
-      tooltip: { trigger: 'item', valueFormatter: (v: number) => fenToYuan(v) },
-      legend: { bottom: 0, itemWidth: 12, textStyle: { fontSize: 11, color: '#5B6B84' } },
+      tooltip: {
+        trigger: 'item',
+        ...CHART_TOOLTIP_STYLE,
+        valueFormatter: (v: number) => `¥${fenToYuan(v)}`,
+      },
+      legend: {
+        bottom: 0,
+        itemWidth: 10,
+        itemHeight: 10,
+        textStyle: { fontSize: 11, color: CHART_AXIS_COLOR },
+      },
       series: [
         {
           type: 'pie',
-          radius: ['45%', '72%'],
-          center: ['50%', '44%'],
-          label: { fontSize: 10, color: '#5B6B84', formatter: '{b}\n{d}%' },
+          radius: ['40%', '74%'],
+          center: ['50%', '43%'],
+          itemStyle: { borderColor: '#FFFFFF', borderWidth: 2 },
+          label: {
+            position: 'inside',
+            fontSize: 10.5,
+            fontWeight: 600,
+            color: '#FFFFFF',
+            formatter: (p: { percent?: number }) =>
+              p.percent && p.percent >= 8 ? `${p.percent.toFixed(1)}%` : '',
+          },
+          labelLine: { show: false },
           data: items.map((it, i) => ({
             name: it.name,
             value: Number(it.value),
-            itemStyle: { color: CHART_COLORS[i % CHART_COLORS.length] },
+            itemStyle: { color: INSTITUTIONAL_CHART_COLORS[i % INSTITUTIONAL_CHART_COLORS.length] },
           })),
         },
       ],
@@ -161,9 +227,11 @@ onMounted(async () => {
   render()
   loadEvents()
   eventsTimer = window.setInterval(loadEvents, 30000)
+  window.addEventListener('resize', handleResize)
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('resize', handleResize)
   charts.forEach((c) => c.dispose())
   if (eventsTimer) window.clearInterval(eventsTimer)
 })
@@ -171,91 +239,128 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="dashboard">
-    <div class="hero card">
-      <div class="hero-left">
-        <div class="hero-greeting">
-          {{ greeting }}，{{ userStore.nickname || userStore.username }} · 欢迎回到机构金融工作台
-        </div>
-        <div class="hero-stats">
-          <div class="hero-stat">
-            <div class="hero-label">管理规模（元）</div>
-            <div class="hero-value num gold">{{ fmtMoney(summary?.totalScale) }}</div>
-          </div>
-          <div class="hero-stat">
-            <div class="hero-label">今日申购（元）</div>
-            <div class="hero-value num up">
-              <el-icon v-if="Number(summary?.todayPurchase) > 0" :size="16"><ArrowUp /></el-icon>
-              {{ fmtMoney(summary?.todayPurchase) }}
-            </div>
-          </div>
-          <div class="hero-stat">
-            <div class="hero-label">今日赎回（元）</div>
-            <div class="hero-value num down">
-              <el-icon v-if="Number(summary?.todayRedeem) > 0" :size="16"><ArrowDown /></el-icon>
-              {{ fmtMoney(summary?.todayRedeem) }}
-            </div>
-          </div>
-          <div class="hero-stat">
-            <div class="hero-label">待办事项</div>
-            <div class="hero-value num info">
-              {{
-                (summary?.todoPayBills || 0) +
-                (summary?.todoRedeemBills || 0) +
-                (summary?.todoShareConfirm || 0) +
-                (summary?.todoRegister || 0) +
-                (summary?.todoDividend || 0)
-              }}
-            </div>
-          </div>
-        </div>
+    <!-- 顶部运营指令条：高密度专业控制台风格，告别虚浮渐变 Hero -->
+    <div class="ops-strip card">
+      <div class="ops-left">
+        <span class="ops-badge">正常交易日</span>
+        <span class="ops-title">机构资管运营总览</span>
+        <span class="ops-meta mono">操作员：{{ userStore.nickname || userStore.username }} · {{ todayLabel }} · T+1 清算核对正常</span>
+      </div>
+      <div class="ops-actions">
+        <el-button v-if="userStore.hasPerm('trade:save')" type="primary" size="small" @click="router.push('/trade')">
+          交易建单
+        </el-button>
+        <el-button v-if="userStore.hasPerm('settle:query')" size="small" @click="router.push('/settlement')">
+          资金清算
+        </el-button>
+        <el-button v-if="userStore.hasPerm('ta:confirm')" size="small" @click="router.push('/ta')">
+          TA 确认登记
+        </el-button>
       </div>
     </div>
 
+    <!-- 4 栏核心金融 KPI -->
+    <div class="kpi-row">
+      <div class="kpi-card card accent-gold">
+        <div class="kpi-head">
+          <span class="kpi-label">资产管理规模 AUM（元）</span>
+          <span class="kpi-tag">在管净值</span>
+        </div>
+        <div class="kpi-value num gold">{{ fmtMoney(summary?.totalScale) }}</div>
+      </div>
+
+      <div class="kpi-card card accent-up">
+        <div class="kpi-head">
+          <span class="kpi-label">今日申购金额（元）</span>
+          <span class="kpi-tag up-tag">资金流入</span>
+        </div>
+        <div class="kpi-value num up">
+          <el-icon v-if="Number(summary?.todayPurchase) > 0" :size="15"><ArrowUp /></el-icon>
+          {{ fmtMoney(summary?.todayPurchase) }}
+        </div>
+      </div>
+
+      <div class="kpi-card card accent-down">
+        <div class="kpi-head">
+          <span class="kpi-label">今日赎回金额（元）</span>
+          <span class="kpi-tag down-tag">资金流出</span>
+        </div>
+        <div class="kpi-value num down">
+          <el-icon v-if="Number(summary?.todayRedeem) > 0" :size="15"><ArrowDown /></el-icon>
+          {{ fmtMoney(summary?.todayRedeem) }}
+        </div>
+      </div>
+
+      <div class="kpi-card card accent-blue">
+        <div class="kpi-head">
+          <span class="kpi-label">待处理作业（笔）</span>
+          <span class="kpi-tag">跨岗待办</span>
+        </div>
+        <div class="kpi-value num blue">{{ todoTotal }}</div>
+      </div>
+    </div>
+
+    <!-- 3 栏市场与运营图表 -->
     <div class="grid-3">
       <div class="card block">
-        <div class="card-title">净值走势</div>
+        <div class="card-head">
+          <span class="card-title">单位净值走势</span>
+          <span class="card-sub">最近 90 日窗口</span>
+        </div>
         <div id="chart-nav" class="chart" />
       </div>
       <div class="card block">
-        <div class="card-title">近 7 日申赎对比（元）</div>
+        <div class="card-head">
+          <span class="card-title">近 7 日申赎对比（元）</span>
+          <span class="card-sub">日度交易聚合</span>
+        </div>
         <div id="chart-bar" class="chart" />
       </div>
       <div class="card block">
-        <div class="card-title">产品规模分布</div>
+        <div class="card-head">
+          <span class="card-title">产品规模分布</span>
+          <span class="card-sub">存续产品占比</span>
+        </div>
         <div id="chart-pie" class="chart" />
       </div>
     </div>
 
+    <!-- 下方 2 栏：待办队列 + 实时流转记录 -->
     <div class="bottom-grid">
-      <div class="card todo-card">
-        <div class="card-title">待办事项</div>
+      <div class="card panel-card">
+        <div class="card-head">
+          <span class="card-title">运营待办队列</span>
+          <span class="card-sub">{{ summary?.todos?.length || 0 }} 类待处理</span>
+        </div>
         <el-empty
           v-if="!summary?.todos?.length"
-          description="全部处理完毕，没有待办事项"
-          :image-size="60"
+          description="全部运营队列已清零"
+          :image-size="56"
         />
         <div v-else class="todo-list">
           <button v-for="todo in summary.todos" :key="todo.title" class="todo-item" @click="router.push(todo.target)">
-            <div class="todo-title">{{ todo.title }}</div>
-            <div class="todo-desc">{{ todo.desc }}</div>
-            <div class="todo-go">去处理 →</div>
+            <div class="todo-main">
+              <div class="todo-title">{{ todo.title }}</div>
+              <div class="todo-desc">{{ todo.desc }}</div>
+            </div>
+            <span class="todo-go">处理 →</span>
           </button>
         </div>
       </div>
 
-      <div class="card events-card">
-        <div class="card-title">
-          实时动态
-          <span class="events-refresh">每 30 秒自动刷新</span>
+      <div class="card panel-card">
+        <div class="card-head">
+          <span class="card-title">交易与清算实时动态</span>
+          <span class="card-sub">30s 自动刷新</span>
         </div>
-        <el-empty v-if="!events.length" description="暂无业务动态" :image-size="60" />
+        <el-empty v-if="!events.length" description="暂无交易动态" :image-size="56" />
         <div v-else class="events-list">
           <div v-for="(ev, i) in events" :key="i" class="event-item">
             <span class="biz-tag" :class="EVENT_TYPE_CLASS[ev.type]">
               {{ EVENT_TYPE_LABELS[ev.type] }}
             </span>
             <span class="event-text">{{ ev.text }}</span>
-            <span class="event-time num">{{ ev.time }}</span>
+            <span class="event-time mono">{{ ev.time?.replace('T', ' ') }}</span>
           </div>
         </div>
       </div>
@@ -264,63 +369,155 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.hero {
-  background: radial-gradient(120% 90% at 90% -20%, rgba(46, 107, 255, 0.25), transparent 55%),
-    linear-gradient(135deg, var(--ink-900), var(--ink-800));
-  border: none;
-  color: #e6ecf5;
-  padding: 26px 28px;
-  border-radius: var(--radius);
+.ops-strip {
+  padding: 11px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 
-.hero-greeting {
-  font-size: 14px;
-  color: rgba(230, 236, 245, 0.85);
-  margin-bottom: 20px;
+.ops-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
-.hero-stats {
+.ops-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--down);
+  background: var(--down-bg);
+  border: 1px solid rgba(17, 130, 73, 0.22);
+  padding: 1px 8px;
+  border-radius: 3px;
+}
+
+.ops-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+.ops-meta {
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
+.ops-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.kpi-row {
+  margin-top: 12px;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 24px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
 }
 
-.hero-label {
+.kpi-card {
+  min-width: 0;
+  padding: 14px 16px;
+  border-left: 3px solid var(--border-strong);
+}
+
+.kpi-card.accent-gold {
+  border-left-color: var(--gold-500);
+}
+.kpi-card.accent-up {
+  border-left-color: var(--up);
+}
+.kpi-card.accent-down {
+  border-left-color: var(--down);
+}
+.kpi-card.accent-blue {
+  border-left-color: var(--blue-600);
+}
+
+.kpi-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.kpi-label {
   font-size: 12px;
-  color: rgba(230, 236, 245, 0.55);
+  color: var(--text-2);
+  font-weight: 500;
+  white-space: nowrap;
 }
 
-.hero-value {
-  font-size: 26px;
+.kpi-tag {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-size: 10.5px;
+  color: var(--text-3);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  padding: 0 6px;
+  border-radius: 3px;
+}
+
+.kpi-tag.up-tag {
+  color: var(--up);
+  background: var(--up-bg);
+  border-color: rgba(207, 34, 46, 0.16);
+}
+
+.kpi-tag.down-tag {
+  color: var(--down);
+  background: var(--down-bg);
+  border-color: rgba(17, 130, 73, 0.16);
+}
+
+.kpi-value {
+  font-size: clamp(17px, 1.45vw, 22px);
   font-weight: 700;
-  margin-top: 6px;
+  margin-top: 8px;
   display: flex;
   align-items: center;
   gap: 4px;
+  letter-spacing: -0.2px;
+  white-space: nowrap;
 }
 
-.hero-value.gold {
+.kpi-value.gold {
   color: var(--gold-500);
 }
-.hero-value.up {
-  color: #ff8a8e;
-}
-.hero-value.down {
-  color: #5fd9a4;
-}
-.hero-value.info {
-  color: #9ab8ff;
+.kpi-value.blue {
+  color: var(--blue-600);
 }
 
 .grid-3 {
-  margin-top: 20px;
+  margin-top: 12px;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 16px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
 }
 
-.block {
-  padding: 16px 18px;
+.block,
+.panel-card {
+  min-width: 0;
+  padding: 14px 16px;
+}
+
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 10px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.card-sub {
+  font-size: 11px;
+  color: var(--text-3);
 }
 
 .chart {
@@ -329,29 +526,63 @@ onBeforeUnmount(() => {
 }
 
 .bottom-grid {
-  margin-top: 16px;
+  margin-top: 12px;
   display: grid;
-  grid-template-columns: 5fr 6fr;
-  gap: 16px;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: 12px;
 }
 
-.todo-card,
-.events-card {
-  padding: 16px 18px;
+.todo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
-.events-refresh {
-  font-size: 10.5px;
-  font-weight: 400;
-  color: var(--text-3);
-  margin-left: 8px;
+.todo-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: left;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--blue-600);
+  background: var(--surface-2);
+  border-radius: var(--radius-s);
+  padding: 10px 12px;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.todo-item:hover {
+  border-color: var(--blue-600);
+  background: var(--blue-50);
+}
+
+.todo-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+.todo-desc {
+  font-size: 11.5px;
+  color: var(--text-2);
+  margin-top: 2px;
+}
+
+.todo-go {
+  flex-shrink: 0;
+  font-size: 11.5px;
+  color: var(--blue-600);
+  font-weight: 600;
 }
 
 .events-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  max-height: 260px;
+  gap: 6px;
+  max-height: 272px;
   overflow: auto;
 }
 
@@ -359,13 +590,15 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 8px;
-  border-radius: 8px;
+  padding: 7px 10px;
+  border-radius: var(--radius-s);
   background: var(--surface-2);
+  border: 1px solid transparent;
 }
 
 .event-item:hover {
-  background: var(--info-bg);
+  border-color: var(--border);
+  background: var(--surface-hover);
 }
 
 .event-text {
@@ -383,43 +616,16 @@ onBeforeUnmount(() => {
   color: var(--text-3);
 }
 
-.todo-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: 12px;
+@media (max-width: 1180px) {
+  .kpi-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
-.todo-item {
-  text-align: left;
-  border: 1px solid var(--border);
-  background: var(--surface-2);
-  border-radius: var(--radius-s);
-  padding: 12px 14px;
-  cursor: pointer;
-  transition: all 0.15s;
-}
-
-.todo-item:hover {
-  border-color: var(--blue-600);
-  background: var(--info-bg);
-}
-
-.todo-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-1);
-}
-
-.todo-desc {
-  font-size: 11.5px;
-  color: var(--text-2);
-  margin-top: 4px;
-}
-
-.todo-go {
-  font-size: 11.5px;
-  color: var(--blue-600);
-  margin-top: 8px;
-  font-weight: 600;
+@media (max-width: 1024px) {
+  .grid-3,
+  .bottom-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

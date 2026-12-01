@@ -1,15 +1,22 @@
 @import './tokens.css';
 
-/* Element Plus 主色对齐原型电光蓝 */
+/* Element Plus 金融终端变量定制：沉稳深蓝 + 锐利 4px 圆角 + 清晰边框 */
 :root {
   --el-color-primary: var(--blue-600);
   --el-color-primary-dark-2: var(--blue-700);
-  --el-color-primary-light-3: #5a8aff;
-  --el-color-primary-light-5: #86a9ff;
-  --el-color-primary-light-7: #b3c8ff;
-  --el-color-primary-light-8: #ccd9ff;
-  --el-color-primary-light-9: #e8eeff;
-  --el-border-radius-base: 8px;
+  --el-color-primary-light-3: #4b74e2;
+  --el-color-primary-light-5: #7898ea;
+  --el-color-primary-light-7: #a8bcf2;
+  --el-color-primary-light-8: #c6d4f7;
+  --el-color-primary-light-9: #eff4ff;
+  --el-color-success: var(--down);
+  --el-color-warning: var(--warn);
+  --el-color-danger: var(--up);
+  --el-border-color: var(--border);
+  --el-border-color-light: var(--border);
+  --el-border-radius-base: 4px;
+  --el-border-radius-small: 3px;
+  --el-fill-color-light: var(--surface-2);
 }
 
 * {
@@ -26,17 +33,23 @@ body,
   background: var(--bg);
   color: var(--text-1);
   font-size: 13px;
-  line-height: 1.6;
+  line-height: 1.55;
   -webkit-font-smoothing: antialiased;
 }
 
-/* 数字统一等宽（表格金额/份额/净值可对齐） */
+/* 金融数字统一等宽对齐 */
 .num {
   font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
   text-align: right;
 }
 
-/* 盈亏红涨绿跌 + 符号双重表达 */
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 盈亏红涨绿跌 */
 .up {
   color: var(--up);
 }
@@ -44,7 +57,7 @@ body,
   color: var(--down);
 }
 
-/* 卡片 */
+/* 卡片：1px 实线边框为主，极克制阴影 */
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -53,33 +66,59 @@ body,
 }
 
 .card-title {
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--text-1);
+  letter-spacing: 0.2px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
 
 /* 页面标题 */
 .page-title {
-  font-size: 20px;
+  font-size: 18px;
   font-weight: 600;
   color: var(--text-1);
   margin: 0;
 }
 
-/* 滚动条（对齐原型自定义样式） */
+/* 全局 Element Plus 细节打磨：弹窗、抽屉、按钮更有金融终端秩序感 */
+.el-dialog,
+.el-drawer {
+  --el-dialog-border-radius: 6px;
+}
+
+.el-dialog__header,
+.el-drawer__header {
+  border-bottom: 1px solid var(--border);
+  margin-right: 0;
+  padding: 14px 20px;
+}
+
+.el-dialog__title,
+.el-drawer__title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+.el-button {
+  font-weight: 500;
+}
+
+/* 克制滚动条（浅石板灰，不再使用刺眼蓝） */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: rgba(8, 22, 39, 0.04);
-  border-radius: 4px;
+  background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: var(--blue-600);
-  opacity: 0.85;
-  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.16);
+  border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--blue-700);
+  background: rgba(15, 23, 42, 0.3);
 }

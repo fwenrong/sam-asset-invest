@@ -333,31 +333,31 @@ onMounted(load)
 
     <div class="table card">
       <el-table v-loading="loading" :data="rows" stripe @row-click="openDetail">
-        <el-table-column prop="orderNo" label="订单号" width="170" />
-        <el-table-column label="类型" width="76">
+        <el-table-column prop="orderNo" label="订单号" width="154" />
+        <el-table-column label="类型" width="64">
           <template #default="{ row }">
             <span class="biz-tag" :class="(row as OrderRow).bizType === 0 ? 'purchase' : 'redeem'">
               {{ TYPE_LABELS[(row as OrderRow).bizType] }}
             </span>
           </template>
         </el-table-column>
-        <el-table-column prop="customerName" label="客户" min-width="150" show-overflow-tooltip />
-        <el-table-column prop="productName" label="产品" min-width="180" show-overflow-tooltip />
-        <el-table-column label="金额（元）" width="130" align="right">
+        <el-table-column prop="customerName" label="客户" min-width="96" show-overflow-tooltip />
+        <el-table-column prop="productName" label="产品" min-width="115" show-overflow-tooltip />
+        <el-table-column label="金额（元）" width="108" align="right">
           <template #default="{ row }">
             <span class="num">{{ fmtMoney((row as OrderRow).amount) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="110">
+        <el-table-column label="状态" width="88">
           <template #default="{ row }">
             <span class="status-pill" :class="STATUS_CLASS[(row as OrderRow).status]">
               <span class="dot" />{{ (row as OrderRow).statusLabel }}
             </span>
           </template>
         </el-table-column>
-        <el-table-column prop="applyDate" label="申请日" width="110" />
-        <el-table-column prop="confirmDate" label="预计确认日" width="115" />
-        <el-table-column label="操作" width="130" fixed="right">
+        <el-table-column prop="applyDate" label="申请日" width="96" />
+        <el-table-column prop="confirmDate" label="预计确认日" width="96" />
+        <el-table-column label="操作" width="92">
           <template #default="{ row }">
             <el-button link type="primary" @click.stop="openDetail(row as OrderRow)">详情</el-button>
             <el-button
@@ -537,9 +537,10 @@ onMounted(load)
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text-2);
-  border-radius: 8px;
-  padding: 5px 18px;
+  border-radius: var(--radius-s);
+  padding: 5px 16px;
   font-size: 12.5px;
+  font-weight: 500;
   cursor: pointer;
 }
 
@@ -550,8 +551,8 @@ onMounted(load)
 }
 
 .type-tab.redeem.active {
-  background: #8b5cf6;
-  border-color: #8b5cf6;
+  background: var(--gold-500);
+  border-color: var(--gold-500);
 }
 
 .status-chips {
@@ -564,8 +565,8 @@ onMounted(load)
   border: 1px solid var(--border);
   background: var(--surface-2);
   color: var(--text-2);
-  border-radius: 999px;
-  padding: 3px 12px;
+  border-radius: 4px;
+  padding: 3px 10px;
   font-size: 11.5px;
   cursor: pointer;
 }
@@ -574,6 +575,7 @@ onMounted(load)
   background: var(--info-bg);
   border-color: var(--blue-600);
   color: var(--blue-600);
+  font-weight: 500;
 }
 
 .view-divider {
@@ -585,7 +587,7 @@ onMounted(load)
 
 .view-chip {
   background: var(--info-bg);
-  border-color: rgba(46, 107, 255, 0.35);
+  border-color: rgba(29, 78, 216, 0.3);
   color: var(--blue-600);
   display: inline-flex;
   align-items: center;

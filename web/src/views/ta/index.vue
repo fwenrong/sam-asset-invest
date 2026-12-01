@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/stores/user'
@@ -239,20 +239,22 @@ onMounted(load)
 .kpi-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 16px;
+  gap: 12px;
 }
 
 .kpi {
-  padding: 16px 20px;
+  padding: 14px 16px;
+  border-left: 3px solid var(--blue-600);
 }
 
 .kpi-label {
   font-size: 12px;
   color: var(--text-2);
+  font-weight: 500;
 }
 
 .kpi-value {
-  font-size: 22px;
+  font-size: 21px;
   font-weight: 700;
   margin-top: 6px;
 }

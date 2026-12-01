@@ -3,6 +3,7 @@ import { nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import * as echarts from 'echarts'
+import { CHART_AXIS_COLOR, CHART_GRID_LINE_COLOR, CHART_TOOLTIP_STYLE } from '@/styles/chart-theme'
 import { useUserStore } from '@/stores/user'
 import {
   addNav,
@@ -86,35 +87,51 @@ function renderNavChart() {
   chart = echarts.init(el)
   const history = detail.value.navHistory
   chart.setOption({
-    grid: { left: 44, right: 16, top: 24, bottom: 24 },
-    tooltip: { trigger: 'axis' },
-    xAxis: { type: 'category', data: history.map((p) => p.navDate), boundaryGap: false },
-    yAxis: { type: 'value', scale: true, axisLabel: { fontSize: 10 } },
+    grid: { left: 46, right: 16, top: 28, bottom: 24 },
+    legend: { top: 0, left: 0, itemWidth: 12, itemHeight: 3, textStyle: { fontSize: 11, color: CHART_AXIS_COLOR } },
+    tooltip: {
+      trigger: 'axis',
+      ...CHART_TOOLTIP_STYLE,
+      axisPointer: { type: 'cross', lineStyle: { color: '#94A3B8', type: 'dashed' } },
+    },
+    xAxis: {
+      type: 'category',
+      data: history.map((p) => p.navDate),
+      boundaryGap: false,
+      axisLine: { lineStyle: { color: CHART_GRID_LINE_COLOR } },
+      axisLabel: { fontSize: 10.5, color: CHART_AXIS_COLOR },
+    },
+    yAxis: {
+      type: 'value',
+      scale: true,
+      splitLine: { lineStyle: { type: 'dashed', color: CHART_GRID_LINE_COLOR } },
+      axisLabel: { fontSize: 10.5, color: CHART_AXIS_COLOR },
+    },
     series: [
       {
         name: '单位净值',
         type: 'line',
-        smooth: true,
+        smooth: 0.15,
         symbol: 'circle',
-        symbolSize: 5,
+        symbolSize: 4,
         data: history.map((p) => Number(p.nav)),
-        lineStyle: { width: 2.5, color: '#2E6BFF' },
-        itemStyle: { color: '#2E6BFF' },
+        lineStyle: { width: 2, color: '#1D4ED8' },
+        itemStyle: { color: '#1D4ED8' },
         areaStyle: {
           color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-            { offset: 0, color: 'rgba(46,107,255,0.25)' },
-            { offset: 1, color: 'rgba(46,107,255,0.02)' },
+            { offset: 0, color: 'rgba(29,78,216,0.14)' },
+            { offset: 1, color: 'rgba(29,78,216,0.01)' },
           ]),
         },
       },
       {
         name: '累计净值',
         type: 'line',
-        smooth: true,
+        smooth: 0.15,
         symbol: 'none',
         data: history.map((p) => Number(p.navAcc)),
-        lineStyle: { width: 1.5, type: 'dashed', color: '#E8A33D' },
-        itemStyle: { color: '#E8A33D' },
+        lineStyle: { width: 1.5, type: 'dashed', color: '#B4781E' },
+        itemStyle: { color: '#B4781E' },
       },
     ],
   })

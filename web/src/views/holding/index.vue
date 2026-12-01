@@ -40,42 +40,42 @@ onMounted(load)
 
     <div class="table card">
       <el-table v-loading="loading" :data="rows" stripe>
-        <el-table-column prop="customerName" label="客户" min-width="150" show-overflow-tooltip />
-        <el-table-column prop="productCode" label="代码" width="80" />
-        <el-table-column prop="productName" label="产品" min-width="180" show-overflow-tooltip />
-        <el-table-column label="持仓份额" width="120" align="right">
+        <el-table-column prop="customerName" label="客户" min-width="96" show-overflow-tooltip />
+        <el-table-column prop="productCode" label="代码" width="68" />
+        <el-table-column prop="productName" label="产品" min-width="116" show-overflow-tooltip />
+        <el-table-column label="持仓份额" width="98" align="right">
           <template #default="{ row }">
             <span class="num">{{ fmt((row as HoldingRow).shares) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="最新净值" width="100" align="right">
+        <el-table-column label="最新净值" width="80" align="right">
           <template #default="{ row }">
             <span class="num">{{ fmt((row as HoldingRow).nav, 4) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="市值（元）" width="140" align="right">
+        <el-table-column label="市值（元）" width="108" align="right">
           <template #default="{ row }">
             <span class="num">{{ fmtMoney((row as HoldingRow).marketValue) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="持仓成本（元）" width="140" align="right">
+        <el-table-column label="持仓成本（元）" width="110" align="right">
           <template #default="{ row }">
             <span class="num">{{ fmtMoney((row as HoldingRow).costAmount) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="浮动盈亏" width="130" align="right">
+        <el-table-column label="浮动盈亏" width="100" align="right">
           <template #default="{ row }">
             <span class="num" :class="Number((row as HoldingRow).profit) >= 0 ? 'up' : 'down'">
-              {{ Number((row as HoldingRow).profit) >= 0 ? '+' : '' }}{{ fmtMoney((row as HoldingRow).profit) }}
+              {{ Number((row as HoldingRow).profit) > 0 ? '+' : '' }}{{ fmtMoney((row as HoldingRow).profit) }}
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="盈亏比例" width="110" align="right">
+        <el-table-column label="盈亏比例" width="86" align="right">
           <template #default="{ row }">
             <span class="num" :class="Number((row as HoldingRow).profitRate) >= 0 ? 'up' : 'down'">
               <el-icon v-if="Number((row as HoldingRow).profitRate) >= 0" :size="11"><ArrowUp /></el-icon>
               <el-icon v-else :size="11"><ArrowDown /></el-icon>
-              {{ fmt((row as HoldingRow).profitRate) }}%
+              {{ Number((row as HoldingRow).profitRate) > 0 ? '+' : '' }}{{ fmt((row as HoldingRow).profitRate) }}%
             </span>
           </template>
         </el-table-column>

@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
-import { Search, Fold, Expand } from '@element-plus/icons-vue'
+import { Search, Fold, Expand, ArrowDown } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
 import { logout } from '@/api/auth'
 import { getCustomerPage } from '@/api/customer'
@@ -13,6 +13,14 @@ import logoUrl from '@/assets/logo.png'
 const userStore = useUserStore()
 const route = useRoute()
 const router = useRouter()
+
+const bizDate = computed(() => {
+  const d = new Date()
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+})
 
 /* ---------- 顶栏全局搜索：客户 / 产品 / 订单 分组结果，点击跳转对应页 ---------- */
 interface SearchItem {
@@ -84,7 +92,7 @@ const navMenus = computed(() =>
 
 const activePath = computed(() => route.path)
 
-/* ---------- 侧边栏可收缩（状态持久化，展开时显示品牌文字） ---------- */
+/* ---------- 侧边栏可收缩（状态持久化） ---------- */
 const COLLAPSE_KEY = 'sam_sidebar_collapsed'
 const sidebarCollapsed = ref(localStorage.getItem(COLLAPSE_KEY) === '1')
 
@@ -98,7 +106,7 @@ function onMenuSelect(path: string) {
 }
 
 async function onLogout() {
-  await ElMessageBox.confirm('确定退出登录吗？', '提示', { type: 'warning' })
+  await ElMessageBox.confirm('确定退出当前机构运营会话吗？', '安全退出', { type: 'warning' })
   try {
     await logout()
   } finally {
@@ -111,14 +119,14 @@ async function onLogout() {
 <template>
   <div class="layout">
     <aside class="sidebar" :class="{ collapsed: sidebarCollapsed }">
-      <div class="brand" :title="sidebarCollapsed ? '汇盈通 · 投资交易管理系统' : ''">
+      <div class="brand" :title="sidebarCollapsed ? '汇盈通 · SAM 资管核心' : ''">
         <div class="brand-logo"><img :src="logoUrl" alt="汇盈通" /></div>
         <div v-if="!sidebarCollapsed" class="brand-text">
           <div class="brand-name">汇盈通</div>
-          <div class="brand-sub">投资交易管理系统</div>
+          <div class="brand-sub">SAM 机构运营台</div>
         </div>
         <button v-if="!sidebarCollapsed" class="collapse-btn" title="收起菜单" @click="toggleSidebar">
-          <el-icon :size="16"><Fold /></el-icon>
+          <el-icon :size="15"><Fold /></el-icon>
         </button>
       </div>
       <button
@@ -127,9 +135,9 @@ async function onLogout() {
         title="展开菜单"
         @click="toggleSidebar"
       >
-        <el-icon :size="16"><Expand /></el-icon>
+        <el-icon :size="15"><Expand /></el-icon>
       </button>
-      <el-scrollbar>
+      <el-scrollbar class="menu-scroll">
         <el-menu
           :default-active="activePath"
           class="sidebar-menu"
@@ -154,19 +162,27 @@ async function onLogout() {
           </template>
         </el-menu>
       </el-scrollbar>
+      <div v-if="!sidebarCollapsed" class="sidebar-foot">
+        <span class="sys-dot" />
+        <span>TA / 清算核心就绪</span>
+      </div>
     </aside>
 
     <div class="main-wrap">
       <header class="topbar">
-        <div class="topbar-title">{{ route.meta.title || '' }}</div>
+        <div class="topbar-left">
+          <div class="topbar-title">{{ route.meta.title || '' }}</div>
+          <span class="biz-date-chip mono">营业日 {{ bizDate }}</span>
+        </div>
         <div class="topbar-search">
           <el-autocomplete
             v-model="searchKeyword"
             :fetch-suggestions="fetchSearch"
-            placeholder="全局搜索：客户 / 产品 / 订单"
+            placeholder="检索客户号 / 产品代码 / 交易订单号"
             :trigger-on-focus="false"
             :prefix-icon="Search"
             clearable
+            size="default"
             class="search-input"
             @select="(item: Record<string, any>) => onSearchSelect(item as SearchItem)"
           >
@@ -182,9 +198,12 @@ async function onLogout() {
         <div class="topbar-right">
           <el-dropdown>
             <span class="user-chip">
-              <el-avatar :size="28" class="user-avatar">{{ userStore.nickname?.slice(0, 1) || '用' }}</el-avatar>
-              <span class="user-name">{{ userStore.nickname || userStore.username }}</span>
-              <el-icon><ArrowDown /></el-icon>
+              <span class="user-avatar">{{ userStore.nickname?.slice(0, 1) || '管' }}</span>
+              <span class="user-meta">
+                <span class="user-name">{{ userStore.nickname || userStore.username }}</span>
+                <span class="user-role">{{ userStore.username }}</span>
+              </span>
+              <el-icon :size="12" class="user-arrow"><ArrowDown /></el-icon>
             </span>
             <template #dropdown>
               <el-dropdown-menu>
@@ -213,104 +232,155 @@ async function onLogout() {
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  transition: width 0.2s ease;
-  background: radial-gradient(120% 60% at 0% 0%, rgba(46, 107, 255, 0.14), transparent 60%),
-    linear-gradient(180deg, var(--ink-900), var(--ink-800));
-  color: #e6ecf5;
+  transition: width 0.18s ease;
+  background: linear-gradient(180deg, var(--nav-bg) 0%, var(--nav-bg-end) 100%);
+  border-right: 1px solid var(--nav-border);
+  color: var(--nav-text);
 }
 
 .sidebar.collapsed {
   width: 56px;
 }
 
-.sidebar.collapsed .brand {
-  justify-content: center;
-  padding: 16px 8px;
-}
-
-/* 折叠切换：纯图标。展开态在品牌区右缘；收起态为 Logo 正下方同中线的独立图标 */
-.collapse-btn {
-  margin-left: auto;
-  width: 28px;
-  height: 28px;
-  flex-shrink: 0;
-  display: grid;
-  place-items: center;
-  background: transparent;
-  border: none;
-  color: rgba(230, 236, 245, 0.5);
-  border-radius: 8px;
-  cursor: pointer;
-}
-
-.collapse-btn:hover {
-  background: rgba(46, 107, 255, 0.2);
-  color: #fff;
-}
-
-/* 收起态：与 Logo（40px @ padding 8px）和菜单图标共享 28px 中线（导轨 56px） */
-.sidebar.collapsed .collapse-btn.collapsed-toggle {
-  margin: 4px auto 0;
-  width: 36px;
-  height: 32px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
 .brand {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 16px 18px;
+  height: var(--topbar-h);
+  padding: 0 14px;
+  border-bottom: 1px solid var(--nav-border);
+  flex-shrink: 0;
+}
+
+.sidebar.collapsed .brand {
+  justify-content: center;
+  padding: 0 8px;
 }
 
 .brand-logo {
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
+  width: 32px;
+  height: 32px;
+  border-radius: 5px;
   overflow: hidden;
   flex-shrink: 0;
+  border: 1px solid rgba(212, 155, 53, 0.45);
 }
 
 .brand-logo img {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  /* 图片外围有深色底衬：放大裁切只保留品牌图形并放大汇字，圆角由容器接管 */
   transform: scale(1.35);
 }
 
 .brand-name {
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 700;
   letter-spacing: 1px;
+  color: #f8fafc;
+  line-height: 1.2;
 }
 
 .brand-sub {
-  font-size: 10.5px;
-  color: rgba(230, 236, 245, 0.55);
-  margin-top: 1px;
+  font-size: 10px;
+  color: var(--nav-text-muted);
+  letter-spacing: 0.4px;
+  margin-top: 2px;
+}
+
+.collapse-btn {
+  margin-left: auto;
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  border: none;
+  color: var(--nav-text-muted);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.collapse-btn:hover {
+  background: var(--nav-hover-bg);
+  color: #f8fafc;
+}
+
+.sidebar.collapsed .collapse-btn.collapsed-toggle {
+  margin: 6px auto 2px;
+  width: 36px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.menu-scroll {
+  flex: 1;
+  padding: 8px 0;
 }
 
 .sidebar-menu {
   background: transparent;
   border-right: none;
   --el-menu-bg-color: transparent;
-  --el-menu-text-color: rgba(230, 236, 245, 0.78);
-  --el-menu-hover-bg-color: rgba(46, 107, 255, 0.18);
+  --el-menu-text-color: var(--nav-text);
+  --el-menu-hover-bg-color: var(--nav-hover-bg);
   --el-menu-active-color: #ffffff;
   --el-menu-hover-text-color: #ffffff;
 }
 
-/* 收起态导轨 56px：EP 收起宽度 = icon-width + base-level-padding×2（20+18×2），
-   图标中线 18+10=28px，与 Logo（40px @ 8px）和折叠按钮完全同中线 */
 .sidebar.collapsed .sidebar-menu {
   --el-menu-icon-width: 20px;
   --el-menu-base-level-padding: 18px;
 }
 
-/* 收起态：保留内嵌胶囊观感（左右 8px），但对称内边距使图标中线 = 导轨中线 28px */
+.sidebar-menu :deep(.el-menu-item),
+.sidebar-menu :deep(.el-sub-menu__title) {
+  position: relative;
+  margin: 2px 8px;
+  width: calc(100% - 16px);
+  border-radius: 4px;
+  height: 38px;
+  line-height: 38px;
+  font-size: 13px;
+  border: 1px solid transparent;
+}
+
+.sidebar-menu :deep(.el-menu-item .el-icon),
+.sidebar-menu :deep(.el-sub-menu__title .el-icon) {
+  color: var(--nav-text-muted);
+  transition: color 0.15s;
+}
+
+.sidebar-menu :deep(.el-menu-item:hover .el-icon),
+.sidebar-menu :deep(.el-sub-menu__title:hover .el-icon) {
+  color: #ffffff;
+}
+
+.sidebar-menu :deep(.el-menu-item.is-active) {
+  background: var(--nav-active-bg);
+  border-color: var(--nav-active-border);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.sidebar-menu :deep(.el-menu-item.is-active .el-icon) {
+  color: var(--nav-active-accent);
+}
+
+.sidebar-menu :deep(.el-menu-item.is-active)::before {
+  content: '';
+  position: absolute;
+  left: -1px;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  border-radius: 0 2px 2px 0;
+  background: var(--nav-active-accent);
+}
+
 .sidebar.collapsed .sidebar-menu :deep(.el-menu-item),
 .sidebar.collapsed .sidebar-menu :deep(.el-sub-menu__title) {
   margin: 2px 8px;
@@ -319,21 +389,22 @@ async function onLogout() {
   padding-right: 10px;
 }
 
-.sidebar-menu :deep(.el-menu-item.is-active) {
-  background: linear-gradient(90deg, rgba(46, 107, 255, 0.85), rgba(30, 86, 232, 0.55));
-  color: #fff;
-  border-radius: 8px;
-  margin: 2px 10px;
-  width: calc(100% - 20px);
+.sidebar-foot {
+  padding: 10px 14px;
+  border-top: 1px solid var(--nav-border);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  color: var(--nav-text-muted);
 }
 
-.sidebar-menu :deep(.el-menu-item),
-.sidebar-menu :deep(.el-sub-menu__title) {
-  margin: 2px 10px;
-  width: calc(100% - 20px);
-  border-radius: 8px;
-  height: 42px;
-  line-height: 42px;
+.sys-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #22c55e;
+  flex-shrink: 0;
 }
 
 .main-wrap {
@@ -352,18 +423,35 @@ async function onLogout() {
   align-items: center;
   justify-content: space-between;
   padding: 0 var(--page-pad);
+  gap: 16px;
+}
+
+.topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
 }
 
 .topbar-title {
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
   color: var(--text-1);
 }
 
+.biz-date-chip {
+  font-size: 11px;
+  color: var(--text-2);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  padding: 2px 8px;
+  border-radius: 3px;
+}
+
 .topbar-search {
   flex: 1;
-  max-width: 380px;
-  margin: 0 24px;
+  max-width: 360px;
+  margin-left: auto;
 }
 
 .search-input {
@@ -379,11 +467,12 @@ async function onLogout() {
 
 .search-group {
   flex-shrink: 0;
-  padding: 1px 7px;
-  border-radius: 5px;
+  padding: 1px 6px;
+  border-radius: 3px;
   background: var(--info-bg);
   color: var(--blue-600);
   font-size: 10.5px;
+  font-weight: 500;
 }
 
 .search-label {
@@ -409,17 +498,46 @@ async function onLogout() {
   gap: 8px;
   cursor: pointer;
   outline: none;
+  padding: 3px 6px;
+  border-radius: 4px;
+}
+
+.user-chip:hover {
+  background: var(--surface-2);
 }
 
 .user-avatar {
-  background: linear-gradient(135deg, var(--blue-600), var(--blue-700));
-  color: #fff;
-  font-size: 13px;
+  width: 26px;
+  height: 26px;
+  border-radius: 4px;
+  background: var(--ink-800);
+  color: #f8fafc;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid rgba(198, 139, 44, 0.4);
+}
+
+.user-meta {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
 }
 
 .user-name {
   color: var(--text-1);
-  font-size: 13px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.user-role {
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+
+.user-arrow {
+  color: var(--text-3);
 }
 
 .content {
@@ -429,25 +547,26 @@ async function onLogout() {
 }
 </style>
 
-<!-- 非作用域样式：收缩态子菜单弹层被 Element Plus 传送至 body，scoped 样式无法覆盖 -->
+<!-- 非作用域样式：收缩态子菜单弹层被 Element Plus 传送至 body -->
 <style>
 .el-menu--vertical .el-menu--popup {
-  background: linear-gradient(180deg, var(--ink-900), var(--ink-800));
-  border: 1px solid rgba(230, 236, 245, 0.12);
-  border-radius: 10px;
-  padding: 6px;
-  min-width: 150px;
+  background: var(--nav-bg);
+  border: 1px solid var(--nav-border);
+  border-radius: 6px;
+  padding: 4px;
+  min-width: 148px;
 }
 
 .el-menu--vertical .el-menu--popup .el-menu-item {
-  color: rgba(230, 236, 245, 0.78);
-  border-radius: 8px;
+  color: var(--nav-text);
+  border-radius: 4px;
+  height: 36px;
+  line-height: 36px;
 }
 
 .el-menu--vertical .el-menu--popup .el-menu-item:hover,
 .el-menu--vertical .el-menu--popup .el-menu-item.is-active {
-  background: rgba(46, 107, 255, 0.24);
-  color: #fff;
+  background: var(--nav-active-bg);
+  color: #ffffff;
 }
 </style>
-

@@ -1,62 +1,79 @@
 /**
- * 视觉 Token —— 从原型 DESIGN.md 反向提取的真实实测值。
- * 机构金融工作台：浅色内容区 + 深藏青导航 + 电光蓝主操作色 + 财富金规模指标。
- * 盈亏遵循国内惯例：红涨绿跌（并用 +/− 符号与百分比文字双重表达，色盲可读）。
+ * 机构金融工作台视觉 Token（去模板化 / 沉稳专业终端风格）。
+ * 配色体系：深石板墨青（导航基座） + 机构深蓝（主操作） + 金融琥珀金（资产规模） + 国内红涨绿跌。
+ * 圆角与阴影：锐利克制（6px / 4px），高对比 1px 细边框，拒绝浮夸弥散光晕与霓虹渐变。
  */
 :root {
-  /* 背景 */
-  --bg: #f3f5f9;
+  /* 背景与表面 */
+  --bg: #f2f4f7;
   --surface: #ffffff;
-  --surface-2: #f8fafc;
-  --ink-900: #081627;
-  --ink-800: #0b1f3a;
+  --surface-2: #f7f8fa;
+  --surface-hover: #eef2f7;
+  --ink-900: #0f172a;
+  --ink-800: #162033;
+  --ink-700: #1e293b;
 
-  /* 文字 */
-  --text-1: #16233b;
-  --text-2: #5b6b84;
-  --text-3: #93a1b8;
+  /* 文字阶梯 */
+  --text-1: #0f172a;
+  --text-2: #475569;
+  --text-3: #8391a7;
 
   /* 主色与语义色 */
-  --blue-600: #2e6bff;
-  --blue-700: #1e56e8;
-  --gold-500: #e8a33d;
-  --up: #e5484d;   /* 涨/盈（国内惯例红涨） */
-  --down: #17a45d; /* 跌/亏（绿跌） */
-  --warn: #d18a21;
-  --info: #2e6bff;
-  --neutral: #64748b;
+  --blue-600: #1d4ed8;
+  --blue-700: #1e40af;
+  --blue-50: #eff6ff;
+  --gold-500: #b4781e;
+  --gold-400: #c68b2c;
+  --up: #cf222e;   /* 涨 / 盈（国内金融惯例红涨） */
+  --down: #118249; /* 跌 / 亏 / 完成（苍翠绿） */
+  --warn: #b45309;
+  --info: #1d4ed8;
+  --neutral: #475569;
 
   /* 语义浅底 */
-  --up-bg: rgba(229, 72, 77, 0.08);
-  --down-bg: rgba(23, 164, 93, 0.08);
-  --warn-bg: rgba(209, 138, 33, 0.1);
-  --info-bg: rgba(46, 107, 255, 0.08);
-  --neutral-bg: rgba(100, 116, 139, 0.08);
+  --up-bg: rgba(207, 34, 46, 0.08);
+  --down-bg: rgba(17, 130, 73, 0.08);
+  --warn-bg: rgba(180, 83, 9, 0.09);
+  --info-bg: rgba(29, 78, 216, 0.08);
+  --gold-bg: rgba(180, 120, 30, 0.09);
+  --neutral-bg: rgba(71, 85, 105, 0.08);
 
   /* 边框、圆角、阴影 */
-  --border: #e4e9f2;
-  --border-strong: #d3dbe8;
-  --radius: 12px;
-  --radius-s: 8px;
-  --shadow-1: 0 1px 2px rgba(8, 22, 39, 0.05), 0 4px 16px rgba(8, 22, 39, 0.06);
-  --shadow-2: 0 8px 32px rgba(8, 22, 39, 0.18);
+  --border: #dde2ea;
+  --border-strong: #c8d1de;
+  --radius: 6px;
+  --radius-s: 4px;
+  --shadow-1: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-2: 0 8px 24px rgba(15, 23, 42, 0.14);
 
-  /* 图表色板 */
-  --c1: #2e6bff;
-  --c2: #e8a33d;
-  --c3: #17a45d;
-  --c4: #8b5cf6;
-  --c5: #0ea5e9;
-  --c6: #e5484d;
-  --c7: #f97316;
+  /* 机构图表色板 */
+  --c1: #1d4ed8;
+  --c2: #b4781e;
+  --c3: #118249;
+  --c4: #334155;
+  --c5: #0284c7;
+  --c6: #cf222e;
+  --c7: #92400e;
   --c8: #64748b;
 
+  /* 侧边导航专有金融藏青蓝阶梯 */
+  --nav-bg: #152238;
+  --nav-bg-end: #101b2e;
+  --nav-border: #233450;
+  --nav-text: #c2cfe0;
+  --nav-text-muted: #8a9bb3;
+  --nav-hover-bg: rgba(255, 255, 255, 0.06);
+  --nav-active-bg: rgba(29, 78, 216, 0.28);
+  --nav-active-border: rgba(96, 165, 250, 0.24);
+  --nav-active-accent: #d49b35;
+
   /* 布局尺寸 */
-  --sidebar-w: 228px;
-  --topbar-h: 60px;
-  --page-pad: 24px;
+  --sidebar-w: 220px;
+  --topbar-h: 52px;
+  --page-pad: 20px;
 
   /* 字体 */
-  --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
     'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
+  --font-mono: 'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
 }

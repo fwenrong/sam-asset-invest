@@ -401,15 +401,22 @@ onMounted(load)
     <!-- 单据页签 -->
     <div v-else class="table card">
       <el-table v-loading="loading" :data="rows" stripe>
-        <el-table-column prop="billNo" label="单据号" width="165" />
-        <el-table-column prop="orderNo" label="关联订单号" width="165" />
-        <el-table-column prop="customerName" label="客户" min-width="140" show-overflow-tooltip />
-        <el-table-column label="金额（元）" width="130" align="right">
+        <el-table-column prop="billNo" label="单据号" width="150" />
+        <el-table-column prop="orderNo" label="关联订单号" width="150" />
+        <el-table-column prop="customerName" label="客户" min-width="110" show-overflow-tooltip />
+        <el-table-column label="金额（元）" width="118" align="right">
           <template #default="{ row }">
             <span class="num">{{ fmtMoney((row as SettlementBill).amount) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="收付账户" min-width="160" show-overflow-tooltip>
+        <el-table-column label="状态" width="94">
+          <template #default="{ row }">
+            <span class="status-pill" :class="BILL_STATUS_CLASS[(row as SettlementBill).status]">
+              <span class="dot" />{{ BILL_STATUS_LABELS[(row as SettlementBill).status] }}
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column label="收付账户" min-width="135" show-overflow-tooltip>
           <template #default="{ row }">
             {{ (row as SettlementBill).bankName || '—' }}
             <span v-if="(row as SettlementBill).bankAccountNo" class="bank-no">
@@ -417,7 +424,7 @@ onMounted(load)
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="产品侧账户" min-width="170" show-overflow-tooltip>
+        <el-table-column label="产品侧账户" min-width="145" show-overflow-tooltip>
           <template #default="{ row }">
             <template v-if="(row as SettlementBill).channelAccountNo">
               {{ (row as SettlementBill).channelBankName || '' }}
@@ -429,25 +436,18 @@ onMounted(load)
             <span v-else class="bank-no">未配置</span>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="100">
-          <template #default="{ row }">
-            <span class="status-pill" :class="BILL_STATUS_CLASS[(row as SettlementBill).status]">
-              <span class="dot" />{{ BILL_STATUS_LABELS[(row as SettlementBill).status] }}
-            </span>
-          </template>
-        </el-table-column>
-        <el-table-column label="划款通道" width="90">
+        <el-table-column label="划款通道" width="84">
           <template #default="{ row }">
             {{ (row as SettlementBill).channelName || '—' }}
           </template>
         </el-table-column>
-        <el-table-column label="通道流水号" width="150">
+        <el-table-column label="通道流水号" width="140">
           <template #default="{ row }">
             <span class="channel-txn">{{ (row as SettlementBill).channelTxnNo || '—' }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="confirmTime" label="确认时间" width="170" />
-        <el-table-column label="操作" width="150" fixed="right">
+        <el-table-column prop="confirmTime" label="确认时间" width="150" />
+        <el-table-column label="操作" width="104">
           <template #default="{ row }">
             <template v-if="activeTab === TAB.PURCHASE">
               <el-button
@@ -576,20 +576,22 @@ onMounted(load)
 .kpi-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 16px;
+  gap: 12px;
 }
 
 .kpi {
-  padding: 16px 20px;
+  padding: 14px 16px;
+  border-left: 3px solid var(--blue-600);
 }
 
 .kpi-label {
   font-size: 12px;
   color: var(--text-2);
+  font-weight: 500;
 }
 
 .kpi-value {
-  font-size: 22px;
+  font-size: 21px;
   font-weight: 700;
   margin-top: 6px;
 }
@@ -630,9 +632,10 @@ onMounted(load)
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text-2);
-  border-radius: 8px;
-  padding: 5px 18px;
+  border-radius: var(--radius-s);
+  padding: 5px 16px;
   font-size: 12.5px;
+  font-weight: 500;
   cursor: pointer;
 }
 
@@ -643,20 +646,21 @@ onMounted(load)
 }
 
 .type-tab.redeem.active {
-  background: #8b5cf6;
-  border-color: #8b5cf6;
+  background: var(--gold-500);
+  border-color: var(--gold-500);
 }
 
 .type-tab.flow.active {
-  background: #17a45d;
-  border-color: #17a45d;
+  background: var(--down);
+  border-color: var(--down);
 }
 
 .flow-tip {
-  background: var(--info-bg);
+  background: var(--surface-2);
   color: var(--text-2);
-  border-radius: 8px;
-  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+  padding: 7px 12px;
   font-size: 11.5px;
   margin: 4px 0 0;
 }
@@ -664,7 +668,7 @@ onMounted(load)
 .match-txn-info {
   background: var(--surface-2);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-s);
   padding: 8px 12px;
   font-size: 12.5px;
   color: var(--text-1);
@@ -679,7 +683,7 @@ onMounted(load)
 }
 
 .amount-hit {
-  color: #17a45d;
+  color: var(--down);
   font-weight: 600;
 }
 
