@@ -81,7 +81,7 @@ public class TradeCalendarController {
         return CommonResult.success(Map.of("year", year, "inserted", inserted));
     }
 
-    @Operation(summary = "手工触发从 ashareapi 同步指定年份交易日历")
+    @Operation(summary = "手工触发同步指定年份证券交易日历")
     @SaCheckPermission("system:calendar:save")
     @PostMapping("/sync")
     public CommonResult<TradeCalendarSyncResultVO> syncYear(

@@ -206,7 +206,7 @@ onMounted(loadAll)
         </el-button>
         <el-button type="primary" :loading="syncing" @click="onSyncYear(false)">
           <el-icon style="margin-right: 4px"><Refresh /></el-icon>
-          从 ashareapi 同步 {{ selectedYear }} 年
+          同步 {{ selectedYear }} 年
         </el-button>
       </template>
     </div>
@@ -257,7 +257,7 @@ onMounted(loadAll)
         <div v-if="monthDays.length === 0 && !loading" class="empty-state">
           <div class="empty-title">{{ selectedYear }} 年日历尚未初始化</div>
           <div class="empty-desc">
-            请先点击「初始化整年（非交易日）」建立全年自然日骨架，或直接点击「从 ashareapi 同步 {{ selectedYear }} 年」。
+            请先点击「初始化整年（非交易日）」建立全年自然日骨架，或直接点击「同步 {{ selectedYear }} 年」。
           </div>
         </div>
 

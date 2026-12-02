@@ -53,7 +53,7 @@ public class TradeCalendarSyncJob implements ApplicationRunner {
 
         TradeCalendarSyncResultVO result = syncWithRetry(nextYear, "cron");
         if (!Boolean.TRUE.equals(result.getSuccess()) && today.getMonthValue() == 12 && today.getDayOfMonth() >= 10) {
-            log.error("[syncNextYearCalendar] 告警：年度最终窗口(12月10日)仍未能获取 {} 年交易日历（{}），请检查 ashareapi 或登录管理台手工同步/维护",
+            log.error("[syncNextYearCalendar] 告警：年度最终窗口(12月10日)仍未能获取 {} 年交易日历（{}），请检查同步服务或登录管理台手工同步/维护",
                     nextYear, result.getMessage());
         }
     }
@@ -67,7 +67,7 @@ public class TradeCalendarSyncJob implements ApplicationRunner {
                     return last;
                 }
                 // 接口正常返回但次年尚未发布数据（非网络瞬时故障），不当日反复打接口，交由明日凌晨 3 点窗口续试
-                if (last.getMessage() != null && !last.getMessage().startsWith("调用 ashareapi 失败")) {
+                if (last.getMessage() != null && !last.getMessage().startsWith("同步证券交易日历失败")) {
                     return last;
                 }
             } catch (Exception ex) {

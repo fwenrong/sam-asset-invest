@@ -6,7 +6,14 @@
 ![MySQL](https://img.shields.io/badge/MySQL-8.4-blue.svg)
 
 面向金融机构基金运营（交易录入 / 清算 / TA 登记）的实时投资交易管理系统。
+
 技术栈：**JDK 25（LTS）· Spring Boot 4.1.2 · MyBatis-Plus 3.5.18.1（boot4 starter）· MySQL 8.4 · Vue 3 + TypeScript + Element Plus · Maven 多模块**。
+
+<p align="center">
+  <img src="main.png" alt="SAM 汇盈通工作台预览" width="92%" />
+  <br />
+  <sub>SAM · 汇盈通机构运营台界面预览</sub>
+</p>
 
 ## 功能全景
 

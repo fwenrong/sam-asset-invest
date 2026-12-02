@@ -146,7 +146,7 @@ public class TradeCalendarServiceImpl implements TradeCalendarService {
             fetch = fetchOpenDaysFromApi(year);
         } catch (Exception ex) {
             int cost = (int) (System.currentTimeMillis() - start);
-            String errMsg = "调用 ashareapi 失败: " + ex.getMessage();
+            String errMsg = "同步证券交易日历失败: " + ex.getMessage();
             log.warn("[syncYear] year={}, trigger={}, {}", year, triggerType, errMsg, ex);
             saveSyncLog(year, triggerType, 0, false, truncate(errMsg, 480), cost);
             return new TradeCalendarSyncResultVO(year, false, initializedCount, 0, errMsg);
