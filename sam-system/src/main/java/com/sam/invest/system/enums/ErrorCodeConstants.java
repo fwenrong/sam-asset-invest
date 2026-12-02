@@ -25,7 +25,9 @@ public enum ErrorCodeConstants implements ErrorCode {
     DICT_TYPE_CODE_DUPLICATE(1_002_003_001, "字典编码已存在"),
     DICT_TYPE_HAS_DATA(1_002_003_002, "字典类型下存在字典项，请先清空后再删除"),
     DICT_DATA_NOT_EXISTS(1_002_003_003, "字典项不存在"),
-    DICT_DATA_VALUE_DUPLICATE(1_002_003_004, "同一字典下存储值已存在");
+    DICT_DATA_VALUE_DUPLICATE(1_002_003_004, "同一字典下存储值已存在"),
+    CALENDAR_YEAR_INVALID(1_002_004_000, "年份范围不合法（支持 2000~2100）"),
+    CALENDAR_DATE_NOT_EXISTS(1_002_004_001, "交易日历日期不存在，请先初始化该年份");
 
     private final int code;
     private final String msg;

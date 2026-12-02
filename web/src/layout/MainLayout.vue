@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
 import { Search, Fold, Expand, ArrowDown } from '@element-plus/icons-vue'
@@ -8,6 +8,7 @@ import { logout } from '@/api/auth'
 import { getCustomerPage } from '@/api/customer'
 import { getProductPage } from '@/api/product'
 import { getOrderPage } from '@/api/trade'
+import { getTradeDateInfo, type TradeDateInfo } from '@/api/system'
 import logoUrl from '@/assets/logo.png'
 
 const userStore = useUserStore()
@@ -20,6 +21,19 @@ const bizDate = computed(() => {
   const m = String(d.getMonth() + 1).padStart(2, '0')
   const day = String(d.getDate()).padStart(2, '0')
   return `${y}-${m}-${day}`
+})
+
+const tradeInfo = ref<TradeDateInfo | null>(null)
+onMounted(() => {
+  if (userStore.token) {
+    getTradeDateInfo()
+      .then((res) => {
+        tradeInfo.value = res
+      })
+      .catch(() => {
+        /* 忽略首屏瞬时未鉴权状态 */
+      })
+  }
 })
 
 /* ---------- 顶栏全局搜索：客户 / 产品 / 订单 分组结果，点击跳转对应页 ---------- */
@@ -172,7 +186,12 @@ async function onLogout() {
       <header class="topbar">
         <div class="topbar-left">
           <div class="topbar-title">{{ route.meta.title || '' }}</div>
-          <span class="biz-date-chip mono">营业日 {{ bizDate }}</span>
+          <span class="biz-date-chip mono">
+            营业日 {{ tradeInfo?.applyDate || bizDate }}
+            <template v-if="tradeInfo">
+              · {{ tradeInfo.tradingDay ? '开市' : '休市顺延' }}
+            </template>
+          </span>
         </div>
         <div class="topbar-search">
           <el-autocomplete

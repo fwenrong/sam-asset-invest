@@ -19,6 +19,7 @@ import com.sam.invest.holding.service.HoldingService;
 import com.sam.invest.product.dal.dataobject.ProductDO;
 import com.sam.invest.product.service.ProductService;
 import com.sam.invest.settlement.service.SettlementService;
+import com.sam.invest.system.service.TradeCalendarService;
 import com.sam.invest.ta.service.TaService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
@@ -58,6 +59,7 @@ public class DividendServiceImpl implements DividendService {
     private final SettlementService settlementService;
     private final TaService taService;
     private final SerialService serialService;
+    private final TradeCalendarService tradeCalendarService;
     private final TransactionTemplate requiresNewTx;
 
     public DividendServiceImpl(DividendPlanMapper planMapper,
@@ -68,6 +70,7 @@ public class DividendServiceImpl implements DividendService {
                                SettlementService settlementService,
                                TaService taService,
                                SerialService serialService,
+                               TradeCalendarService tradeCalendarService,
                                PlatformTransactionManager transactionManager) {
         this.planMapper = planMapper;
         this.detailMapper = detailMapper;
@@ -77,6 +80,7 @@ public class DividendServiceImpl implements DividendService {
         this.settlementService = settlementService;
         this.taService = taService;
         this.serialService = serialService;
+        this.tradeCalendarService = tradeCalendarService;
         TransactionTemplate template = new TransactionTemplate(transactionManager);
         template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.requiresNewTx = template;
@@ -88,6 +92,16 @@ public class DividendServiceImpl implements DividendService {
         ProductDO product = productService.getValidProduct(plan.getProductId());
         plan.setProductCode(product.getProductCode());
         plan.setProductName(product.getName());
+        // 分红登记日/除息净值日/发放日若落在非交易日，按交易日历自动顺延至最近开市交易日
+        if (plan.getRecordDate() != null) {
+            plan.setRecordDate(tradeCalendarService.nextOrSameTradingDay(plan.getRecordDate()));
+        }
+        if (plan.getExNavDate() != null) {
+            plan.setExNavDate(tradeCalendarService.nextOrSameTradingDay(plan.getExNavDate()));
+        }
+        if (plan.getPayDate() != null) {
+            plan.setPayDate(tradeCalendarService.nextOrSameTradingDay(plan.getPayDate()));
+        }
         plan.setPlanNo("FH" + serialService.nextFormatted(serialService.dateKey("FH"), 5));
         plan.setStatus("DRAFT");
         plan.setCreator(getUsernameOrSystem());

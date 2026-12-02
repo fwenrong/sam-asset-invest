@@ -12,6 +12,7 @@ import com.sam.invest.holding.service.HoldingService;
 import com.sam.invest.product.dal.dataobject.ProductDO;
 import com.sam.invest.product.service.ProductService;
 import com.sam.invest.settlement.service.SettlementService;
+import com.sam.invest.system.service.TradeCalendarService;
 import com.sam.invest.ta.dal.dataobject.ShareLedgerEntryDO;
 import com.sam.invest.ta.dal.dataobject.TaConfirmAggRow;
 import com.sam.invest.ta.dal.dataobject.TaConfirmDO;
@@ -70,6 +71,7 @@ public class TaServiceImpl implements TaService {
     private final SettlementService settlementService;
     private final FeeCalculator feeCalculator;
     private final SerialService serialService;
+    private final TradeCalendarService tradeCalendarService;
     private final TransactionTemplate requiresNewTx;
 
     public TaServiceImpl(TaConfirmMapper confirmMapper,
@@ -80,6 +82,7 @@ public class TaServiceImpl implements TaService {
                          SettlementService settlementService,
                          FeeCalculator feeCalculator,
                          SerialService serialService,
+                         TradeCalendarService tradeCalendarService,
                          PlatformTransactionManager transactionManager) {
         this.confirmMapper = confirmMapper;
         this.ledgerMapper = ledgerMapper;
@@ -89,6 +92,7 @@ public class TaServiceImpl implements TaService {
         this.settlementService = settlementService;
         this.feeCalculator = feeCalculator;
         this.serialService = serialService;
+        this.tradeCalendarService = tradeCalendarService;
         TransactionTemplate template = new TransactionTemplate(transactionManager);
         template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.requiresNewTx = template;
@@ -125,7 +129,7 @@ public class TaServiceImpl implements TaService {
         confirm.setProductId(order.getProductId());
         confirm.setProductCode(order.getProductCode());
         confirm.setProductName(order.getProductName());
-        confirm.setConfirmDate(LocalDate.now());
+        confirm.setConfirmDate(bizTradingDate());
         confirm.setNav(nav);
         confirm.setStatus(0);
 
@@ -298,7 +302,7 @@ public class TaServiceImpl implements TaService {
             confirm.setProductId(productId);
             confirm.setProductCode(product.getProductCode());
             confirm.setProductName(product.getName());
-            confirm.setConfirmDate(LocalDate.now());
+            confirm.setConfirmDate(bizTradingDate());
             confirm.setNav(reinvestNav);
             confirm.setConfirmShares(shares);
             confirm.setConfirmAmount(reinvestAmount);
@@ -332,7 +336,7 @@ public class TaServiceImpl implements TaService {
 
     @Override
     public Map<String, Object> getTodaySummary() {
-        TaConfirmAggRow agg = confirmMapper.aggregateByDate(LocalDate.now());
+        TaConfirmAggRow agg = confirmMapper.aggregateByDate(bizTradingDate());
         Map<String, Object> summary = new HashMap<>();
         summary.put("count", agg != null && agg.getCnt() != null ? agg.getCnt() : 0L);
         summary.put("shares", agg != null && agg.getShares() != null ? agg.getShares() : BigDecimal.ZERO);
@@ -366,12 +370,17 @@ public class TaServiceImpl implements TaService {
         entry.setProductCode(productCode);
         entry.setBizType(ledgerBizType);
         entry.setConfirmNo(confirmNo);
-        entry.setBizDate(LocalDate.now());
+        entry.setBizDate(bizTradingDate());
         entry.setChangeShares(changeShares);
         entry.setNav(nav);
         entry.setAmount(amount);
         entry.setAfterShares(afterShares);
         ledgerMapper.insert(entry);
+    }
+
+    /** 确认与台账归属交易日：开市日取当日，非交易日顺延至下一开市日 */
+    private LocalDate bizTradingDate() {
+        return tradeCalendarService.nextOrSameTradingDay(LocalDate.now());
     }
 
     private String nextConfirmNo() {

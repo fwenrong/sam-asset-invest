@@ -12,7 +12,7 @@ spring:
     active: local
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
-    # createDatabaseIfNotExist：首次启动自动建库（sam_invest），随后 Flyway 自动执行 V1..V9 迁移
+    # createDatabaseIfNotExist：首次启动自动建库（sam_invest）；推荐先执行 db/init/ 初始化，增量放 db/migration/
     # 生产部署用环境变量覆盖（SAM_DB_URL / SAM_DB_USERNAME / SAM_DB_PASSWORD），勿将真实凭据提交进仓库
     url: ${SAM_DB_URL:jdbc:mysql://127.0.0.1:3306/sam_invest?characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true&createDatabaseIfNotExist=true&rewriteBatchedStatements=true&cachePrepStmts=true&prepStmtCacheSize=250&prepStmtCacheSqlLimit=2048&useServerPrepStmts=true}
     username: ${SAM_DB_USERNAME:root}
@@ -25,7 +25,9 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration
-    baseline-on-migrate: false
+    # 基于 db/init 初始化后，允许 Flyway 在非空库自动基线（version=0）并执行 V1 起的新增量迁移
+    baseline-on-migrate: true
+    baseline-version: "0"
     validate-on-migrate: true
   jackson:
     time-zone: Asia/Shanghai
@@ -58,6 +60,12 @@ sam:
     sync:
       url: https://ebank.cgbchina.com.cn/corporbank/superEbankNoDownload.jsp?pms=true
       read-timeout-seconds: 120
+  # A 股交易日历同步（每年 12 月 5 日~10 日凌晨 3 点拉取次年开市日）
+  calendar:
+    sync:
+      base-url: https://api.ashareapi.com/v1/trade-calendar
+      read-timeout-seconds: 30
+      cron: "0 0 3 5-10 12 ?"
 
 springdoc:
   swagger-ui:

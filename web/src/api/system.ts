@@ -210,3 +210,85 @@ export function deleteDictData(id: string) {
 export function fetchDictOptions(code: string) {
   return request.get('/system/dict/data/by-code', { params: { code } }) as Promise<DictDataRow[]>
 }
+
+/* ---------- 交易日历 ---------- */
+
+export interface TradeDateInfo {
+  baseDate: string
+  tradingDay: boolean
+  applyDate: string
+  confirmDate: string
+  calendarInitialized: boolean
+}
+
+export interface TradeCalendarDay {
+  id: string
+  calDate: string
+  calYear: number
+  dayOfWeek: number
+  isTrading: number
+  isLastWeek: number
+  isLastMonth: number
+  isLastQuarter: number
+  isLastYear: number
+  source: string
+  remark?: string
+}
+
+export interface TradeCalendarYearSummary {
+  year: number
+  totalDays: number
+  tradingDays: number
+  nonTradingDays: number
+  lastSyncTime?: string
+  lastSyncMessage?: string
+  lastSyncSuccess?: number
+}
+
+export interface TradeCalendarSyncResult {
+  year: number
+  success: boolean
+  initializedDays: number
+  tradingDays: number
+  message: string
+}
+
+export interface TradeCalendarSyncLog {
+  id: string
+  syncYear: number
+  triggerType: string
+  tradingDays: number
+  success: number
+  message?: string
+  costMs?: number
+  creator: string
+  createTime: string
+}
+
+export function getTradeDateInfo(date?: string) {
+  return request.get('/system/calendar/trade-info', { params: date ? { date } : undefined }) as Promise<TradeDateInfo>
+}
+
+export function getCalendarMonthDays(year: number, month: number) {
+  return request.get('/system/calendar/month', { params: { year, month } }) as Promise<TradeCalendarDay[]>
+}
+
+export function getCalendarYearSummary(year: number) {
+  return request.get('/system/calendar/year-summary', { params: { year } }) as Promise<TradeCalendarYearSummary>
+}
+
+export function getCalendarSyncLogs(year?: number, limit = 20) {
+  return request.get('/system/calendar/sync-logs', { params: { year, limit } }) as Promise<TradeCalendarSyncLog[]>
+}
+
+export function initCalendarYear(year: number) {
+  return request.post('/system/calendar/init-year', null, { params: { year } }) as Promise<{ year: number; inserted: number }>
+}
+
+export function syncCalendarYear(year: number, force = false) {
+  return request.post('/system/calendar/sync', null, { params: { year, force } }) as Promise<TradeCalendarSyncResult>
+}
+
+export function updateCalendarDay(data: { calDate: string; isTrading: number; remark?: string }) {
+  return request.put('/system/calendar/update-day', data)
+}

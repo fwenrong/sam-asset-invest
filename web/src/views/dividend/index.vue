@@ -354,6 +354,9 @@ onMounted(load)
         </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="form.remark" type="textarea" :rows="2" />
+          <div style="font-size: 11.5px; color: var(--text-3); margin-top: 4px">
+            登记日 / 除息净值日 / 发放日如遇非交易日，提交时将按交易日历顺延至最近开市日。
+          </div>
         </el-form-item>
       </el-form>
       <template #footer>

@@ -14,6 +14,7 @@ import {
 import { batchConfirm } from '@/api/ta'
 import { getCustomerPage, type CustomerRow } from '@/api/customer'
 import { getProductPage, type ProductRow } from '@/api/product'
+import { getTradeDateInfo, type TradeDateInfo } from '@/api/system'
 import { fenToYuan, yuanToFen } from '@/utils/money'
 
 const userStore = useUserStore()
@@ -161,6 +162,7 @@ const customers = ref<CustomerRow[]>([])
 const products = ref<ProductRow[]>([])
 const customerLoading = ref(false)
 const productLoading = ref(false)
+const tradeDateInfo = ref<TradeDateInfo | null>(null)
 
 const selectedCustomer = computed(() => customers.value.find((c) => c.id === form.customerId))
 const selectedProduct = computed(() => products.value.find((p) => p.id === form.productId))
@@ -184,12 +186,14 @@ async function openCreate() {
   customerLoading.value = true
   productLoading.value = true
   try {
-    const [c, p] = await Promise.all([
+    const [c, p, cal] = await Promise.all([
       getCustomerPage({ pageNo: 1, pageSize: 200 }),
       getProductPage({ pageNo: 1, pageSize: 200 }),
+      getTradeDateInfo().catch(() => null),
     ])
     customers.value = c.list
     products.value = p.list
+    tradeDateInfo.value = cal
   } finally {
     customerLoading.value = false
     productLoading.value = false
@@ -501,6 +505,12 @@ onMounted(load)
           <el-input v-model="form.remark" type="textarea" :rows="2" />
         </el-form-item>
         <div class="form-tip">
+          <div v-if="tradeDateInfo" style="margin-bottom: 4px">
+            <strong>交易日历预览：</strong>
+            今日 {{ tradeDateInfo.baseDate }}（{{ tradeDateInfo.tradingDay ? '开市交易日' : '非交易日，受理顺延' }}），
+            归属申请日（T 日）<strong class="mono">{{ tradeDateInfo.applyDate }}</strong>，
+            预计确认日（T+1 交易日）<strong class="mono">{{ tradeDateInfo.confirmDate }}</strong>。
+          </div>
           申购流程：T 日申请 → 缴款 → T+1 份额确认 → 登记入账；
           赎回流程：T 日申请 → 份额确认 → 返款。
         </div>

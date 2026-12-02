@@ -13,7 +13,8 @@ public enum ErrorCodeConstants implements ErrorCode {
     PRODUCT_CODE_DUPLICATE(1_004_000_001, "产品代码已存在"),
     PRODUCT_PURCHASE_SUSPENDED(1_004_000_002, "该产品已暂停申购"),
     PRODUCT_NAV_DATE_EXISTS(1_004_000_003, "该净值日的净值已存在"),
-    PRODUCT_NAV_DATE_INVALID(1_004_000_004, "净值日期不能晚于今天");
+    PRODUCT_NAV_DATE_INVALID(1_004_000_004, "净值日期不能晚于今天"),
+    PRODUCT_NAV_NOT_TRADING_DAY(1_004_000_005, "净值日期非 A 股交易日，请选择开市日录入");
 
     private final int code;
     private final String msg;

@@ -623,6 +623,7 @@ onMounted(() => {
       <el-form label-width="90px">
         <el-form-item label="净值日期">
           <el-date-picker v-model="navForm.navDate" type="date" value-format="YYYY-MM-DD" style="width: 220px" />
+          <div class="nav-acc-tip">仅支持 A 股开市交易日（不可晚于今日）</div>
         </el-form-item>
         <el-form-item label="单位净值">
           <el-input-number v-model="navForm.nav" :precision="4" :step="0.0001" :min="0.0001" style="width: 220px" />

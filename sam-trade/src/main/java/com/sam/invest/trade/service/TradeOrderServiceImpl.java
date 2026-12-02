@@ -11,6 +11,7 @@ import com.sam.invest.customer.dal.dataobject.CustomerDO;
 import com.sam.invest.customer.service.CustomerService;
 import com.sam.invest.product.dal.dataobject.ProductDO;
 import com.sam.invest.product.service.ProductService;
+import com.sam.invest.system.service.TradeCalendarService;
 import com.sam.invest.trade.controller.vo.OrderCancelReqVO;
 import com.sam.invest.trade.controller.vo.OrderCreateReqVO;
 import com.sam.invest.trade.controller.vo.OrderLogRespVO;
@@ -60,6 +61,7 @@ public class TradeOrderServiceImpl implements TradeOrderService {
     private final CustomerService customerService;
     private final ProductService productService;
     private final SerialService serialService;
+    private final TradeCalendarService tradeCalendarService;
     private final ApplicationEventPublisher eventPublisher;
 
     @Override
@@ -87,6 +89,10 @@ public class TradeOrderServiceImpl implements TradeOrderService {
             throw new ServiceException(400, "该产品清算中，禁止交易");
         }
 
+        LocalDate today = LocalDate.now();
+        LocalDate applyDate = tradeCalendarService.nextOrSameTradingDay(today);
+        LocalDate confirmDate = tradeCalendarService.addTradingDays(applyDate, 1);
+
         TradeOrderDO order = new TradeOrderDO();
         order.setBizType(reqVO.getBizType());
         order.setCustomerId(customer.getId());
@@ -95,8 +101,8 @@ public class TradeOrderServiceImpl implements TradeOrderService {
         order.setProductCode(product.getProductCode());
         order.setProductName(product.getName());
         order.setAmount(reqVO.getAmount());
-        order.setApplyDate(LocalDate.now());
-        order.setConfirmDate(LocalDate.now().plusDays(1));
+        order.setApplyDate(applyDate);
+        order.setConfirmDate(confirmDate);
         order.setStatus(OrderStatusEnum.SUBMIT.name());
         order.setRemark(reqVO.getRemark());
         order.setClientReqId(reqVO.getClientReqId());
@@ -114,7 +120,10 @@ public class TradeOrderServiceImpl implements TradeOrderService {
             throw ex;
         }
 
-        insertLog(order, null, OrderStatusEnum.SUBMIT, OrderActionEnum.SUBMIT, getUsernameOrSystem(), null);
+        String submitLogRemark = applyDate.equals(today)
+                ? null
+                : "非交易日受理，申请日顺延至下一交易日 " + applyDate;
+        insertLog(order, null, OrderStatusEnum.SUBMIT, OrderActionEnum.SUBMIT, getUsernameOrSystem(), submitLogRemark);
         return getOrderDetail(order.getId());
     }
 

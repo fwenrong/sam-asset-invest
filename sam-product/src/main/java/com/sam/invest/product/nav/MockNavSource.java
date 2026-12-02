@@ -1,6 +1,8 @@
 package com.sam.invest.product.nav;
 
 import com.sam.invest.product.dal.dataobject.ProductDO;
+import com.sam.invest.system.service.TradeCalendarService;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
@@ -10,17 +12,20 @@ import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
- * 模拟净值源：以上一条净值为基础生成当日净值。
+ * 模拟净值源：以上一条净值为基础生成最新交易日净值。
  *
  * <p>日内波动 ±0.8%（货币型 ±0.02%），累计净值同步累加日涨幅部分；
- * 波动率可用 settlement…（此处用 nav-source.mock.volatility 配置调节）。
+ * 遵循交易日历：非交易日不生成行情净值，若当日休市则取最近已开市交易日校验是否已更新。
  * 演示数据与真实基金无关，产品代码使用 9xxxxx 虚构段。
  */
 @Component
+@RequiredArgsConstructor
 public class MockNavSource implements NavSource {
 
     /** 货币型日波动上限 */
     private static final BigDecimal MONEY_MARKET_VOL = new BigDecimal("0.0002");
+
+    private final TradeCalendarService tradeCalendarService;
 
     @Override
     public String name() {
@@ -29,9 +34,9 @@ public class MockNavSource implements NavSource {
 
     @Override
     public List<NavPoint> fetchAfter(ProductDO product, LocalDate lastNavDate) {
-        LocalDate today = LocalDate.now();
-        if (lastNavDate != null && !lastNavDate.isBefore(today)) {
-            // 已有最新净值，无新数据
+        LocalDate latestTradingDay = tradeCalendarService.prevOrSameTradingDay(LocalDate.now());
+        if (lastNavDate != null && !lastNavDate.isBefore(latestTradingDay)) {
+            // 最新交易日净值已同步，非交易日不重复生成假净值
             return List.of();
         }
         BigDecimal prevNav = product.getNav() == null ? BigDecimal.ONE : product.getNav();
@@ -49,6 +54,6 @@ public class MockNavSource implements NavSource {
         }
         // 累计净值 = 上一累计净值 + 本日单位净值增量
         BigDecimal navAcc = prevAcc.add(nav.subtract(prevNav)).setScale(4, RoundingMode.HALF_UP);
-        return List.of(new NavPoint(today, nav, navAcc));
+        return List.of(new NavPoint(latestTradingDay, nav, navAcc));
     }
 }

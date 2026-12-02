@@ -77,6 +77,11 @@ const router = createRouter({
           component: () => import('@/views/system/dict/index.vue'),
           meta: { title: '数据字典' },
         },
+        {
+          path: 'system/calendar',
+          component: () => import('@/views/system/calendar/index.vue'),
+          meta: { title: '交易日历' },
+        },
       ],
     },
     {

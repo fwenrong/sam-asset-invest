@@ -13,6 +13,7 @@ import com.sam.invest.product.dal.dataobject.ProductNavDO;
 import com.sam.invest.product.dal.mysql.ProductNavMapper;
 import com.sam.invest.product.dal.mysql.ProductMapper;
 import com.sam.invest.product.enums.ErrorCodeConstants;
+import com.sam.invest.system.service.TradeCalendarService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,6 +36,7 @@ public class ProductServiceImpl implements ProductService {
 
     private final ProductMapper productMapper;
     private final ProductNavMapper productNavMapper;
+    private final TradeCalendarService tradeCalendarService;
 
     @Override
     public PageResult<ProductRespVO> getProductPage(ProductPageReqVO pageReqVO) {
@@ -162,6 +164,9 @@ public class ProductServiceImpl implements ProductService {
     public void addNav(NavSaveReqVO reqVO) {
         if (reqVO.getNavDate().isAfter(LocalDate.now())) {
             throw ErrorCodeConstants.PRODUCT_NAV_DATE_INVALID.exception();
+        }
+        if (!tradeCalendarService.isTradingDay(reqVO.getNavDate())) {
+            throw ErrorCodeConstants.PRODUCT_NAV_NOT_TRADING_DAY.exception();
         }
         getValidProduct(reqVO.getProductId());
         if (productNavMapper.selectByProductAndDate(reqVO.getProductId(), reqVO.getNavDate().toString()) != null) {

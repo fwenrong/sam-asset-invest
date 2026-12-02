@@ -1,0 +1,289 @@
+-- ============================================================================
+-- SAM（Smart Asset Manage / 汇盈通）金融机构基金运营系统 —— 上线初始化 DML 脚本
+--
+-- 说明：
+--   1. 由 Flyway 迁移脚本 V2 ~ V7、V9 ~ V13 中的初始化数据合并整理而成。
+--   2. 所有金额字段均已按 V10 迁移口径统一折算为「分」（BIGINT），不再沿用元口径。
+--   3. 需先执行同目录 01_init_ddl.sql 建表后再执行本脚本。
+--   4. 银行联行号基础数据（bank_branch）体量较大，由应用层 bank_sync 引导或人工导入维护，
+--      不包含在本静态初始化脚本内。
+--   5. 安全提示：默认账号密码仅用于开发/演示（admin/admin123，其余演示号 sam@2026），
+--      生产环境上线后请立即修改管理员密码并清理/停用演示账号与虚构主数据。
+-- ============================================================================
+
+SET NAMES utf8mb4;
+
+-- ============================================================================
+-- 一、系统账号、角色与用户角色关系（来源：V2 + V7）
+-- ============================================================================
+
+INSERT INTO `sys_user` (`id`, `username`, `password`, `nickname`, `mobile`, `email`, `status`, `creator`, `updater`) VALUES
+(1, 'admin',    '$2a$10$qylBap1FUN90n.10jkwAdeyGBhxbtbwWt2zj0yVXUPdqIpZX05K0a', '系统管理员', '13800000001', 'admin@sam-invest.local',  0, 'system', 'system'),
+(2, 'sam_ops',  '$2a$10$Yn0QuXPELa2wx159dlloB.3VQRVijOTAdrOuEuDD5bG6sCyjVi79u', '运营演示员', '13800000002', 'ops@sam-invest.local',    0, 'system', 'system'),
+(3, 'trade01',  '$2a$10$Yn0QuXPELa2wx159dlloB.3VQRVijOTAdrOuEuDD5bG6sCyjVi79u', '交易岗演示', '13900000003', 'trade@sam-invest.local',  0, 'system', 'system'),
+(4, 'settle01', '$2a$10$Yn0QuXPELa2wx159dlloB.3VQRVijOTAdrOuEuDD5bG6sCyjVi79u', '清算岗演示', '13900000004', 'settle@sam-invest.local', 0, 'system', 'system'),
+(5, 'ta01',     '$2a$10$Yn0QuXPELa2wx159dlloB.3VQRVijOTAdrOuEuDD5bG6sCyjVi79u', 'TA岗演示',   '13900000005', 'ta@sam-invest.local',     0, 'system', 'system');
+
+INSERT INTO `sys_role` (`id`, `name`, `code`, `sort`, `status`, `remark`, `creator`, `updater`) VALUES
+(1, '超级管理员', 'super_admin', 1, 0, '全部权限',           'system', 'system'),
+(2, '交易岗',     'trade_ops',   2, 0, '交易录入与状态推进', 'system', 'system'),
+(3, '清算岗',     'settle_ops',  3, 0, '缴款返款确认',       'system', 'system'),
+(4, 'TA 登记岗',  'ta_ops',      4, 0, '份额确认登记',       'system', 'system');
+
+INSERT INTO `sys_user_role` (`user_id`, `role_id`) VALUES
+(1, 1),
+(2, 1),
+(3, 2),
+(4, 3),
+(5, 4);
+
+-- ============================================================================
+-- 二、菜单与按钮权限（来源：V2 + V3 + V4 + V5 + V6 + V11 + V12 + V13）
+-- ============================================================================
+
+INSERT INTO `sys_menu` (`id`, `name`, `permission`, `type`, `parent_id`, `path`, `component`, `icon`, `sort`, `status`, `creator`, `updater`) VALUES
+-- 一级目录与页面菜单（V2）
+(1,  '工作台',       NULL,                    'M', 0,  '/dashboard',   'dashboard/index',   'Odometer',   1, 0, 'system', 'system'),
+(2,  '客户管理',     NULL,                    'M', 0,  '/customer',    'customer/index',    'User',       2, 0, 'system', 'system'),
+(3,  '产品管理',     NULL,                    'M', 0,  '/product',     'product/index',     'Goods',      3, 0, 'system', 'system'),
+(4,  '交易管理',     NULL,                    'M', 0,  '/trade',       'trade/index',       'Tickets',    4, 0, 'system', 'system'),
+(5,  '持仓查询',     NULL,                    'M', 0,  '/holding',     'holding/index',     'Wallet',     5, 0, 'system', 'system'),
+(6,  '资金清算',     NULL,                    'M', 0,  '/settlement',  'settlement/index',  'Money',      6, 0, 'system', 'system'),
+(7,  '分红管理',     NULL,                    'M', 0,  '/dividend',    'dividend/index',    'Coin',       7, 0, 'system', 'system'),
+(8,  '份额登记',     NULL,                    'M', 0,  '/ta',          'ta/index',          'Notebook',   8, 0, 'system', 'system'),
+(9,  '系统管理',     NULL,                    'D', 0,  '/system',      NULL,                'Setting',    9, 0, 'system', 'system'),
+-- 系统管理二级菜单（V2 + V12）
+(10, '用户管理',     NULL,                    'M', 9,  '/system/user', 'system/user/index', 'User',       1, 0, 'system', 'system'),
+(11, '角色管理',     NULL,                    'M', 9,  '/system/role', 'system/role/index', 'Avatar',     2, 0, 'system', 'system'),
+(12, '菜单管理',     NULL,                    'M', 9,  '/system/menu', 'system/menu/index', 'Menu',       3, 0, 'system', 'system'),
+(36, '数据字典',     NULL,                    'M', 9,  '/system/dict',     'system/dict/index',     'Collection', 4, 0, 'system', 'system'),
+(40, '交易日历',     NULL,                    'M', 9,  '/system/calendar', 'system/calendar/index', 'Calendar',   5, 0, 'system', 'system'),
+-- 系统管理按钮权限（V2 + V11 + V12）
+(13, '用户查询',     'system:user:query',     'B', 10, NULL, NULL, NULL, 1, 0, 'system', 'system'),
+(14, '用户新增编辑', 'system:user:save',      'B', 10, NULL, NULL, NULL, 2, 0, 'system', 'system'),
+(15, '重置密码',     'system:user:reset-pwd', 'B', 10, NULL, NULL, NULL, 3, 0, 'system', 'system'),
+(16, '菜单查询',     'system:menu:query',     'B', 12, NULL, NULL, NULL, 1, 0, 'system', 'system'),
+(17, '菜单维护',     'system:menu:save',      'B', 12, NULL, NULL, NULL, 2, 0, 'system', 'system'),
+(18, '角色查询',     'system:role:query',     'B', 11, NULL, NULL, NULL, 1, 0, 'system', 'system'),
+(35, '角色维护',     'system:role:save',      'B', 11, NULL, NULL, NULL, 2, 0, 'system', 'system'),
+(37, '字典查询',     'system:dict:query',     'B', 36, NULL, NULL, NULL, 1, 0, 'system', 'system'),
+(38, '字典维护',     'system:dict:save',      'B', 36, NULL, NULL, NULL, 2, 0, 'system', 'system'),
+(41, '日历查询',     'system:calendar:query', 'B', 40, NULL, NULL, NULL, 1, 0, 'system', 'system'),
+(42, '日历维护与同步', 'system:calendar:save', 'B', 40, NULL, NULL, NULL, 2, 0, 'system', 'system'),
+-- 业务模块按钮权限（V3 + V4 + V5 + V6 + V13）
+(19, '客户查询',     'customer:query',        'B', 2,  NULL, NULL, NULL, 1, 0, 'system', 'system'),
+(20, '客户新增编辑', 'customer:save',         'B', 2,  NULL, NULL, NULL, 2, 0, 'system', 'system'),
+(21, '产品查询',     'product:query',         'B', 3,  NULL, NULL, NULL, 1, 0, 'system', 'system'),
+(22, '产品维护',     'product:save',          'B', 3,  NULL, NULL, NULL, 2, 0, 'system', 'system'),
+(23, '净值录入',     'product:nav',           'B', 3,  NULL, NULL, NULL, 3, 0, 'system', 'system'),
+(24, '交易查询',     'trade:query',           'B', 4,  NULL, NULL, NULL, 1, 0, 'system', 'system'),
+(25, '交易录入',     'trade:save',            'B', 4,  NULL, NULL, NULL, 2, 0, 'system', 'system'),
+(26, '交易撤单',     'trade:cancel',          'B', 4,  NULL, NULL, NULL, 3, 0, 'system', 'system'),
+(33, '持仓查询',     'holding:query',         'B', 5,  NULL, NULL, NULL, 1, 0, 'system', 'system'),
+(27, '清算确认',     'settle:confirm',        'B', 6,  NULL, NULL, NULL, 1, 0, 'system', 'system'),
+(31, '清算查询',     'settle:query',          'B', 6,  NULL, NULL, NULL, 2, 0, 'system', 'system'),
+(39, '流水登记与匹配', 'settle:flow',         'B', 6,  NULL, NULL, NULL, 3, 0, 'system', 'system'),
+(29, '分红维护',     'dividend:save',         'B', 7,  NULL, NULL, NULL, 1, 0, 'system', 'system'),
+(30, '分红发放',     'dividend:pay',          'B', 7,  NULL, NULL, NULL, 2, 0, 'system', 'system'),
+(34, '分红查询',     'dividend:query',        'B', 7,  NULL, NULL, NULL, 3, 0, 'system', 'system'),
+(28, 'TA 确认登记',  'ta:confirm',            'B', 8,  NULL, NULL, NULL, 1, 0, 'system', 'system'),
+(32, 'TA 查询',      'ta:query',              'B', 8,  NULL, NULL, NULL, 2, 0, 'system', 'system');
+
+-- ============================================================================
+-- 三、角色菜单授权矩阵（来源：V2 + V7 + V13）
+-- ============================================================================
+
+-- 超级管理员（super_admin）：绑定全部菜单与按钮
+INSERT INTO `sys_role_menu` (`role_id`, `menu_id`)
+SELECT 1, `id` FROM `sys_menu` WHERE `deleted` = 0;
+
+-- 交易岗（trade_ops）：工作台 + 客户/产品查询 + 交易全操作 + 持仓查询
+INSERT INTO `sys_role_menu` (`role_id`, `menu_id`)
+SELECT 2, `id` FROM `sys_menu`
+WHERE `deleted` = 0
+  AND (`id` IN (1, 2, 3, 4, 5)
+       OR `permission` IN ('customer:query', 'product:query', 'trade:query', 'trade:save', 'trade:cancel', 'holding:query'));
+
+-- 清算岗（settle_ops）：工作台 + 客户/产品查询 + 交易查询 + 持仓查询 + 清算全操作（含流水匹配）
+INSERT INTO `sys_role_menu` (`role_id`, `menu_id`)
+SELECT 3, `id` FROM `sys_menu`
+WHERE `deleted` = 0
+  AND (`id` IN (1, 2, 3, 4, 5, 6)
+       OR `permission` IN ('customer:query', 'product:query', 'trade:query', 'holding:query', 'settle:query', 'settle:confirm', 'settle:flow'));
+
+-- TA 登记岗（ta_ops）：工作台 + 客户/产品查询 + 交易查询 + 持仓查询 + 份额登记
+INSERT INTO `sys_role_menu` (`role_id`, `menu_id`)
+SELECT 4, `id` FROM `sys_menu`
+WHERE `deleted` = 0
+  AND (`id` IN (1, 2, 3, 4, 5, 8)
+       OR `permission` IN ('customer:query', 'product:query', 'trade:query', 'holding:query', 'ta:query', 'ta:confirm'));
+
+-- ============================================================================
+-- 四、数据字典（13 个字典类型 + 46 个字典项，来源：V12）
+-- ============================================================================
+
+INSERT INTO `sys_dict_type` (`name`, `code`, `remark`, `status`, `creator`, `updater`) VALUES
+('客户类型',     'customer_type',   '客户个人/机构；customer.type',                   0, 'system', 'system'),
+('证件类型',     'cert_type',       '客户证件；customer.cert_type',                   0, 'system', 'system'),
+('风险等级',     'risk_level',      '客户/产品风险等级 R1-R5',                        0, 'system', 'system'),
+('产品类型',     'product_type',    '产品投资类型；product.type',                     0, 'system', 'system'),
+('产品状态',     'product_status',  '产品运营状态；product.status',                   0, 'system', 'system'),
+('交易类型',     'trade_biz_type',  '申购/赎回；trade_order.biz_type、台账 biz_type(0/1)', 0, 'system', 'system'),
+('订单状态',     'order_status',    '订单状态机；trade_order.status',                 0, 'system', 'system'),
+('清算单类型',   'settle_biz_type', '缴款单/返款单；settlement_bill.biz_type',        0, 'system', 'system'),
+('清算状态',     'settle_status',   '清算单据状态机；settlement_bill.status',         0, 'system', 'system'),
+('分红方式',     'dividend_method', '现金分红/红利再投；dividend_plan.method',        0, 'system', 'system'),
+('分红方案状态', 'dividend_status', '分红方案状态链；dividend_plan.status',           0, 'system', 'system'),
+('台账业务类型', 'ledger_biz_type', '份额台账分录；share_ledger_entry.biz_type',      0, 'system', 'system'),
+('通用启停状态', 'common_status',   '用户/角色/字典等启停语义（0-启用 1-停用）',       0, 'system', 'system');
+
+INSERT INTO `sys_dict_data` (`dict_type_id`, `label`, `value`, `sort`, `remark`, `status`, `creator`, `updater`)
+SELECT t.`id`, d.`label`, d.`value`, d.`sort`, d.`remark`, 0, 'system', 'system'
+FROM `sys_dict_type` t
+JOIN (
+    SELECT 'customer_type' AS `code`, '个人' AS `label`, '0' AS `value`, 1 AS `sort`, NULL AS `remark`
+    UNION ALL SELECT 'customer_type', '机构', '1', 2, NULL
+    UNION ALL SELECT 'cert_type', '身份证', '0', 1, NULL
+    UNION ALL SELECT 'cert_type', '统一社会信用代码', '1', 2, NULL
+    UNION ALL SELECT 'cert_type', '护照', '2', 3, NULL
+    UNION ALL SELECT 'risk_level', 'R1', 'R1', 1, '保守型'
+    UNION ALL SELECT 'risk_level', 'R2', 'R2', 2, '稳健型'
+    UNION ALL SELECT 'risk_level', 'R3', 'R3', 3, '平衡型'
+    UNION ALL SELECT 'risk_level', 'R4', 'R4', 4, '成长型'
+    UNION ALL SELECT 'risk_level', 'R5', 'R5', 5, '激进型'
+    UNION ALL SELECT 'product_type', '股票型', '0', 1, NULL
+    UNION ALL SELECT 'product_type', '债券型', '1', 2, NULL
+    UNION ALL SELECT 'product_type', '混合型', '2', 3, NULL
+    UNION ALL SELECT 'product_type', '货币型', '3', 4, NULL
+    UNION ALL SELECT 'product_type', '指数型', '4', 5, NULL
+    UNION ALL SELECT 'product_type', 'QDII', '5', 6, NULL
+    UNION ALL SELECT 'product_status', '正常', '0', 1, NULL
+    UNION ALL SELECT 'product_status', '暂停申购', '1', 2, NULL
+    UNION ALL SELECT 'product_status', '清算中', '2', 3, NULL
+    UNION ALL SELECT 'trade_biz_type', '申购', '0', 1, NULL
+    UNION ALL SELECT 'trade_biz_type', '赎回', '1', 2, NULL
+    UNION ALL SELECT 'order_status', '待缴款', 'SUBMIT', 1, '申购链路亦称待确认（赎回）'
+    UNION ALL SELECT 'order_status', '已缴款', 'PAID', 2, NULL
+    UNION ALL SELECT 'order_status', '已确认', 'CONFIRMED', 3, NULL
+    UNION ALL SELECT 'order_status', '已登记', 'REGISTERED', 4, NULL
+    UNION ALL SELECT 'order_status', '已完成', 'COMPLETED', 5, NULL
+    UNION ALL SELECT 'order_status', '已撤单', 'CANCELLED', 6, NULL
+    UNION ALL SELECT 'settle_biz_type', '缴款单', '0', 1, NULL
+    UNION ALL SELECT 'settle_biz_type', '返款单', '1', 2, NULL
+    UNION ALL SELECT 'settle_status', '待确认', 'PENDING', 1, NULL
+    UNION ALL SELECT 'settle_status', '已到账', 'ARRIVED', 2, NULL
+    UNION ALL SELECT 'settle_status', '已划出', 'TRANSFERRED', 3, NULL
+    UNION ALL SELECT 'settle_status', '已完成', 'COMPLETED', 4, NULL
+    UNION ALL SELECT 'settle_status', '已作废', 'CANCELLED', 5, NULL
+    UNION ALL SELECT 'dividend_method', '现金分红', '0', 1, NULL
+    UNION ALL SELECT 'dividend_method', '红利再投', '1', 2, NULL
+    UNION ALL SELECT 'dividend_status', '预案', 'DRAFT', 1, NULL
+    UNION ALL SELECT 'dividend_status', '已公告', 'ANNOUNCED', 2, NULL
+    UNION ALL SELECT 'dividend_status', '明细已生成', 'GENERATED', 3, NULL
+    UNION ALL SELECT 'dividend_status', '已发放', 'PAID', 4, NULL
+    UNION ALL SELECT 'ledger_biz_type', '申购', '0', 1, NULL
+    UNION ALL SELECT 'ledger_biz_type', '赎回', '1', 2, NULL
+    UNION ALL SELECT 'ledger_biz_type', '红利再投', '2', 3, NULL
+    UNION ALL SELECT 'ledger_biz_type', '初始登记', '3', 4, NULL
+    UNION ALL SELECT 'common_status', '启用', '0', 1, NULL
+    UNION ALL SELECT 'common_status', '停用', '1', 2, NULL
+) d ON d.`code` = t.`code`;
+
+-- ============================================================================
+-- 五、演示主数据（虚构数据，产品代码使用 9xxxxx 段；来源：V2 + V10 折算为分）
+--     注：纯生产部署可按需保留或移除本节
+-- ============================================================================
+
+INSERT INTO `customer` (`id`, `customer_no`, `name`, `type`, `cert_type`, `cert_no`, `mobile`, `email`, `risk_level`, `status`, `creator`, `updater`) VALUES
+(1, 'C20260001', '张伟明',               0, 0, '110101199001011234', '13900000001', 'zhangwm@example.com',           'R4', 0, 'system', 'system'),
+(2, 'C20260002', '李慧珍',               0, 0, '310101199205054321', '13900000002', 'lihz@example.com',              'R2', 0, 'system', 'system'),
+(3, 'C20260003', '华信资产管理有限公司', 1, 1, '91310000MA1FL08X2B', '021-58880000', 'contact@huaxin-am.example.com', 'R5', 0, 'system', 'system');
+
+INSERT INTO `customer_fund_account` (`id`, `account_no`, `customer_id`, `bank_name`, `bank_account_no`, `bank_account_name`, `balance`, `status`, `creator`, `updater`) VALUES
+(1, 'FA20260001', 1, '工商银行上海分行', '6222021001000000001', '张伟明',               50000000,   0, 'system', 'system'),
+(2, 'FA20260002', 2, '建设银行上海分行', '6227001212000000002', '李慧珍',               30000000,   0, 'system', 'system'),
+(3, 'FA20260003', 3, '招商银行上海分行', '6214850200000000003', '华信资产管理有限公司', 2000000000, 0, 'system', 'system');
+
+INSERT INTO `product` (`id`, `product_code`, `name`, `short_name`, `type`, `risk_level`, `nav`, `nav_acc`, `nav_date`, `scale`, `manager`, `custodian`, `fee_purchase`, `fee_redeem`, `fee_management`, `est_date`, `status`, `creator`, `updater`) VALUES
+(1, '910001', '汇盈成长精选混合型证券投资基金',     '汇盈成长精选', 2, 'R4', 1.52360000, 1.81520000, '2026-11-14', 386500000000, '陈志远', '工商银行', 0.0150, 0.0050, 0.0120, '2020-03-18', 0, 'system', 'system'),
+(2, '910002', '汇盈稳健回报债券型证券投资基金',     '汇盈稳健回报', 1, 'R2', 1.10820000, 1.25640000, '2026-11-14', 221000000000, '王雅婷', '建设银行', 0.0080, 0.0000, 0.0070, '2019-06-10', 0, 'system', 'system'),
+(3, '910003', '汇盈沪深300指数增强型证券投资基金', '汇盈300增强',  4, 'R3', 1.34150000, 1.34150000, '2026-11-14', 154000000000, '刘思聪', '交通银行', 0.0120, 0.0050, 0.0100, '2021-09-22', 0, 'system', 'system');
+
+INSERT INTO `product_nav` (`product_id`, `nav_date`, `nav`, `nav_acc`, `creator`, `updater`) VALUES
+(1, '2026-11-12', 1.49810000, 1.78970000, 'system', 'system'),
+(1, '2026-11-13', 1.51050000, 1.80210000, 'system', 'system'),
+(1, '2026-11-14', 1.52360000, 1.81520000, 'system', 'system'),
+(2, '2026-11-12', 1.10500000, 1.25320000, 'system', 'system'),
+(2, '2026-11-13', 1.10660000, 1.25480000, 'system', 'system'),
+(2, '2026-11-14', 1.10820000, 1.25640000, 'system', 'system'),
+(3, '2026-11-12', 1.32980000, 1.32980000, 'system', 'system'),
+(3, '2026-11-13', 1.33620000, 1.33620000, 'system', 'system'),
+(3, '2026-11-14', 1.34150000, 1.34150000, 'system', 'system');
+
+-- ============================================================================
+-- 六、单号号段初始化与存量对齐（来源：V9）
+-- ============================================================================
+
+INSERT INTO `biz_serial` (`serial_key`, `current_value`)
+SELECT CONCAT('SG', DATE_FORMAT(CURDATE(), '%y%m%d')),
+       COALESCE(MAX(CAST(RIGHT(`order_no`, 5) AS UNSIGNED)), 0)
+FROM `trade_order`
+WHERE `order_no` LIKE CONCAT('SG', DATE_FORMAT(CURDATE(), '%y%m%d'), '%')
+  AND RIGHT(`order_no`, 5) REGEXP '^[0-9]{5}$'
+ON DUPLICATE KEY UPDATE `current_value` = GREATEST(`current_value`, VALUES(`current_value`));
+
+INSERT INTO `biz_serial` (`serial_key`, `current_value`)
+SELECT CONCAT('SH', DATE_FORMAT(CURDATE(), '%y%m%d')),
+       COALESCE(MAX(CAST(RIGHT(`order_no`, 5) AS UNSIGNED)), 0)
+FROM `trade_order`
+WHERE `order_no` LIKE CONCAT('SH', DATE_FORMAT(CURDATE(), '%y%m%d'), '%')
+  AND RIGHT(`order_no`, 5) REGEXP '^[0-9]{5}$'
+ON DUPLICATE KEY UPDATE `current_value` = GREATEST(`current_value`, VALUES(`current_value`));
+
+INSERT INTO `biz_serial` (`serial_key`, `current_value`)
+SELECT CONCAT('JK', DATE_FORMAT(CURDATE(), '%y%m%d')),
+       COALESCE(MAX(CAST(RIGHT(`bill_no`, 4) AS UNSIGNED)), 0)
+FROM `settlement_bill`
+WHERE `bill_no` LIKE CONCAT('JK', DATE_FORMAT(CURDATE(), '%y%m%d'), '%')
+  AND RIGHT(`bill_no`, 4) REGEXP '^[0-9]{4}$'
+ON DUPLICATE KEY UPDATE `current_value` = GREATEST(`current_value`, VALUES(`current_value`));
+
+INSERT INTO `biz_serial` (`serial_key`, `current_value`)
+SELECT CONCAT('FK', DATE_FORMAT(CURDATE(), '%y%m%d')),
+       COALESCE(MAX(CAST(RIGHT(`bill_no`, 4) AS UNSIGNED)), 0)
+FROM `settlement_bill`
+WHERE `bill_no` LIKE CONCAT('FK', DATE_FORMAT(CURDATE(), '%y%m%d'), '%')
+  AND RIGHT(`bill_no`, 4) REGEXP '^[0-9]{4}$'
+ON DUPLICATE KEY UPDATE `current_value` = GREATEST(`current_value`, VALUES(`current_value`));
+
+INSERT INTO `biz_serial` (`serial_key`, `current_value`)
+SELECT CONCAT('TA', DATE_FORMAT(CURDATE(), '%y%m%d')),
+       COALESCE(MAX(CAST(RIGHT(`confirm_no`, 4) AS UNSIGNED)), 0)
+FROM `ta_confirm`
+WHERE `confirm_no` LIKE CONCAT('TA', DATE_FORMAT(CURDATE(), '%y%m%d'), '%')
+  AND RIGHT(`confirm_no`, 4) REGEXP '^[0-9]{4}$'
+ON DUPLICATE KEY UPDATE `current_value` = GREATEST(`current_value`, VALUES(`current_value`));
+
+INSERT INTO `biz_serial` (`serial_key`, `current_value`)
+SELECT CONCAT('FH', DATE_FORMAT(CURDATE(), '%y%m%d')),
+       COALESCE(MAX(CAST(RIGHT(`plan_no`, 3) AS UNSIGNED)), 0)
+FROM `dividend_plan`
+WHERE `plan_no` LIKE CONCAT('FH', DATE_FORMAT(CURDATE(), '%y%m%d'), '%')
+  AND RIGHT(`plan_no`, 3) REGEXP '^[0-9]{3}$'
+ON DUPLICATE KEY UPDATE `current_value` = GREATEST(`current_value`, VALUES(`current_value`));
+
+INSERT INTO `biz_serial` (`serial_key`, `current_value`)
+SELECT CONCAT('C', DATE_FORMAT(CURDATE(), '%y%m%d')),
+       COALESCE(MAX(CAST(RIGHT(`customer_no`, 4) AS UNSIGNED)), 0)
+FROM `customer`
+WHERE `customer_no` LIKE CONCAT('C', DATE_FORMAT(CURDATE(), '%y%m%d'), '%')
+  AND RIGHT(`customer_no`, 4) REGEXP '^[0-9]{4}$'
+ON DUPLICATE KEY UPDATE `current_value` = GREATEST(`current_value`, VALUES(`current_value`));
+
+INSERT INTO `biz_serial` (`serial_key`, `current_value`)
+SELECT CONCAT('FA', DATE_FORMAT(CURDATE(), '%y%m%d')),
+       COALESCE(MAX(CAST(RIGHT(`account_no`, 4) AS UNSIGNED)), 0)
+FROM `customer_fund_account`
+WHERE `account_no` LIKE CONCAT('FA', DATE_FORMAT(CURDATE(), '%y%m%d'), '%')
+  AND RIGHT(`account_no`, 4) REGEXP '^[0-9]{4}$'
+ON DUPLICATE KEY UPDATE `current_value` = GREATEST(`current_value`, VALUES(`current_value`));
