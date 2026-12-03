@@ -1,18 +1,26 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Close } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
 import {
   cancelOrder,
+  cancelSwitch,
   createOrder,
+  createSwitch,
   getOrderDetail,
   getOrderPage,
+  getSwitchPage,
+  previewOrder,
+  previewSwitch,
+  type OrderPreviewResp,
   type OrderRow,
+  type SwitchOrderRow,
+  type SwitchPreviewResp,
 } from '@/api/trade'
-import { batchConfirm } from '@/api/ta'
-import { getCustomerPage, type CustomerRow } from '@/api/customer'
+import { batchConfirm, confirmSwitch } from '@/api/ta'
+import { getCustomerDetail, getCustomerPage, type CustomerRow, type FundAccount } from '@/api/customer'
 import { getProductPage, type ProductRow } from '@/api/product'
 import { getTradeDateInfo, type TradeDateInfo } from '@/api/system'
 import { fenToYuan, yuanToFen } from '@/utils/money'
@@ -51,9 +59,25 @@ const ACTION_LABELS: Record<string, string> = {
 
 const TYPE_LABELS = ['申购', '赎回']
 
+const activeTab = ref<'order' | 'switch'>('order')
+
 const loading = ref(false)
 const rows = ref<OrderRow[]>([])
 const total = ref(0)
+
+const switchRows = ref<SwitchOrderRow[]>([])
+const switchTotal = ref(0)
+const switchQuery = reactive({
+  pageNo: 1,
+  pageSize: 10,
+  status: '',
+  keyword: '',
+})
+const SWITCH_STATUS_LABELS: Record<string, string> = {
+  SUBMIT: '待确认',
+  CONFIRMED: '已确认',
+  CANCELLED: '已撤单',
+}
 
 const query = reactive({
   pageNo: 1,
@@ -106,26 +130,49 @@ function removeView(index: number) {
 async function load() {
   loading.value = true
   try {
-    const data = await getOrderPage({
-      ...query,
-      status: query.status || undefined,
-    })
-    rows.value = data.list
-    total.value = Number(data.total)
+    if (activeTab.value === 'switch') {
+      const data = await getSwitchPage({
+        pageNo: switchQuery.pageNo,
+        pageSize: switchQuery.pageSize,
+        status: switchQuery.status || undefined,
+        keyword: query.keyword || undefined,
+      })
+      switchRows.value = data.list
+      switchTotal.value = Number(data.total)
+    } else {
+      const data = await getOrderPage({
+        ...query,
+        status: query.status || undefined,
+      })
+      rows.value = data.list
+      total.value = Number(data.total)
+    }
   } finally {
     loading.value = false
   }
 }
 
 function switchType(bizType: number | undefined) {
+  activeTab.value = 'order'
   query.bizType = bizType
   query.pageNo = 1
   load()
 }
 
+function openSwitchTab() {
+  activeTab.value = 'switch'
+  switchQuery.pageNo = 1
+  load()
+}
+
 function switchStatus(status: string) {
-  query.status = status
-  query.pageNo = 1
+  if (activeTab.value === 'switch') {
+    switchQuery.status = status
+    switchQuery.pageNo = 1
+  } else {
+    query.status = status
+    query.pageNo = 1
+  }
   load()
 }
 
@@ -150,13 +197,94 @@ const saving = ref(false)
 const formRef = ref()
 const form = reactive({
   bizType: 0 as number,
+  redeemMode: 0 as number, // 0 按金额 1 按份额 2 一键全额清仓
   customerId: '' as string,
   productId: '' as string,
+  fundAccountId: '' as string,
   amount: undefined as number | undefined,
+  redeemShares: undefined as number | undefined,
   remark: '',
+  confirmRiskMismatch: false,
   /** 幂等键：对话框打开时生成，防网络重试/双击重复下单 */
   clientReqId: '',
 })
+const customerAccounts = ref<FundAccount[]>([])
+
+const preview = ref<OrderPreviewResp | null>(null)
+const previewLoading = ref(false)
+let previewTimer: ReturnType<typeof setTimeout> | null = null
+
+const hasInputForPreview = computed(() => {
+  if (form.bizType === 0 || form.redeemMode === 0) return Boolean(form.amount && form.amount > 0)
+  if (form.redeemMode === 1) return Boolean(form.redeemShares && form.redeemShares > 0)
+  return true
+})
+
+async function runPreview() {
+  if (!dialogVisible.value || !form.customerId || !form.productId) {
+    preview.value = null
+    return
+  }
+  const amountFen = form.amount && form.amount > 0 ? yuanToFen(form.amount) : undefined
+  previewLoading.value = true
+  try {
+    preview.value = await previewOrder({
+      bizType: form.bizType,
+      redeemMode: form.bizType === 1 ? form.redeemMode : 0,
+      customerId: form.customerId,
+      productId: form.productId,
+      fundAccountId: form.fundAccountId || undefined,
+      amount: amountFen,
+      redeemShares: form.bizType === 1 && form.redeemMode === 1 ? form.redeemShares : undefined,
+      confirmRiskMismatch: form.confirmRiskMismatch,
+    })
+  } catch {
+    preview.value = null
+  } finally {
+    previewLoading.value = false
+  }
+}
+
+watch(
+  () => form.customerId,
+  async (cId) => {
+    form.fundAccountId = ''
+    customerAccounts.value = []
+    if (!dialogVisible.value || !cId) return
+    try {
+      const d = await getCustomerDetail(cId)
+      customerAccounts.value = (d.fundAccounts || []).filter((a) => a.status === 0)
+      if (customerAccounts.value.length > 0) {
+        form.fundAccountId = customerAccounts.value[0].id
+      }
+    } catch {
+      customerAccounts.value = []
+    }
+  },
+)
+
+watch(
+  () =>
+    [
+      dialogVisible.value,
+      form.bizType,
+      form.redeemMode,
+      form.customerId,
+      form.productId,
+      form.fundAccountId,
+      form.amount,
+      form.redeemShares,
+    ] as const,
+  ([open, , , cId, pId]) => {
+    form.confirmRiskMismatch = false
+    if (previewTimer) clearTimeout(previewTimer)
+    if (!open || !cId || !pId) {
+      preview.value = null
+      return
+    }
+    previewTimer = setTimeout(runPreview, 160)
+  },
+)
 
 const customers = ref<CustomerRow[]>([])
 const products = ref<ProductRow[]>([])
@@ -172,15 +300,20 @@ const productSuspended = computed(() => selectedProduct.value?.status === 1)
 const rules = {
   customerId: [{ required: true, message: '请选择客户', trigger: 'change' }],
   productId: [{ required: true, message: '请选择产品', trigger: 'change' }],
-  amount: [{ required: true, message: '请输入交易金额', trigger: 'blur' }],
 }
 
 async function openCreate() {
   form.bizType = 0
+  form.redeemMode = 0
   form.customerId = ''
   form.productId = ''
+  form.fundAccountId = ''
+  customerAccounts.value = []
   form.amount = undefined
+  form.redeemShares = undefined
   form.remark = ''
+  form.confirmRiskMismatch = false
+  preview.value = null
   form.clientReqId = crypto.randomUUID()
   dialogVisible.value = true
   customerLoading.value = true
@@ -210,22 +343,179 @@ async function save() {
     ElMessage.warning('该产品已暂停申购')
     return
   }
+  if ((form.bizType === 0 || form.redeemMode === 0) && (!form.amount || form.amount <= 0)) {
+    ElMessage.warning('请输入大于 0 的交易金额')
+    return
+  }
+  if (form.bizType === 1 && form.redeemMode === 1 && (!form.redeemShares || form.redeemShares <= 0)) {
+    ElMessage.warning('请输入大于 0 的赎回份额')
+    return
+  }
+  if (preview.value && preview.value.riskCheckStatus === 'MISMATCH_CONFIRMABLE' && !form.confirmRiskMismatch) {
+    ElMessage.warning('请先阅读并勾选适当性风险匹配确认声明')
+    return
+  }
   saving.value = true
   try {
     await createOrder({
       bizType: form.bizType,
+      redeemMode: form.bizType === 1 ? form.redeemMode : 0,
       customerId: form.customerId,
       productId: form.productId,
-      amount: yuanToFen(form.amount),
+      fundAccountId: form.fundAccountId || undefined,
+      amount: form.bizType === 0 || form.redeemMode === 0 ? yuanToFen(form.amount) : undefined,
+      redeemShares: form.bizType === 1 && form.redeemMode === 1 ? form.redeemShares : undefined,
       remark: form.remark || undefined,
       clientReqId: form.clientReqId || undefined,
+      confirmRiskMismatch: form.confirmRiskMismatch || undefined,
     })
-    ElMessage.success('交易已提交，申购 T+1 确认')
+    ElMessage.success(
+      form.bizType === 0
+        ? '申购已提交并冻结账户资金，预计 T+1 确认'
+        : form.redeemMode === 2
+          ? '全额清仓赎回已提交并冻结全部可用份额，预计 T+1 确认'
+          : '赎回已提交并冻结在途份额，预计 T+1 确认',
+    )
     dialogVisible.value = false
     await load()
   } finally {
     saving.value = false
   }
+}
+
+/* ---------- 基金转换弹窗与操作 ---------- */
+const switchDialogVisible = ref(false)
+const switchSaving = ref(false)
+const switchPreview = ref<SwitchPreviewResp | null>(null)
+const switchPreviewLoading = ref(false)
+let switchPreviewTimer: ReturnType<typeof setTimeout> | null = null
+const switchForm = reactive({
+  customerId: '',
+  fromProductId: '',
+  toProductId: '',
+  switchMode: 0, // 0 按份额 1 全额转出
+  switchShares: undefined as number | undefined,
+  confirmRiskMismatch: false,
+  remark: '',
+  clientReqId: '',
+})
+
+async function openCreateSwitch() {
+  switchForm.customerId = ''
+  switchForm.fromProductId = ''
+  switchForm.toProductId = ''
+  switchForm.switchMode = 0
+  switchForm.switchShares = undefined
+  switchForm.confirmRiskMismatch = false
+  switchForm.remark = ''
+  switchForm.clientReqId = crypto.randomUUID()
+  switchPreview.value = null
+  switchDialogVisible.value = true
+  if (!customers.value.length || !products.value.length) {
+    const [c, p] = await Promise.all([
+      getCustomerPage({ pageNo: 1, pageSize: 200 }),
+      getProductPage({ pageNo: 1, pageSize: 200 }),
+    ])
+    customers.value = c.list
+    products.value = p.list
+  }
+}
+
+watch(
+  () =>
+    [
+      switchDialogVisible.value,
+      switchForm.customerId,
+      switchForm.fromProductId,
+      switchForm.toProductId,
+      switchForm.switchMode,
+      switchForm.switchShares,
+    ] as const,
+  ([open, cId, fId, tId]) => {
+    switchForm.confirmRiskMismatch = false
+    if (switchPreviewTimer) clearTimeout(switchPreviewTimer)
+    if (!open || !cId || !fId || !tId) {
+      switchPreview.value = null
+      return
+    }
+    switchPreviewTimer = setTimeout(async () => {
+      switchPreviewLoading.value = true
+      try {
+        switchPreview.value = await previewSwitch({
+          customerId: cId,
+          fromProductId: fId,
+          toProductId: tId,
+          switchMode: switchForm.switchMode,
+          switchShares: switchForm.switchMode === 0 ? switchForm.switchShares : undefined,
+          confirmRiskMismatch: switchForm.confirmRiskMismatch,
+        })
+      } catch {
+        switchPreview.value = null
+      } finally {
+        switchPreviewLoading.value = false
+      }
+    }, 160)
+  },
+)
+
+async function saveSwitch() {
+  if (!switchForm.customerId || !switchForm.fromProductId || !switchForm.toProductId) {
+    ElMessage.warning('请选择客户、转出产品和转入产品')
+    return
+  }
+  if (switchForm.switchMode === 0 && (!switchForm.switchShares || switchForm.switchShares <= 0)) {
+    ElMessage.warning('请输入大于 0 的转出份额')
+    return
+  }
+  if (
+    switchPreview.value &&
+    switchPreview.value.riskCheckStatus === 'MISMATCH_CONFIRMABLE' &&
+    !switchForm.confirmRiskMismatch
+  ) {
+    ElMessage.warning('请先阅读并勾选转入产品适当性风险确认声明')
+    return
+  }
+  switchSaving.value = true
+  try {
+    await createSwitch({
+      customerId: switchForm.customerId,
+      fromProductId: switchForm.fromProductId,
+      toProductId: switchForm.toProductId,
+      switchMode: switchForm.switchMode,
+      switchShares: switchForm.switchMode === 0 ? switchForm.switchShares : undefined,
+      confirmRiskMismatch: switchForm.confirmRiskMismatch || undefined,
+      remark: switchForm.remark || undefined,
+      clientReqId: switchForm.clientReqId || undefined,
+    })
+    ElMessage.success('基金转换已提交并冻结转出在途份额，预计 T+1 确认')
+    switchDialogVisible.value = false
+    activeTab.value = 'switch'
+    await load()
+  } finally {
+    switchSaving.value = false
+  }
+}
+
+async function onConfirmSwitch(row: SwitchOrderRow) {
+  await ElMessageBox.confirm(
+    `确认为转换单 ${row.switchNo}（${row.fromProductName} → ${row.toProductName} · ${Number(row.switchShares).toFixed(2)} 份）执行 TA 份额确认与双边台账登记？`,
+    '基金转换 TA 确认',
+    { type: 'warning' },
+  )
+  await confirmSwitch(row.id)
+  ElMessage.success('基金转换已完成 TA 确认与双边持仓变更')
+  await load()
+}
+
+async function onCancelSwitch(row: SwitchOrderRow) {
+  const { value } = await ElMessageBox.prompt(
+    `确认撤销基金转换单 ${row.switchNo} 并解冻转出份额？`,
+    '转换撤单确认',
+    { inputPlaceholder: '撤单原因（可留空）', type: 'warning' },
+  )
+  await cancelSwitch(row.id, value || undefined)
+  ElMessage.success('转换单已撤单并释放冻结份额')
+  await load()
 }
 
 /* ---------- 撤单 ---------- */
@@ -258,7 +548,7 @@ async function onBatchConfirm() {
   try {
     const result = await batchConfirm()
     ElMessage.success(
-      `批量确认完成：申购 ${result.confirmedPurchase} 笔（含登记）、赎回 ${result.confirmedRedeem} 笔、失败 ${result.failed} 笔`,
+      `批量确认完成：申购 ${result.confirmedPurchase} 笔、赎回 ${result.confirmedRedeem} 笔、基金转换 ${result.confirmedSwitch || 0} 笔、失败 ${result.failed} 笔`,
     )
     await load()
   } finally {
@@ -290,6 +580,9 @@ onMounted(load)
       >
         批量份额确认
       </el-button>
+      <el-button v-if="userStore.hasPerm('trade:save')" type="primary" plain @click="openCreateSwitch">
+        基金转换
+      </el-button>
       <el-button v-if="userStore.hasPerm('trade:save')" type="primary" @click="openCreate">
         新建交易
       </el-button>
@@ -299,19 +592,34 @@ onMounted(load)
       <div class="type-tabs">
         <button
           class="type-tab"
-          :class="{ active: query.bizType === undefined }"
+          :class="{ active: activeTab === 'order' && query.bizType === undefined }"
           @click="switchType(undefined)"
         >
           全部
         </button>
-        <button class="type-tab purchase" :class="{ active: query.bizType === 0 }" @click="switchType(0)">
+        <button
+          class="type-tab purchase"
+          :class="{ active: activeTab === 'order' && query.bizType === 0 }"
+          @click="switchType(0)"
+        >
           申购
         </button>
-        <button class="type-tab redeem" :class="{ active: query.bizType === 1 }" @click="switchType(1)">
+        <button
+          class="type-tab redeem"
+          :class="{ active: activeTab === 'order' && query.bizType === 1 }"
+          @click="switchType(1)"
+        >
           赎回
         </button>
+        <button
+          class="type-tab"
+          :class="{ active: activeTab === 'switch' }"
+          @click="openSwitchTab"
+        >
+          基金转换
+        </button>
       </div>
-      <div class="status-chips">
+      <div v-if="activeTab === 'order'" class="status-chips">
         <button
           v-for="chip in STATUS_CHIPS"
           :key="chip.key"
@@ -333,15 +641,34 @@ onMounted(load)
         </button>
         <button class="chip save-view" @click="saveView">+ 保存视图</button>
       </div>
+      <div v-else class="status-chips">
+        <button
+          v-for="s in [
+            { key: '', label: '全部' },
+            { key: 'SUBMIT', label: '待确认' },
+            { key: 'CONFIRMED', label: '已确认' },
+            { key: 'CANCELLED', label: '已撤单' },
+          ]"
+          :key="s.key"
+          class="chip"
+          :class="{ active: switchQuery.status === s.key }"
+          @click="switchStatus(s.key)"
+        >
+          {{ s.label }}
+        </button>
+      </div>
     </div>
 
-    <div class="table card">
+    <div v-if="activeTab === 'order'" class="table card">
       <el-table v-loading="loading" :data="rows" stripe @row-click="openDetail">
         <el-table-column prop="orderNo" label="订单号" width="154" />
-        <el-table-column label="类型" width="64">
+        <el-table-column label="类型" width="84">
           <template #default="{ row }">
             <span class="biz-tag" :class="(row as OrderRow).bizType === 0 ? 'purchase' : 'redeem'">
               {{ TYPE_LABELS[(row as OrderRow).bizType] }}
+            </span>
+            <span v-if="(row as OrderRow).bizType === 1 && (row as OrderRow).redeemMode === 2" style="font-size: 11px; color: #b45309; margin-left: 3px">
+              清仓
             </span>
           </template>
         </el-table-column>
@@ -386,6 +713,71 @@ onMounted(load)
       />
     </div>
 
+    <div v-else class="table card">
+      <el-table v-loading="loading" :data="switchRows" stripe>
+        <el-table-column prop="switchNo" label="转换单号" width="160" />
+        <el-table-column prop="customerName" label="客户" min-width="92" show-overflow-tooltip />
+        <el-table-column label="转换路径" min-width="190" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span>{{ (row as SwitchOrderRow).fromProductName }}</span>
+            <span style="margin: 0 5px; color: var(--text-3)">→</span>
+            <span>{{ (row as SwitchOrderRow).toProductName }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="转出份额" width="102" align="right">
+          <template #default="{ row }">
+            <span class="num">{{ Number((row as SwitchOrderRow).switchShares).toFixed(2) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="转出额 / 转入份额" width="150" align="right">
+          <template #default="{ row }">
+            <span class="num">¥{{ fmtMoney((row as SwitchOrderRow).outAmount) }}</span>
+            <span style="color: var(--text-3); margin-left: 4px">
+              ({{ (row as SwitchOrderRow).inShares ? Number((row as SwitchOrderRow).inShares).toFixed(2) : '—' }}份)
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="feeRemark" label="费率说明" min-width="150" show-overflow-tooltip />
+        <el-table-column label="状态" width="88">
+          <template #default="{ row }">
+            <span class="status-pill" :class="STATUS_CLASS[(row as SwitchOrderRow).status]">
+              <span class="dot" />{{ SWITCH_STATUS_LABELS[(row as SwitchOrderRow).status] || (row as SwitchOrderRow).status }}
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="applyDate" label="申请日" width="96" />
+        <el-table-column label="操作" width="136">
+          <template #default="{ row }">
+            <el-button
+              v-if="userStore.hasPerm('ta:confirm') && (row as SwitchOrderRow).status === 'SUBMIT'"
+              link
+              type="success"
+              @click="onConfirmSwitch(row as SwitchOrderRow)"
+            >
+              TA确认
+            </el-button>
+            <el-button
+              v-if="userStore.hasPerm('trade:cancel') && (row as SwitchOrderRow).status === 'SUBMIT'"
+              link
+              type="danger"
+              @click="onCancelSwitch(row as SwitchOrderRow)"
+            >
+              撤单
+            </el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <el-pagination
+        v-model:current-page="switchQuery.pageNo"
+        v-model:page-size="switchQuery.pageSize"
+        :total="switchTotal"
+        layout="total, prev, pager, next, sizes"
+        style="margin-top: 14px; justify-content: flex-end"
+        @change="load"
+      />
+    </div>
+
     <!-- 详情抽屉 -->
     <el-drawer v-model="drawerVisible" title="订单详情" size="520px">
       <div v-loading="detailLoading">
@@ -409,11 +801,20 @@ onMounted(load)
             <el-descriptions-item label="确认份额">
               {{ detail.shares ? Number(detail.shares).toFixed(2) : '待确认' }}
             </el-descriptions-item>
+            <el-descriptions-item v-if="detail.bizType === 1" label="在途冻结份额">
+              {{ detail.frozenShares ? Number(detail.frozenShares).toFixed(2) : '—' }}
+            </el-descriptions-item>
             <el-descriptions-item label="确认净值">
               {{ detail.nav ? Number(detail.nav).toFixed(4) : '待确认' }}
             </el-descriptions-item>
-            <el-descriptions-item label="费用">
-              {{ detail.fee ? '¥' + fmtMoney(detail.fee) : '待确认' }}
+            <el-descriptions-item label="费用 / 费率">
+              {{ detail.fee != null ? '¥' + fmtMoney(detail.fee) : '待确认' }}
+              <span v-if="detail.appliedFeeRate != null" style="color: var(--text-3); margin-left: 4px">
+                ({{ (Number(detail.appliedFeeRate) * 100).toFixed(2) }}%)
+              </span>
+            </el-descriptions-item>
+            <el-descriptions-item v-if="detail.feeRemark" label="费率说明" :span="2">
+              {{ detail.feeRemark }}
             </el-descriptions-item>
             <el-descriptions-item label="申请日">{{ detail.applyDate }}</el-descriptions-item>
             <el-descriptions-item label="预计确认日">{{ detail.confirmDate || '—' }}</el-descriptions-item>
@@ -444,12 +845,19 @@ onMounted(load)
     </el-drawer>
 
     <!-- 新建交易 -->
-    <el-dialog v-model="dialogVisible" title="新建交易" width="520px">
+    <el-dialog v-model="dialogVisible" title="新建交易" width="580px">
       <el-form ref="formRef" :model="form" :rules="rules" label-width="90px">
         <el-form-item label="业务类型">
           <el-radio-group v-model="form.bizType">
             <el-radio :value="0">申购</el-radio>
             <el-radio :value="1">赎回</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item v-if="form.bizType === 1" label="赎回方式">
+          <el-radio-group v-model="form.redeemMode">
+            <el-radio :value="0">按金额</el-radio>
+            <el-radio :value="1">按份额</el-radio>
+            <el-radio :value="2">一键全额清仓</el-radio>
           </el-radio-group>
         </el-form-item>
         <el-form-item label="客户" prop="customerId">
@@ -472,6 +880,16 @@ onMounted(load)
             </el-option>
           </el-select>
         </el-form-item>
+        <el-form-item v-if="customerAccounts.length" :label="form.bizType === 0 ? '扣款资金户' : '入账资金户'">
+          <el-select v-model="form.fundAccountId" placeholder="默认主账户" style="width: 100%">
+            <el-option
+              v-for="acc in customerAccounts"
+              :key="acc.id"
+              :label="`${acc.accountNo} · ${acc.bankName}（可用 ¥${fmtMoney(acc.availableBalance ?? acc.balance)}）`"
+              :value="acc.id"
+            />
+          </el-select>
+        </el-form-item>
         <el-form-item label="产品" prop="productId">
           <el-select
             v-model="form.productId"
@@ -492,7 +910,7 @@ onMounted(load)
             </el-option>
           </el-select>
         </el-form-item>
-        <el-form-item label="交易金额" prop="amount">
+        <el-form-item v-if="form.bizType === 0 || form.redeemMode === 0" label="交易金额">
           <el-input-number
             v-model="form.amount"
             :precision="2"
@@ -500,10 +918,102 @@ onMounted(load)
             :max="999999999999"
             style="width: 220px"
           />
+          <span style="margin-left: 8px; color: var(--text-3); font-size: 12px">元</span>
+        </el-form-item>
+        <el-form-item v-else-if="form.redeemMode === 1" label="赎回份额">
+          <el-input-number
+            v-model="form.redeemShares"
+            :precision="2"
+            :min="0.01"
+            :max="999999999"
+            style="width: 220px"
+          />
+          <el-button
+            v-if="preview && Number(preview.availableShares) > 0"
+            link
+            type="primary"
+            style="margin-left: 8px"
+            @click="form.redeemShares = Number(preview.availableShares)"
+          >
+            全部可用 ({{ Number(preview.availableShares).toFixed(2) }} 份)
+          </el-button>
+        </el-form-item>
+        <el-form-item v-else label="清仓说明">
+          <el-alert
+            type="info"
+            :closable="false"
+            title="将原子冻结并赎回当前全部可用份额（自动豁免最低保留份额限制），按 T+1 确认净值核算返款"
+          />
         </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="form.remark" type="textarea" :rows="2" />
         </el-form-item>
+
+        <div v-if="preview" v-loading="previewLoading" class="preview-box">
+          <div class="preview-row">
+            <span class="preview-label">风险适当性：</span>
+            <span
+              class="preview-badge"
+              :class="{
+                ok: preview.riskCheckStatus === 'MATCH',
+                warn: preview.riskCheckStatus === 'MISMATCH_CONFIRMABLE',
+                bad: preview.riskCheckStatus === 'MISMATCH_BLOCKED' || preview.riskCheckStatus === 'EXPIRED',
+              }"
+            >
+              {{ preview.riskCheckMessage }}
+            </span>
+          </div>
+          <div v-if="preview.riskCheckStatus === 'MISMATCH_CONFIRMABLE'" style="margin: 6px 0">
+            <el-checkbox v-model="form.confirmRiskMismatch">
+              我已充分了解该产品风险等级高于客户承受能力，确认继续提交申购
+            </el-checkbox>
+          </div>
+          <div class="preview-row">
+            <template v-if="form.bizType === 0">
+              <span class="preview-label">资金账户可用：</span>
+              <strong class="num">¥{{ fmtMoney(preview.fundAvailableBalance) }}</strong>
+              <span class="preview-sub">（总 ¥{{ fmtMoney(preview.fundBalance) }} · {{ preview.isAdditionalPurchase ? '追加申购' : '首次申购' }}）</span>
+            </template>
+            <template v-else>
+              <span class="preview-label">可用持仓份额：</span>
+              <strong class="num">{{ Number(preview.availableShares).toFixed(2) }} 份</strong>
+              <span class="preview-sub">（总 {{ Number(preview.totalShares).toFixed(2) }} / 冻结 {{ Number(preview.frozenShares).toFixed(2) }}）</span>
+            </template>
+          </div>
+          <div v-if="selectedProduct" class="preview-row">
+            <span class="preview-label">限额规则：</span>
+            <span v-if="form.bizType === 0" class="preview-sub">
+              首次最低 ¥{{ fmtMoney(selectedProduct.minPurchaseAmount || 10000) }} · 追加最低 ¥{{ fmtMoney(selectedProduct.minAddPurchaseAmount || 10000) }}
+              <template v-if="selectedProduct.maxSinglePurchaseAmount"> · 单笔上限 ¥{{ fmtMoney(selectedProduct.maxSinglePurchaseAmount) }}</template>
+              <template v-if="selectedProduct.dailyPurchaseLimit"> · 单日上限 ¥{{ fmtMoney(selectedProduct.dailyPurchaseLimit) }}</template>
+              <template v-if="selectedProduct.maxHoldingAmount"> · 持有上限 ¥{{ fmtMoney(selectedProduct.maxHoldingAmount) }}</template>
+            </span>
+            <span v-else class="preview-sub">
+              最低赎回 {{ Number(selectedProduct.minRedeemShares || 1).toFixed(2) }} 份 · 最低保留 {{ Number(selectedProduct.minHoldingShares || 0).toFixed(2) }} 份（全额清仓自动豁免）
+            </span>
+          </div>
+          <div v-if="hasInputForPreview" class="preview-row">
+            <span class="preview-label">预估费率：</span>
+            <span class="num">{{ (Number(preview.effectiveFeeRate) * 100).toFixed(2) }}%</span>
+            <el-tag v-if="preview.punitiveFeeTriggered" type="danger" size="small" style="margin-left: 6px">
+              触发短期惩罚性费率
+            </el-tag>
+            <span class="preview-sub" style="margin-left: 6px">{{ preview.feeRemark }}</span>
+          </div>
+          <div v-if="hasInputForPreview" class="preview-row">
+            <span class="preview-label">{{ form.bizType === 0 ? '预估确认：' : '预估净返款：' }}</span>
+            <span class="num">
+              {{ form.bizType === 0
+                ? `${Number(preview.estimatedShares).toFixed(2)} 份（手续费 ¥${fmtMoney(preview.estimatedFee)}）`
+                : `¥${fmtMoney(preview.estimatedNetOrPayout)}（毛额 ¥${fmtMoney(preview.estimatedAmount)}，费 ¥${fmtMoney(preview.estimatedFee)}，占用冻结 ${Number(preview.estimatedShares).toFixed(2)} 份）`
+              }}
+            </span>
+          </div>
+          <div v-if="!preview.pass && hasInputForPreview" class="preview-block">
+            拦截原因：{{ preview.blockReason }}
+          </div>
+        </div>
+
         <div class="form-tip">
           <div v-if="tradeDateInfo" style="margin-bottom: 4px">
             <strong>交易日历预览：</strong>
@@ -518,6 +1028,121 @@ onMounted(load)
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="saving" @click="save">提交订单</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 发起基金转换 -->
+    <el-dialog v-model="switchDialogVisible" title="发起基金转换" width="600px">
+      <el-form :model="switchForm" label-width="96px">
+        <el-form-item label="客户">
+          <el-select v-model="switchForm.customerId" filterable placeholder="选择客户" style="width: 100%">
+            <el-option
+              v-for="c in customers"
+              :key="c.id"
+              :label="`${c.name}（${c.customerNo}）`"
+              :value="c.id"
+              :disabled="c.status === 1"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="转出产品">
+          <el-select v-model="switchForm.fromProductId" filterable placeholder="选择持有转出产品" style="width: 100%">
+            <el-option
+              v-for="p in products"
+              :key="p.id"
+              :label="`${p.shortName || p.name}（${p.productCode}）`"
+              :value="p.id"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="转入产品">
+          <el-select v-model="switchForm.toProductId" filterable placeholder="选择目标转入产品" style="width: 100%">
+            <el-option
+              v-for="p in products"
+              :key="p.id"
+              :label="`${p.shortName || p.name}（${p.productCode}）`"
+              :value="p.id"
+              :disabled="p.status !== 0 || p.id === switchForm.fromProductId"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="转换方式">
+          <el-radio-group v-model="switchForm.switchMode">
+            <el-radio :value="0">按份额转出</el-radio>
+            <el-radio :value="1">全额转出</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item v-if="switchForm.switchMode === 0" label="转出份额">
+          <el-input-number
+            v-model="switchForm.switchShares"
+            :precision="2"
+            :min="0.01"
+            :max="999999999"
+            style="width: 220px"
+          />
+          <el-button
+            v-if="switchPreview && Number(switchPreview.fromAvailableShares) > 0"
+            link
+            type="primary"
+            style="margin-left: 8px"
+            @click="switchForm.switchShares = Number(switchPreview.fromAvailableShares)"
+          >
+            可用 {{ Number(switchPreview.fromAvailableShares).toFixed(2) }} 份
+          </el-button>
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="switchForm.remark" type="textarea" :rows="2" />
+        </el-form-item>
+
+        <div v-if="switchPreview" v-loading="switchPreviewLoading" class="preview-box">
+          <div class="preview-row">
+            <span class="preview-label">转出持仓：</span>
+            <strong class="num">{{ Number(switchPreview.fromAvailableShares).toFixed(2) }} 份可用</strong>
+            <span class="preview-sub">
+              （总 {{ Number(switchPreview.fromTotalShares).toFixed(2) }} / 冻结 {{ Number(switchPreview.fromFrozenShares).toFixed(2) }}）
+            </span>
+          </div>
+          <div class="preview-row">
+            <span class="preview-label">转入适当性：</span>
+            <span
+              class="preview-badge"
+              :class="{
+                ok: switchPreview.riskCheckStatus === 'MATCH',
+                warn: switchPreview.riskCheckStatus === 'MISMATCH_CONFIRMABLE',
+                bad: switchPreview.riskCheckStatus === 'MISMATCH_BLOCKED' || switchPreview.riskCheckStatus === 'EXPIRED',
+              }"
+            >
+              {{ switchPreview.riskCheckMessage }}
+            </span>
+          </div>
+          <div v-if="switchPreview.riskCheckStatus === 'MISMATCH_CONFIRMABLE'" style="margin: 4px 0">
+            <el-checkbox v-model="switchForm.confirmRiskMismatch">
+              客户已知晓转入产品风险等级高于风险测评等级，确认继续转换
+            </el-checkbox>
+          </div>
+          <div class="preview-row">
+            <span class="preview-label">费用明细：</span>
+            <span class="num">
+              转出估值 ¥{{ fmtMoney(switchPreview.estimatedOutAmount) }} · 赎回费 ¥{{ fmtMoney(switchPreview.estimatedOutFee) }} · 补差费 ¥{{ fmtMoney(switchPreview.estimatedInFee) }}
+            </span>
+            <el-tag v-if="switchPreview.punitiveFeeTriggered" type="danger" size="small" style="margin-left: 6px">
+              触发短期惩罚性费率
+            </el-tag>
+          </div>
+          <div class="preview-row">
+            <span class="preview-label">预估转入：</span>
+            <strong class="num">
+              {{ Number(switchPreview.estimatedInShares).toFixed(2) }} 份（净额 ¥{{ fmtMoney(switchPreview.estimatedInNetAmount) }}）
+            </strong>
+          </div>
+          <div v-if="!switchPreview.pass" class="preview-block">
+            拦截原因：{{ switchPreview.blockReason }}
+          </div>
+        </div>
+      </el-form>
+      <template #footer>
+        <el-button @click="switchDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="switchSaving" @click="saveSwitch">确认转换</el-button>
       </template>
     </el-dialog>
   </div>
@@ -678,5 +1303,57 @@ onMounted(load)
   padding: 8px 12px;
   font-size: 11.5px;
   margin: 0 0 4px;
+}
+
+.preview-box {
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.preview-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.preview-label {
+  color: var(--text-3);
+}
+
+.preview-sub {
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+
+.preview-badge.ok {
+  color: #15803d;
+  font-weight: 500;
+}
+
+.preview-badge.warn {
+  color: #b45309;
+  font-weight: 500;
+}
+
+.preview-badge.bad {
+  color: #dc2626;
+  font-weight: 600;
+}
+
+.preview-block {
+  margin-top: 2px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(220, 38, 38, 0.08);
+  color: #dc2626;
+  font-weight: 500;
 }
 </style>

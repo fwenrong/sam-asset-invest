@@ -2,7 +2,7 @@ package com.sam.invest.customer.controller.vo;
 
 import lombok.Data;
 
-import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -18,12 +18,20 @@ public class CustomerRespVO {
     private String mobile;
     private String email;
     private String riskLevel;
+    private LocalDate riskExpireDate;
+    private LocalDateTime riskAssessTime;
+    private Boolean riskExpired;
+    private Integer professionalInvestor;
     private Integer status;
     private String remark;
     private LocalDateTime createTime;
 
-    /** 资金账户余额合计（详情展示用，列表为空，分） */
+    /** 资金账户余额合计（详情展示用，分） */
     private Long totalBalance;
+    /** 冻结余额合计（分） */
+    private Long totalFrozenBalance;
+    /** 可用余额合计（分） */
+    private Long totalAvailableBalance;
 
     private List<FundAccount> fundAccounts;
 
@@ -36,8 +44,12 @@ public class CustomerRespVO {
         private String bankNo;
         private String bankAccountNo;
         private String bankAccountName;
-        /** 余额（分） */
+        /** 总余额（分） */
         private Long balance;
+        /** 冻结余额（分） */
+        private Long frozenBalance;
+        /** 可用余额（分） */
+        private Long availableBalance;
         private Integer status;
     }
 }

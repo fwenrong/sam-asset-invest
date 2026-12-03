@@ -102,6 +102,19 @@
             <groupId>cn.dev33</groupId>
             <artifactId>sa-token-spring-boot-webmvc-v3v4-common</artifactId>
         </dependency>
+        <!-- Sa-Token 分布式会话持久层（Redis + Jackson 3）与连接池 -->
+        <dependency>
+            <groupId>cn.dev33</groupId>
+            <artifactId>sa-token-redis-template</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>cn.dev33</groupId>
+            <artifactId>sa-token-jackson3</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.commons</groupId>
+            <artifactId>commons-pool2</artifactId>
+        </dependency>
 
         <!-- API 文档 -->
         <dependency>

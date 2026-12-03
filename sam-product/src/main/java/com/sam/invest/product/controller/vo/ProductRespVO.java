@@ -16,6 +16,7 @@ public class ProductRespVO {
     private String shortName;
     private Integer type;
     private String riskLevel;
+    private Integer forbidMismatch;
     private BigDecimal nav;
     private BigDecimal navAcc;
     private LocalDate navDate;
@@ -28,6 +29,13 @@ public class ProductRespVO {
     private BigDecimal feePurchase;
     private BigDecimal feeRedeem;
     private BigDecimal feeManagement;
+    private Long minPurchaseAmount;
+    private Long minAddPurchaseAmount;
+    private Long maxSinglePurchaseAmount;
+    private Long dailyPurchaseLimit;
+    private Long maxHoldingAmount;
+    private BigDecimal minRedeemShares;
+    private BigDecimal minHoldingShares;
     private LocalDate estDate;
     private Integer status;
     private String remark;
@@ -51,6 +59,7 @@ public class ProductRespVO {
     private String productBankNo;
 
     private List<NavPoint> navHistory;
+    private List<ProductFeeTierVO> feeTiers;
 
     @Data
     public static class NavPoint {

@@ -2,7 +2,11 @@ package com.sam.invest.holding.service;
 
 import com.sam.invest.common.pojo.PageResult;
 import com.sam.invest.holding.controller.vo.HoldingRespVO;
+import com.sam.invest.product.dal.dataobject.ProductDO;
+import com.sam.invest.trade.service.port.TradeHoldingPort;
 
+import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.List;
 
 /**
@@ -25,6 +29,20 @@ public interface HoldingService {
      */
     void applyDelta(com.sam.invest.holding.dal.dataobject.HoldingDO locked,
                     java.math.BigDecimal deltaShares, java.lang.Long deltaCost);
+
+    /**
+     * 在已持有行锁的持仓实体上同步应用份额扣减与在途冻结份额解冻（TA 赎回确认原子操作）。
+     */
+    void applyDeltaAndUnfreeze(com.sam.invest.holding.dal.dataobject.HoldingDO locked,
+                               BigDecimal deltaShares, Long deltaCost, BigDecimal unfreezeShares);
+
+    /** 新增持仓份额批次（申购/再投确认登记写入，用于 FIFO 持有期费率计算） */
+    void addLot(Long customerId, Long productId, String confirmNo, LocalDate bizDate, BigDecimal shares);
+
+    /** FIFO 试算或实际扣减持仓批次并计算赎回费（含持有期阶梯与惩罚性费率） */
+    TradeHoldingPort.RedeemFeeEstimate calcOrConsumeRedeemLots(ProductDO product, Long customerId,
+                                                                 Long amountFen, BigDecimal redeemShares,
+                                                                 LocalDate refDate, boolean commitDeduction);
 
     /**
      * 应用持仓变动（申购确认加仓 / 赎回确认减仓），幂等由调用方（TA 确认事务）保证。

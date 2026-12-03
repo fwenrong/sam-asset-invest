@@ -25,8 +25,12 @@ CREATE TABLE `sys_user` (
     `nickname`    VARCHAR(30)  NOT NULL COMMENT '姓名',
     `mobile`      VARCHAR(20)  NULL COMMENT '手机号',
     `email`       VARCHAR(50)  NULL COMMENT '邮箱',
-    `status`      TINYINT      NOT NULL DEFAULT 0 COMMENT '状态：0-启用 1-停用',
-    `creator`     VARCHAR(64)  NOT NULL DEFAULT '' COMMENT '创建者',
+    `status`               TINYINT      NOT NULL DEFAULT 0 COMMENT '状态：0-启用 1-停用',
+    `password_update_time` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '密码最后修改时间',
+    `must_change_password` TINYINT      NOT NULL DEFAULT 0 COMMENT '是否必须改密：0-否 1-是',
+    `mfa_enabled`          TINYINT      NOT NULL DEFAULT 0 COMMENT '是否开启 MFA（TOTP）：0-否 1-是',
+    `mfa_secret`           VARCHAR(64)  NULL COMMENT 'TOTP Base32 密钥',
+    `creator`              VARCHAR(64)  NOT NULL DEFAULT '' COMMENT '创建者',
     `updater`     VARCHAR(64)  NOT NULL DEFAULT '' COMMENT '更新者',
     `create_time` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     `update_time` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
@@ -96,7 +100,8 @@ CREATE TABLE `sys_oper_log` (
     `create_time` DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     PRIMARY KEY (`id`),
     KEY `idx_user_id` (`user_id`),
-    KEY `idx_create_time` (`create_time`)
+    KEY `idx_create_time` (`create_time`),
+    KEY `idx_module_result` (`module`, `result_code`, `create_time`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '操作日志';
 
 -- ============================================================================
@@ -241,8 +246,11 @@ CREATE TABLE `customer` (
     `cert_no`     VARCHAR(50)  NOT NULL COMMENT '证件号码',
     `mobile`      VARCHAR(20)  NULL COMMENT '手机号',
     `email`       VARCHAR(50)  NULL COMMENT '邮箱',
-    `risk_level`  VARCHAR(5)   NOT NULL DEFAULT 'R2' COMMENT '风险等级：R1-R5',
-    `status`      TINYINT      NOT NULL DEFAULT 0 COMMENT '状态：0-正常 1-冻结',
+    `risk_level`            VARCHAR(5)   NOT NULL DEFAULT 'R2' COMMENT '风险等级：R1-R5',
+    `risk_expire_date`      DATE         NULL COMMENT '风险测评有效期（超过该日禁止申购，需重新测评）',
+    `risk_assess_time`      DATETIME     NULL COMMENT '最近风险测评时间',
+    `professional_investor` TINYINT      NOT NULL DEFAULT 0 COMMENT '投资者类别：0-普通投资者 1-专业投资者',
+    `status`                TINYINT      NOT NULL DEFAULT 0 COMMENT '状态：0-正常 1-冻结',
     `remark`      VARCHAR(200) NULL COMMENT '备注',
     `creator`     VARCHAR(64)  NOT NULL DEFAULT '',
     `updater`     VARCHAR(64)  NOT NULL DEFAULT '',
@@ -264,6 +272,7 @@ CREATE TABLE `customer_fund_account` (
     `bank_account_no`   VARCHAR(40)  NOT NULL COMMENT '银行账号',
     `bank_account_name` VARCHAR(100) NOT NULL COMMENT '银行户名',
     `balance`           BIGINT       NOT NULL DEFAULT 0 COMMENT '账户余额（分）',
+    `frozen_balance`    BIGINT       NOT NULL DEFAULT 0 COMMENT '在途冻结余额（分，待缴款申购占用）',
     `status`            TINYINT      NOT NULL DEFAULT 0 COMMENT '状态：0-正常 1-冻结',
     `creator`           VARCHAR(64)  NOT NULL DEFAULT '',
     `updater`           VARCHAR(64)  NOT NULL DEFAULT '',
@@ -274,6 +283,31 @@ CREATE TABLE `customer_fund_account` (
     UNIQUE KEY `uk_account_no` (`account_no`),
     KEY `idx_customer_id` (`customer_id`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '客户资金账户';
+
+CREATE TABLE `customer_fund_txn` (
+    `id`             BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `txn_no`         VARCHAR(36)  NOT NULL COMMENT '资金流水号',
+    `account_id`     BIGINT       NOT NULL COMMENT '客户资金账户 ID',
+    `customer_id`    BIGINT       NOT NULL COMMENT '客户 ID',
+    `biz_type`       VARCHAR(30)  NOT NULL COMMENT '类型：PURCHASE_FREEZE/PURCHASE_UNFREEZE/PURCHASE_DEDUCT/REDEEM_INFLOW/DIVIDEND_INFLOW/RECHARGE/WITHDRAW',
+    `amount`         BIGINT       NOT NULL COMMENT '变动金额（分，正数表示业务发生额）',
+    `before_balance` BIGINT       NOT NULL COMMENT '变动前总余额（分）',
+    `after_balance`  BIGINT       NOT NULL COMMENT '变动后总余额（分）',
+    `before_frozen`  BIGINT       NOT NULL COMMENT '变动前冻结余额（分）',
+    `after_frozen`   BIGINT       NOT NULL COMMENT '变动后冻结余额（分）',
+    `order_no`       VARCHAR(30)  NULL COMMENT '关联订单号',
+    `bill_no`        VARCHAR(30)  NULL COMMENT '关联清算单号',
+    `remark`         VARCHAR(200) NULL COMMENT '摘要说明',
+    `creator`        VARCHAR(64)  NOT NULL DEFAULT '',
+    `updater`        VARCHAR(64)  NOT NULL DEFAULT '',
+    `create_time`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `update_time`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    `deleted`        TINYINT      NOT NULL DEFAULT 0,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_fund_txn_no` (`txn_no`),
+    KEY `idx_account_id` (`account_id`, `id`),
+    KEY `idx_customer_id` (`customer_id`, `id`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '客户资金账户变动流水';
 
 -- ============================================================================
 -- 六、基金产品与净值（2 张表）
@@ -286,6 +320,7 @@ CREATE TABLE `product` (
     `short_name`                VARCHAR(50)   NULL COMMENT '简称',
     `type`                      TINYINT       NOT NULL DEFAULT 0 COMMENT '类型：0-股票型 1-债券型 2-混合型 3-货币型 4-指数型 5-QDII',
     `risk_level`                VARCHAR(5)    NOT NULL DEFAULT 'R2' COMMENT '风险等级：R1-R5',
+    `forbid_mismatch`           TINYINT       NOT NULL DEFAULT 1 COMMENT '适当性越级策略：1-严格拦截 0-弹窗确认后允许',
     `nav`                       DECIMAL(26,8) NOT NULL DEFAULT 1.00000000 COMMENT '最新单位净值',
     `nav_acc`                   DECIMAL(26,8) NOT NULL DEFAULT 1.00000000 COMMENT '累计净值',
     `nav_date`                  DATE          NULL COMMENT '净值日期',
@@ -295,6 +330,13 @@ CREATE TABLE `product` (
     `fee_purchase`              DECIMAL(6,4)  NOT NULL DEFAULT 0.0000 COMMENT '申购费率（如 0.0150 = 1.5%）',
     `fee_redeem`                DECIMAL(6,4)  NOT NULL DEFAULT 0.0000 COMMENT '赎回费率',
     `fee_management`            DECIMAL(6,4)  NOT NULL DEFAULT 0.0000 COMMENT '管理费率',
+    `min_purchase_amount`       BIGINT        NOT NULL DEFAULT 10000 COMMENT '最低首次申购金额（分，默认100元）',
+    `min_add_purchase_amount`   BIGINT        NOT NULL DEFAULT 10000 COMMENT '最低追加申购金额（分，默认100元）',
+    `max_single_purchase_amount` BIGINT       NULL COMMENT '单笔申购上限（分，NULL不限）',
+    `daily_purchase_limit`      BIGINT        NULL COMMENT '单客户单日累计申购上限（分，NULL不限）',
+    `max_holding_amount`        BIGINT        NULL COMMENT '单客户最大持有上限（分，NULL不限）',
+    `min_redeem_shares`         DECIMAL(26,8) NOT NULL DEFAULT 1.00000000 COMMENT '最低赎回份额（默认1份）',
+    `min_holding_shares`        DECIMAL(26,8) NOT NULL DEFAULT 0.00000000 COMMENT '最低保留持仓份额（部分赎回后剩余不能低于该值）',
     `est_date`                  DATE          NULL COMMENT '成立日期',
     `status`                    TINYINT       NOT NULL DEFAULT 0 COMMENT '状态：0-正常 1-暂停申购 2-清算中',
     `remark`                    VARCHAR(200)  NULL COMMENT '备注',
@@ -332,6 +374,24 @@ CREATE TABLE `product_nav` (
     UNIQUE KEY `uk_product_date` (`product_id`, `nav_date`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '产品净值历史';
 
+CREATE TABLE `product_fee_tier` (
+    `id`            BIGINT        NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `product_id`    BIGINT        NOT NULL COMMENT '产品 ID',
+    `biz_type`      TINYINT       NOT NULL COMMENT '业务类型：0-申购金额阶梯 1-赎回持有期阶梯',
+    `threshold_min` BIGINT        NOT NULL COMMENT '区间下限（含）：申购=金额(分)；赎回=持有自然日(天)',
+    `threshold_max` BIGINT        NULL COMMENT '区间上限（不含，NULL表示上不封顶）',
+    `fee_rate`      DECIMAL(6,4)  NOT NULL COMMENT '适用费率（如 0.0150 = 1.50%）',
+    `is_punitive`   TINYINT       NOT NULL DEFAULT 0 COMMENT '是否惩罚性费率：0-否 1-是（如<7天1.50%）',
+    `remark`        VARCHAR(120)  NULL COMMENT '档位说明',
+    `creator`       VARCHAR(64)   NOT NULL DEFAULT '',
+    `updater`       VARCHAR(64)   NOT NULL DEFAULT '',
+    `create_time`   DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `update_time`   DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    `deleted`       TINYINT       NOT NULL DEFAULT 0,
+    PRIMARY KEY (`id`),
+    KEY `idx_prod_biz_min` (`product_id`, `biz_type`, `threshold_min`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '产品阶梯费率与惩罚性赎回费率配置';
+
 -- ============================================================================
 -- 七、交易订单与流转日志（2 张表）
 -- ============================================================================
@@ -340,17 +400,22 @@ CREATE TABLE `trade_order` (
     `id`            BIGINT        NOT NULL AUTO_INCREMENT COMMENT '主键',
     `order_no`      VARCHAR(30)   NOT NULL COMMENT '订单号（如 SG2026111500001）',
     `biz_type`      TINYINT       NOT NULL COMMENT '业务类型：0-申购 1-赎回',
+    `redeem_mode`   TINYINT       NOT NULL DEFAULT 0 COMMENT '赎回模式：0-按金额 1-按份额 2-全额清仓',
     `customer_id`   BIGINT        NOT NULL COMMENT '客户 ID',
     `customer_name` VARCHAR(100)  NOT NULL COMMENT '客户名称（冗余展示）',
     `product_id`    BIGINT        NOT NULL COMMENT '产品 ID',
     `product_code`  VARCHAR(10)   NOT NULL COMMENT '产品代码（冗余）',
     `product_name`  VARCHAR(100)  NOT NULL COMMENT '产品名称（冗余展示）',
+    `fund_account_id` BIGINT      NULL COMMENT '联动资金账户 ID',
     `apply_date`    DATE          NOT NULL COMMENT '申请日（T 日）',
     `confirm_date`  DATE          NULL COMMENT '预计确认日（T+N）',
     `amount`        BIGINT        NOT NULL COMMENT '申购/赎回金额（分）',
     `shares`        DECIMAL(26,8) NULL COMMENT '份额（确认后回填；赎回为申请份额）',
+    `frozen_shares` DECIMAL(26,8) NULL COMMENT '赎回下单时在途冻结的估算份额',
     `nav`           DECIMAL(26,8) NULL COMMENT '适用净值（确认日回填）',
     `fee`           BIGINT        NULL COMMENT '费用（确认时计算，分）',
+    `applied_fee_rate` DECIMAL(6,4) NULL COMMENT '实际适用费率',
+    `fee_remark`    VARCHAR(120)  NULL COMMENT '费率适用说明（阶梯/惩罚性）',
     `status`        VARCHAR(20)   NOT NULL COMMENT '状态：SUBMIT-待缴款 PAID-已缴款 CONFIRMED-已确认 REGISTERED-已登记 COMPLETED-已完成 CANCELLED-已撤单',
     `cancel_reason` VARCHAR(200)  NULL COMMENT '撤单原因',
     `remark`        VARCHAR(200)  NULL COMMENT '备注',
@@ -386,6 +451,98 @@ CREATE TABLE `trade_order_log` (
     PRIMARY KEY (`id`),
     KEY `idx_order_id` (`order_id`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '订单状态流转日志';
+
+CREATE TABLE `fund_switch_order` (
+    `id`                BIGINT        NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `switch_no`         VARCHAR(30)   NOT NULL COMMENT '转换单号（ZH+yyMMdd+8位流水）',
+    `customer_id`       BIGINT        NOT NULL COMMENT '客户 ID',
+    `customer_name`     VARCHAR(100)  NOT NULL COMMENT '客户名称',
+    `from_product_id`   BIGINT        NOT NULL COMMENT '转出产品 ID',
+    `from_product_code` VARCHAR(10)   NOT NULL COMMENT '转出产品代码',
+    `from_product_name` VARCHAR(100)  NOT NULL COMMENT '转出产品名称',
+    `to_product_id`     BIGINT        NOT NULL COMMENT '转入产品 ID',
+    `to_product_code`   VARCHAR(10)   NOT NULL COMMENT '转入产品代码',
+    `to_product_name`   VARCHAR(100)  NOT NULL COMMENT '转入产品名称',
+    `switch_mode`       TINYINT       NOT NULL DEFAULT 0 COMMENT '转换方式：0-按份额 1-全额转出',
+    `switch_shares`     DECIMAL(26,8) NOT NULL COMMENT '转出份额',
+    `frozen_shares`     DECIMAL(26,8) NOT NULL DEFAULT 0.00000000 COMMENT '在途冻结转出份额',
+    `apply_date`        DATE          NOT NULL COMMENT '申请日（T 日）',
+    `confirm_date`      DATE          NULL COMMENT '预计/实际确认日（T+1）',
+    `from_nav`          DECIMAL(26,8) NULL COMMENT '转出确认净值',
+    `to_nav`            DECIMAL(26,8) NULL COMMENT '转入确认净值',
+    `out_amount`        BIGINT        NULL COMMENT '转出总金额（分）',
+    `out_fee`           BIGINT        NULL COMMENT '转出赎回费（分）',
+    `in_fee`            BIGINT        NULL COMMENT '转入申购补差费（分）',
+    `in_net_amount`     BIGINT        NULL COMMENT '实际转入净额（分）',
+    `in_shares`         DECIMAL(26,8) NULL COMMENT '确认转入份额',
+    `fee_remark`        VARCHAR(160)  NULL COMMENT '费率适用说明',
+    `status`            VARCHAR(20)   NOT NULL COMMENT '状态：SUBMIT-待确认 CONFIRMED-已确认 CANCELLED-已撤单',
+    `cancel_reason`     VARCHAR(200)  NULL COMMENT '撤单原因',
+    `remark`            VARCHAR(200)  NULL COMMENT '备注',
+    `client_req_id`     VARCHAR(64)   NULL COMMENT '客户端幂等键',
+    `creator`           VARCHAR(64)   NOT NULL DEFAULT '',
+    `updater`           VARCHAR(64)   NOT NULL DEFAULT '',
+    `create_time`       DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `update_time`       DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    `deleted`           TINYINT       NOT NULL DEFAULT 0,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_switch_no` (`switch_no`),
+    UNIQUE KEY `uk_switch_client_req` (`client_req_id`),
+    KEY `idx_switch_customer` (`customer_id`, `status`),
+    KEY `idx_switch_status_id` (`status`, `id`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '基金转换订单';
+
+CREATE TABLE `aip_plan` (
+    `id`                    BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `plan_no`               VARCHAR(30)  NOT NULL COMMENT '计划编号（DT+yyMMdd+8位流水）',
+    `customer_id`           BIGINT       NOT NULL COMMENT '客户 ID',
+    `customer_name`         VARCHAR(100) NOT NULL COMMENT '客户名称',
+    `product_id`            BIGINT       NOT NULL COMMENT '产品 ID',
+    `product_code`          VARCHAR(10)  NOT NULL COMMENT '产品代码',
+    `product_name`          VARCHAR(100) NOT NULL COMMENT '产品名称',
+    `fund_account_id`       BIGINT       NULL COMMENT '指定扣款资金账户',
+    `amount`                BIGINT       NOT NULL COMMENT '每期定投金额（分）',
+    `cycle_type`            VARCHAR(16)  NOT NULL COMMENT '定投周期：DAILY-每日 WEEKLY-每周 MONTHLY-每月',
+    `cycle_value`           INT          NOT NULL DEFAULT 1 COMMENT '周期值：WEEKLY=1..7; MONTHLY=1..28; DAILY=1',
+    `next_exec_date`        DATE         NOT NULL COMMENT '下一交易扣款日',
+    `last_exec_date`        DATE         NULL COMMENT '最近执行日期',
+    `status`                VARCHAR(16)  NOT NULL DEFAULT 'ACTIVE' COMMENT '状态：ACTIVE-定投中 PAUSED-已暂停 TERMINATED-已终止',
+    `total_count`           INT          NOT NULL DEFAULT 0 COMMENT '累计成功期数',
+    `total_amount`          BIGINT       NOT NULL DEFAULT 0 COMMENT '累计成功金额（分）',
+    `fail_count`            INT          NOT NULL DEFAULT 0 COMMENT '连续失败次数',
+    `last_exec_status`      VARCHAR(20)  NULL COMMENT '最近执行状态',
+    `last_exec_msg`         VARCHAR(200) NULL COMMENT '最近执行说明',
+    `confirm_risk_mismatch` TINYINT      NOT NULL DEFAULT 0 COMMENT '是否已签署风险确认：0-否 1-是',
+    `remark`                VARCHAR(200) NULL COMMENT '备注',
+    `creator`               VARCHAR(64)  NOT NULL DEFAULT '',
+    `updater`               VARCHAR(64)  NOT NULL DEFAULT '',
+    `create_time`           DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `update_time`           DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    `deleted`               TINYINT      NOT NULL DEFAULT 0,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_aip_plan_no` (`plan_no`),
+    KEY `idx_aip_cust` (`customer_id`, `status`),
+    KEY `idx_aip_due` (`status`, `next_exec_date`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '基金定投计划';
+
+CREATE TABLE `aip_exec_log` (
+    `id`          BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `plan_id`     BIGINT       NOT NULL COMMENT '定投计划 ID',
+    `plan_no`     VARCHAR(30)  NOT NULL COMMENT '定投计划编号',
+    `exec_date`   DATE         NOT NULL COMMENT '执行日期',
+    `status`      VARCHAR(16)  NOT NULL COMMENT '执行结果：SUCCESS/FAILED',
+    `order_id`    BIGINT       NULL COMMENT '生成申购订单 ID',
+    `order_no`    VARCHAR(30)  NULL COMMENT '生成申购订单号',
+    `amount`      BIGINT       NOT NULL COMMENT '扣款金额（分）',
+    `message`     VARCHAR(200) NULL COMMENT '结果说明',
+    `creator`     VARCHAR(64)  NOT NULL DEFAULT '',
+    `updater`     VARCHAR(64)  NOT NULL DEFAULT '',
+    `create_time` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `update_time` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    `deleted`     TINYINT      NOT NULL DEFAULT 0,
+    PRIMARY KEY (`id`),
+    KEY `idx_aip_log_plan` (`plan_id`, `id`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '定投计划扣款执行日志';
 
 -- ============================================================================
 -- 八、资金清算与银行流水（2 张表）
@@ -522,9 +679,11 @@ CREATE TABLE `ta_confirm` (
     `confirm_date`   DATE          NOT NULL COMMENT '确认日（T+N）',
     `nav`            DECIMAL(26,8) NOT NULL COMMENT '确认净值',
     `confirm_shares` DECIMAL(26,8) NOT NULL COMMENT '确认份额（赎回为减少份额）',
-    `confirm_amount` BIGINT        NOT NULL COMMENT '确认金额（分）',
-    `fee`            BIGINT        NULL COMMENT '费用（分）',
-    `status`         TINYINT       NOT NULL DEFAULT 0 COMMENT '状态：0-有效 1-已撤销',
+    `confirm_amount`   BIGINT        NOT NULL COMMENT '确认金额（分）',
+    `fee`              BIGINT        NULL COMMENT '费用（分）',
+    `applied_fee_rate` DECIMAL(6,4)  NULL COMMENT '实际适用费率',
+    `fee_remark`       VARCHAR(120)  NULL COMMENT '费率适用说明',
+    `status`           TINYINT       NOT NULL DEFAULT 0 COMMENT '状态：0-有效 1-已撤销',
     `creator`        VARCHAR(64)   NOT NULL DEFAULT '',
     `updater`        VARCHAR(64)   NOT NULL DEFAULT '',
     `create_time`    DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -567,8 +726,9 @@ CREATE TABLE `holding` (
     `product_id`   BIGINT        NOT NULL COMMENT '产品 ID',
     `product_code` VARCHAR(10)   NOT NULL COMMENT '产品代码',
     `product_name` VARCHAR(100)  NOT NULL COMMENT '产品名称',
-    `shares`       DECIMAL(26,8) NOT NULL DEFAULT 0.00000000 COMMENT '持仓份额',
-    `cost_amount`  BIGINT        NOT NULL DEFAULT 0 COMMENT '持仓成本（确认金额含费，分）',
+    `shares`        DECIMAL(26,8) NOT NULL DEFAULT 0.00000000 COMMENT '持仓份额',
+    `frozen_shares` DECIMAL(26,8) NOT NULL DEFAULT 0.00000000 COMMENT '在途冻结份额（待确认赎回订单占用）',
+    `cost_amount`   BIGINT        NOT NULL DEFAULT 0 COMMENT '持仓成本（确认金额含费，分）',
     `nav`          DECIMAL(26,8) NULL COMMENT '最新净值',
     `market_value` BIGINT        NULL COMMENT '市值（分）',
     `profit`       BIGINT        NULL COMMENT '浮动盈亏（红涨绿跌，分）',
@@ -585,3 +745,20 @@ CREATE TABLE `holding` (
     KEY `idx_product_shares_id` (`product_id`, `shares`, `id`),
     KEY `idx_deleted_cust_prod_shares` (`deleted`, `customer_id`, `product_id`, `shares`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '持仓（份额台账的汇总缓存，日终由分录重算校验）';
+
+CREATE TABLE `holding_lot` (
+    `id`               BIGINT        NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `customer_id`      BIGINT        NOT NULL COMMENT '客户 ID',
+    `product_id`       BIGINT        NOT NULL COMMENT '产品 ID',
+    `confirm_no`       VARCHAR(30)   NOT NULL COMMENT '来源确认号',
+    `biz_date`         DATE          NOT NULL COMMENT '起息/确认日期（持有期起算日）',
+    `initial_shares`   DECIMAL(26,8) NOT NULL COMMENT '初始登记份额',
+    `remaining_shares` DECIMAL(26,8) NOT NULL COMMENT '当前剩余份额',
+    `creator`          VARCHAR(64)   NOT NULL DEFAULT '',
+    `updater`          VARCHAR(64)   NOT NULL DEFAULT '',
+    `create_time`      DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `update_time`      DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    `deleted`          TINYINT       NOT NULL DEFAULT 0,
+    PRIMARY KEY (`id`),
+    KEY `idx_cust_prod_fifo` (`customer_id`, `product_id`, `biz_date`, `id`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '持仓份额批次（FIFO 先进先出持有期核算）';

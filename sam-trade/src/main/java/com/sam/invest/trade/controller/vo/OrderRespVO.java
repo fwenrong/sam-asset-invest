@@ -13,19 +13,24 @@ public class OrderRespVO {
     private Long id;
     private String orderNo;
     private Integer bizType;
+    private Integer redeemMode;
     private Long customerId;
     private String customerName;
     private Long productId;
     private String productCode;
     private String productName;
+    private Long fundAccountId;
     private LocalDate applyDate;
     private LocalDate confirmDate;
     /** 金额（分） */
     private Long amount;
     private BigDecimal shares;
+    private BigDecimal frozenShares;
     private BigDecimal nav;
     /** 费用（分） */
     private Long fee;
+    private BigDecimal appliedFeeRate;
+    private String feeRemark;
     private String status;
     private String statusLabel;
     private String cancelReason;

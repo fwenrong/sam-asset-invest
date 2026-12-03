@@ -24,6 +24,9 @@ public interface TaService {
     /** 份额登记：申购 CONFIRMED → REGISTERED，写台账分录并加持仓 */
     TaConfirmDO registerPurchase(Long orderId, String operator);
 
+    /** 基金转换份额确认：双产品升序加锁、FIFO 转出、补差费率转入与双边台账记账 */
+    TaConfirmDO confirmSwitch(Long switchId, String operator);
+
     /**
      * T+1 批量确认登记：扫描全部「已缴款」申购（确认+登记一体）与「待确认」赎回（确认）。
      *

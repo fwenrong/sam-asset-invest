@@ -47,6 +47,7 @@ INSERT INTO `sys_menu` (`id`, `name`, `permission`, `type`, `parent_id`, `path`,
 (2,  '客户管理',     NULL,                    'M', 0,  '/customer',    'customer/index',    'User',       2, 0, 'system', 'system'),
 (3,  '产品管理',     NULL,                    'M', 0,  '/product',     'product/index',     'Goods',      3, 0, 'system', 'system'),
 (4,  '交易管理',     NULL,                    'M', 0,  '/trade',       'trade/index',       'Tickets',    4, 0, 'system', 'system'),
+(45, '定投计划',     NULL,                    'M', 0,  '/aip',         'aip/index',         'Timer',      4, 0, 'system', 'system'),
 (5,  '持仓查询',     NULL,                    'M', 0,  '/holding',     'holding/index',     'Wallet',     5, 0, 'system', 'system'),
 (6,  '资金清算',     NULL,                    'M', 0,  '/settlement',  'settlement/index',  'Money',      6, 0, 'system', 'system'),
 (7,  '分红管理',     NULL,                    'M', 0,  '/dividend',    'dividend/index',    'Coin',       7, 0, 'system', 'system'),
@@ -58,6 +59,7 @@ INSERT INTO `sys_menu` (`id`, `name`, `permission`, `type`, `parent_id`, `path`,
 (12, '菜单管理',     NULL,                    'M', 9,  '/system/menu', 'system/menu/index', 'Menu',       3, 0, 'system', 'system'),
 (36, '数据字典',     NULL,                    'M', 9,  '/system/dict',     'system/dict/index',     'Collection', 4, 0, 'system', 'system'),
 (40, '交易日历',     NULL,                    'M', 9,  '/system/calendar', 'system/calendar/index', 'Calendar',   5, 0, 'system', 'system'),
+(43, '操作日志',     NULL,                    'M', 9,  '/system/oper-log', 'system/oper-log/index', 'Document',   6, 0, 'system', 'system'),
 -- 系统管理按钮权限（V2 + V11 + V12）
 (13, '用户查询',     'system:user:query',     'B', 10, NULL, NULL, NULL, 1, 0, 'system', 'system'),
 (14, '用户新增编辑', 'system:user:save',      'B', 10, NULL, NULL, NULL, 2, 0, 'system', 'system'),
@@ -70,6 +72,7 @@ INSERT INTO `sys_menu` (`id`, `name`, `permission`, `type`, `parent_id`, `path`,
 (38, '字典维护',     'system:dict:save',      'B', 36, NULL, NULL, NULL, 2, 0, 'system', 'system'),
 (41, '日历查询',     'system:calendar:query', 'B', 40, NULL, NULL, NULL, 1, 0, 'system', 'system'),
 (42, '日历维护与同步', 'system:calendar:save', 'B', 40, NULL, NULL, NULL, 2, 0, 'system', 'system'),
+(44, '日志查询',     'system:oper-log:query', 'B', 43, NULL, NULL, NULL, 1, 0, 'system', 'system'),
 -- 业务模块按钮权限（V3 + V4 + V5 + V6 + V13）
 (19, '客户查询',     'customer:query',        'B', 2,  NULL, NULL, NULL, 1, 0, 'system', 'system'),
 (20, '客户新增编辑', 'customer:save',         'B', 2,  NULL, NULL, NULL, 2, 0, 'system', 'system'),
@@ -79,6 +82,8 @@ INSERT INTO `sys_menu` (`id`, `name`, `permission`, `type`, `parent_id`, `path`,
 (24, '交易查询',     'trade:query',           'B', 4,  NULL, NULL, NULL, 1, 0, 'system', 'system'),
 (25, '交易录入',     'trade:save',            'B', 4,  NULL, NULL, NULL, 2, 0, 'system', 'system'),
 (26, '交易撤单',     'trade:cancel',          'B', 4,  NULL, NULL, NULL, 3, 0, 'system', 'system'),
+(46, '定投查询',     'trade:aip:query',       'B', 45, NULL, NULL, NULL, 1, 0, 'system', 'system'),
+(47, '定投维护与执行', 'trade:aip:save',      'B', 45, NULL, NULL, NULL, 2, 0, 'system', 'system'),
 (33, '持仓查询',     'holding:query',         'B', 5,  NULL, NULL, NULL, 1, 0, 'system', 'system'),
 (27, '清算确认',     'settle:confirm',        'B', 6,  NULL, NULL, NULL, 1, 0, 'system', 'system'),
 (31, '清算查询',     'settle:query',          'B', 6,  NULL, NULL, NULL, 2, 0, 'system', 'system'),
@@ -101,8 +106,8 @@ SELECT 1, `id` FROM `sys_menu` WHERE `deleted` = 0;
 INSERT INTO `sys_role_menu` (`role_id`, `menu_id`)
 SELECT 2, `id` FROM `sys_menu`
 WHERE `deleted` = 0
-  AND (`id` IN (1, 2, 3, 4, 5)
-       OR `permission` IN ('customer:query', 'product:query', 'trade:query', 'trade:save', 'trade:cancel', 'holding:query'));
+  AND (`id` IN (1, 2, 3, 4, 5, 45)
+       OR `permission` IN ('customer:query', 'product:query', 'trade:query', 'trade:save', 'trade:cancel', 'trade:aip:query', 'trade:aip:save', 'holding:query'));
 
 -- 清算岗（settle_ops）：工作台 + 客户/产品查询 + 交易查询 + 持仓查询 + 清算全操作（含流水匹配）
 INSERT INTO `sys_role_menu` (`role_id`, `menu_id`)
@@ -194,10 +199,10 @@ JOIN (
 --     注：纯生产部署可按需保留或移除本节
 -- ============================================================================
 
-INSERT INTO `customer` (`id`, `customer_no`, `name`, `type`, `cert_type`, `cert_no`, `mobile`, `email`, `risk_level`, `status`, `creator`, `updater`) VALUES
-(1, 'C20260001', '张伟明',               0, 0, '110101199001011234', '13900000001', 'zhangwm@example.com',           'R4', 0, 'system', 'system'),
-(2, 'C20260002', '李慧珍',               0, 0, '310101199205054321', '13900000002', 'lihz@example.com',              'R2', 0, 'system', 'system'),
-(3, 'C20260003', '华信资产管理有限公司', 1, 1, '91310000MA1FL08X2B', '021-58880000', 'contact@huaxin-am.example.com', 'R5', 0, 'system', 'system');
+INSERT INTO `customer` (`id`, `customer_no`, `name`, `type`, `cert_type`, `cert_no`, `mobile`, `email`, `risk_level`, `risk_expire_date`, `risk_assess_time`, `status`, `creator`, `updater`) VALUES
+(1, 'C20260001', '张伟明',               0, 0, '110101199001011234', '13900000001', 'zhangwm@example.com',           'R4', '2028-12-31', NOW(), 0, 'system', 'system'),
+(2, 'C20260002', '李慧珍',               0, 0, '310101199205054321', '13900000002', 'lihz@example.com',              'R2', '2028-12-31', NOW(), 0, 'system', 'system'),
+(3, 'C20260003', '华信资产管理有限公司', 1, 1, '91310000MA1FL08X2B', '021-58880000', 'contact@huaxin-am.example.com', 'R5', '2028-12-31', NOW(), 0, 'system', 'system');
 
 INSERT INTO `customer_fund_account` (`id`, `account_no`, `customer_id`, `bank_name`, `bank_account_no`, `bank_account_name`, `balance`, `status`, `creator`, `updater`) VALUES
 (1, 'FA20260001', 1, '工商银行上海分行', '6222021001000000001', '张伟明',               50000000,   0, 'system', 'system'),
@@ -219,6 +224,26 @@ INSERT INTO `product_nav` (`product_id`, `nav_date`, `nav`, `nav_acc`, `creator`
 (3, '2026-11-12', 1.32980000, 1.32980000, 'system', 'system'),
 (3, '2026-11-13', 1.33620000, 1.33620000, 'system', 'system'),
 (3, '2026-11-14', 1.34150000, 1.34150000, 'system', 'system');
+
+INSERT INTO `product_fee_tier` (`product_id`, `biz_type`, `threshold_min`, `threshold_max`, `fee_rate`, `is_punitive`, `remark`, `creator`, `updater`) VALUES
+(1, 0, 0,         100000000, 0.0150, 0, '申购金额 < 100万元 标准费率', 'system', 'system'),
+(1, 0, 100000000, 500000000, 0.0100, 0, '100万 <= 申购金额 < 500万元 优惠费率', 'system', 'system'),
+(1, 0, 500000000, NULL,      0.0050, 0, '申购金额 >= 500万元 机构/大额阶梯费率', 'system', 'system'),
+(1, 1, 0,         7,         0.0150, 1, '持有 < 7天 短期惩罚性赎回费率（1.50%）', 'system', 'system'),
+(1, 1, 7,         365,       0.0050, 0, '持有 7天~364天 标准赎回费率', 'system', 'system'),
+(1, 1, 365,       NULL,      0.0000, 0, '持有 >= 365天 免赎回费', 'system', 'system'),
+(2, 0, 0,         100000000, 0.0080, 0, '申购金额 < 100万元 标准费率', 'system', 'system'),
+(2, 0, 100000000, 500000000, 0.0050, 0, '100万 <= 申购金额 < 500万元 优惠费率', 'system', 'system'),
+(2, 0, 500000000, NULL,      0.0020, 0, '申购金额 >= 500万元 机构/大额阶梯费率', 'system', 'system'),
+(2, 1, 0,         7,         0.0150, 1, '持有 < 7天 短期惩罚性赎回费率（1.50%）', 'system', 'system'),
+(2, 1, 7,         NULL,      0.0000, 0, '债券型持有 >= 7天 免赎回费', 'system', 'system'),
+(3, 0, 0,         100000000, 0.0120, 0, '申购金额 < 100万元 标准费率', 'system', 'system'),
+(3, 0, 100000000, 500000000, 0.0080, 0, '100万 <= 申购金额 < 500万元 优惠费率', 'system', 'system'),
+(3, 0, 500000000, NULL,      0.0040, 0, '申购金额 >= 500万元 机构/大额阶梯费率', 'system', 'system'),
+(3, 1, 0,         7,         0.0150, 1, '持有 < 7天 短期惩罚性赎回费率（1.50%）', 'system', 'system'),
+(3, 1, 7,         30,        0.0075, 0, '持有 7~29天 短期赎回费率', 'system', 'system'),
+(3, 1, 30,        365,       0.0050, 0, '持有 30~364天 标准赎回费率', 'system', 'system'),
+(3, 1, 365,       NULL,      0.0000, 0, '持有 >= 365天 免赎回费', 'system', 'system');
 
 -- ============================================================================
 -- 六、单号号段初始化与存量对齐（来源：V9）

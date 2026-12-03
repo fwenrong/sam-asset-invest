@@ -30,6 +30,9 @@ public class ProductDO extends BaseDO {
     /** 风险等级 R1-R5 */
     private String riskLevel;
 
+    /** 适当性越级策略：1-严格拦截 0-需确认放行 */
+    private Integer forbidMismatch;
+
     /** 最新单位净值 */
     private BigDecimal nav;
 
@@ -54,6 +57,27 @@ public class ProductDO extends BaseDO {
 
     /** 管理费率 */
     private BigDecimal feeManagement;
+
+    /** 最低首次申购金额（分） */
+    private Long minPurchaseAmount;
+
+    /** 最低追加申购金额（分） */
+    private Long minAddPurchaseAmount;
+
+    /** 单笔申购上限（分，NULL 不限） */
+    private Long maxSinglePurchaseAmount;
+
+    /** 单客户单日累计申购上限（分，NULL 不限） */
+    private Long dailyPurchaseLimit;
+
+    /** 单客户最大持有上限（分，NULL 不限） */
+    private Long maxHoldingAmount;
+
+    /** 最低赎回份额 */
+    private BigDecimal minRedeemShares;
+
+    /** 最低保留持仓份额 */
+    private BigDecimal minHoldingShares;
 
     /** 成立日期 */
     private LocalDate estDate;

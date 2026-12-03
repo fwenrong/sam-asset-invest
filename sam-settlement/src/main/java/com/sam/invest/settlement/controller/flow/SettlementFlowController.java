@@ -1,6 +1,7 @@
 package com.sam.invest.settlement.controller.flow;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
+import com.sam.invest.common.operlog.OperLog;
 import com.sam.invest.common.pojo.CommonResult;
 import com.sam.invest.common.pojo.PageResult;
 import com.sam.invest.settlement.controller.flow.vo.FlowCreateReqVO;
@@ -39,6 +40,7 @@ public class SettlementFlowController {
 
     @Operation(summary = "登记银行流水（出金流水自动尝试匹配返款单）")
     @SaCheckPermission("settle:flow")
+    @OperLog(module = "资金清算", operation = "登记银行流水")
     @PostMapping("/create")
     public CommonResult<Long> createFlow(@Valid @RequestBody FlowCreateReqVO reqVO) {
         return CommonResult.success(flowService.recordManual(reqVO));
@@ -46,6 +48,7 @@ public class SettlementFlowController {
 
     @Operation(summary = "人工匹配：出金流水绑定返款单并确认到账")
     @SaCheckPermission("settle:flow")
+    @OperLog(module = "资金清算", operation = "人工匹配流水")
     @PostMapping("/match")
     public CommonResult<Void> matchFlow(@Valid @RequestBody FlowMatchReqVO reqVO) {
         flowService.manualMatch(reqVO.getTxnId(), reqVO.getBillId());

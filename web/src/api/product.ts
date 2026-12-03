@@ -6,6 +6,16 @@ export interface NavPoint {
   navAcc: string
 }
 
+export interface ProductFeeTier {
+  id?: string
+  bizType: number // 0 申购金额阶梯 1 赎回持有期阶梯
+  thresholdMin: number
+  thresholdMax?: number | null
+  feeRate: string | number
+  isPunitive?: number
+  remark?: string
+}
+
 export interface ProductRow {
   id: string
   productCode: string
@@ -13,6 +23,7 @@ export interface ProductRow {
   shortName?: string
   type: number // 0 股票 1 债券 2 混合 3 货币 4 指数 5 QDII
   riskLevel: string
+  forbidMismatch?: number
   nav: string
   navAcc: string
   navDate?: string
@@ -24,6 +35,13 @@ export interface ProductRow {
   feePurchase: string
   feeRedeem: string
   feeManagement: string
+  minPurchaseAmount?: string
+  minAddPurchaseAmount?: string
+  maxSinglePurchaseAmount?: string | null
+  dailyPurchaseLimit?: string | null
+  maxHoldingAmount?: string | null
+  minRedeemShares?: string
+  minHoldingShares?: string
   estDate?: string
   status: number // 0 正常 1 暂停申购 2 清算中
   remark?: string
@@ -45,6 +63,7 @@ export interface ProductRow {
   /** 产品专户联行号 */
   productBankNo?: string
   navHistory?: NavPoint[]
+  feeTiers?: ProductFeeTier[]
 }
 
 export function getProductPage(params: {
@@ -103,6 +122,27 @@ export function updateProduct(data: ProductSave) {
 
 export function updateProductStatus(id: string, status: number) {
   return request.put('/product/status', { id, status })
+}
+
+export interface ProductRulesSave {
+  productId: string
+  forbidMismatch: number
+  minPurchaseAmount: number
+  minAddPurchaseAmount: number
+  maxSinglePurchaseAmount?: number | null
+  dailyPurchaseLimit?: number | null
+  maxHoldingAmount?: number | null
+  minRedeemShares: number
+  minHoldingShares: number
+  feeTiers: ProductFeeTier[]
+}
+
+export function getFeeTiers(productId: string) {
+  return request.get('/product/fee-tiers', { params: { productId } }) as Promise<ProductFeeTier[]>
+}
+
+export function saveProductRules(data: ProductRulesSave) {
+  return request.put('/product/rules', data)
 }
 
 export function addNav(data: { productId: string; navDate: string; nav: string; navAcc?: string }) {

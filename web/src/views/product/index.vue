@@ -8,17 +8,20 @@ import { useUserStore } from '@/stores/user'
 import {
   addNav,
   createProduct,
+  getFeeTiers,
   getProductDetail,
   getProductPage,
+  saveProductRules,
   syncNav,
   updateProduct,
   updateProductStatus,
+  type ProductFeeTier,
   type ProductRow,
   type ProductSave,
 } from '@/api/product'
 import { getPlanPage, type DividendPlan } from '@/api/dividend'
 import BankSelect from '@/components/BankSelect.vue'
-import { fenToYuan } from '@/utils/money'
+import { fenToYuan, yuanToFen } from '@/utils/money'
 
 const userStore = useUserStore()
 const route = useRoute()
@@ -314,6 +317,107 @@ async function saveNav() {
   }
 }
 
+/* ---------- 交易限额与阶梯费率规则配置 ---------- */
+const rulesDialogVisible = ref(false)
+const rulesSaving = ref(false)
+const rulesForm = reactive({
+  productId: '',
+  productName: '',
+  forbidMismatch: 1,
+  minPurchaseYuan: 100,
+  minAddPurchaseYuan: 100,
+  maxSinglePurchaseYuan: undefined as number | undefined,
+  dailyPurchaseLimitYuan: undefined as number | undefined,
+  maxHoldingYuan: undefined as number | undefined,
+  minRedeemShares: 1,
+  minHoldingShares: 0,
+})
+const purchaseTiers = ref<Array<{ minYuan: number; maxYuan?: number; feeRatePct: number; remark: string }>>([])
+const redeemTiers = ref<Array<{ minDays: number; maxDays?: number; feeRatePct: number; isPunitive: boolean; remark: string }>>([])
+
+async function openRulesDialog(row: ProductRow) {
+  Object.assign(rulesForm, {
+    productId: row.id,
+    productName: row.shortName || row.name,
+    forbidMismatch: row.forbidMismatch ?? 1,
+    minPurchaseYuan: Number(row.minPurchaseAmount ?? 10000) / 100,
+    minAddPurchaseYuan: Number(row.minAddPurchaseAmount ?? 10000) / 100,
+    maxSinglePurchaseYuan: row.maxSinglePurchaseAmount ? Number(row.maxSinglePurchaseAmount) / 100 : undefined,
+    dailyPurchaseLimitYuan: row.dailyPurchaseLimit ? Number(row.dailyPurchaseLimit) / 100 : undefined,
+    maxHoldingYuan: row.maxHoldingAmount ? Number(row.maxHoldingAmount) / 100 : undefined,
+    minRedeemShares: Number(row.minRedeemShares ?? 1),
+    minHoldingShares: Number(row.minHoldingShares ?? 0),
+  })
+  const tiers = await getFeeTiers(row.id)
+  purchaseTiers.value = tiers
+    .filter((t) => t.bizType === 0)
+    .map((t) => ({
+      minYuan: Number(t.thresholdMin) / 100,
+      maxYuan: t.thresholdMax != null ? Number(t.thresholdMax) / 100 : undefined,
+      feeRatePct: Number((Number(t.feeRate) * 100).toFixed(2)),
+      remark: t.remark || '',
+    }))
+  redeemTiers.value = tiers
+    .filter((t) => t.bizType === 1)
+    .map((t) => ({
+      minDays: Number(t.thresholdMin),
+      maxDays: t.thresholdMax != null ? Number(t.thresholdMax) : undefined,
+      feeRatePct: Number((Number(t.feeRate) * 100).toFixed(2)),
+      isPunitive: t.isPunitive === 1,
+      remark: t.remark || '',
+    }))
+  rulesDialogVisible.value = true
+}
+
+function addPurchaseTier() {
+  purchaseTiers.value.push({ minYuan: 0, maxYuan: undefined, feeRatePct: 1.0, remark: '' })
+}
+
+function addRedeemTier() {
+  redeemTiers.value.push({ minDays: 0, maxDays: undefined, feeRatePct: 0.5, isPunitive: false, remark: '' })
+}
+
+async function saveRules() {
+  rulesSaving.value = true
+  try {
+    const feeTiers: ProductFeeTier[] = [
+      ...purchaseTiers.value.map((t) => ({
+        bizType: 0,
+        thresholdMin: yuanToFen(t.minYuan || 0),
+        thresholdMax: t.maxYuan != null && t.maxYuan > 0 ? yuanToFen(t.maxYuan) : null,
+        feeRate: (Number(t.feeRatePct || 0) / 100).toFixed(4),
+        isPunitive: 0,
+        remark: t.remark,
+      })),
+      ...redeemTiers.value.map((t) => ({
+        bizType: 1,
+        thresholdMin: Math.round(t.minDays || 0),
+        thresholdMax: t.maxDays != null && t.maxDays > 0 ? Math.round(t.maxDays) : null,
+        feeRate: (Number(t.feeRatePct || 0) / 100).toFixed(4),
+        isPunitive: t.isPunitive ? 1 : 0,
+        remark: t.remark,
+      })),
+    ]
+    await saveProductRules({
+      productId: rulesForm.productId,
+      forbidMismatch: rulesForm.forbidMismatch,
+      minPurchaseAmount: yuanToFen(rulesForm.minPurchaseYuan || 0),
+      minAddPurchaseAmount: yuanToFen(rulesForm.minAddPurchaseYuan || 0),
+      maxSinglePurchaseAmount: rulesForm.maxSinglePurchaseYuan ? yuanToFen(rulesForm.maxSinglePurchaseYuan) : null,
+      dailyPurchaseLimit: rulesForm.dailyPurchaseLimitYuan ? yuanToFen(rulesForm.dailyPurchaseLimitYuan) : null,
+      maxHoldingAmount: rulesForm.maxHoldingYuan ? yuanToFen(rulesForm.maxHoldingYuan) : null,
+      minRedeemShares: Number(rulesForm.minRedeemShares || 0),
+      minHoldingShares: Number(rulesForm.minHoldingShares || 0),
+      feeTiers,
+    })
+    ElMessage.success('产品交易规则与费率已保存')
+    rulesDialogVisible.value = false
+    await load()
+  } finally {
+    rulesSaving.value = false
+  }
+}
+
 /* ---------- 净值同步（数据源适配层） ---------- */
 const syncLoading = ref(false)
 async function onSyncNav() {
@@ -410,7 +514,7 @@ onMounted(() => {
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="190" fixed="right">
+        <el-table-column label="操作" width="248" fixed="right">
           <template #default="{ row }">
             <el-button
               v-if="userStore.hasPerm('product:nav')"
@@ -419,6 +523,14 @@ onMounted(() => {
               @click.stop="openNavDialog(row as ProductRow)"
             >
               录净值
+            </el-button>
+            <el-button
+              v-if="userStore.hasPerm('product:save')"
+              link
+              type="primary"
+              @click.stop="openRulesDialog(row as ProductRow)"
+            >
+              规则费率
             </el-button>
             <el-button
               v-if="userStore.hasPerm('product:save')"
@@ -484,6 +596,50 @@ onMounted(() => {
             <el-descriptions-item label="赎回费率">{{ (Number(detail.feeRedeem) * 100).toFixed(2) }}%</el-descriptions-item>
             <el-descriptions-item label="管理费率">{{ (Number(detail.feeManagement) * 100).toFixed(2) }}%</el-descriptions-item>
           </el-descriptions>
+
+          <div class="section-title">交易限额与适当性规则</div>
+          <el-descriptions :column="2" border size="small">
+            <el-descriptions-item label="适当性控制">
+              {{ detail.forbidMismatch === 0 ? '需风险确认放行' : '严格拦截高风险申购' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="首次/追加起点">
+              ¥{{ fmtMoney(detail.minPurchaseAmount ?? 10000) }} / ¥{{ fmtMoney(detail.minAddPurchaseAmount ?? 10000) }}
+            </el-descriptions-item>
+            <el-descriptions-item label="单笔/单日上限">
+              {{ detail.maxSinglePurchaseAmount ? '¥' + fmtMoney(detail.maxSinglePurchaseAmount) : '不限' }} /
+              {{ detail.dailyPurchaseLimit ? '¥' + fmtMoney(detail.dailyPurchaseLimit) : '不限' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="持有上限">
+              {{ detail.maxHoldingAmount ? '¥' + fmtMoney(detail.maxHoldingAmount) : '不限' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="最低赎回份额">{{ Number(detail.minRedeemShares ?? 1).toFixed(2) }} 份</el-descriptions-item>
+            <el-descriptions-item label="最低保留份额">{{ Number(detail.minHoldingShares ?? 0).toFixed(2) }} 份</el-descriptions-item>
+          </el-descriptions>
+
+          <div v-if="detail.feeTiers?.length" class="section-title">阶梯与惩罚性费率规则</div>
+          <el-table v-if="detail.feeTiers?.length" :data="detail.feeTiers" size="small" border>
+            <el-table-column label="类型" width="76">
+              <template #default="{ row }">{{ row.bizType === 0 ? '申购金额' : '赎回持有' }}</template>
+            </el-table-column>
+            <el-table-column label="区间" width="138">
+              <template #default="{ row }">
+                <template v-if="row.bizType === 0">
+                  {{ fenToYuan(row.thresholdMin) }} ~ {{ row.thresholdMax ? fenToYuan(row.thresholdMax) : '以上' }}
+                </template>
+                <template v-else>
+                  {{ row.thresholdMin }} ~ {{ row.thresholdMax != null ? row.thresholdMax + '天' : '以上' }}
+                </template>
+              </template>
+            </el-table-column>
+            <el-table-column label="费率" width="84" align="right">
+              <template #default="{ row }">
+                <span class="num" :style="row.isPunitive === 1 ? 'color:#dc2626;font-weight:600' : ''">
+                  {{ (Number(row.feeRate) * 100).toFixed(2) }}%
+                </span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="remark" label="说明" min-width="110" show-overflow-tooltip />
+          </el-table>
 
           <div class="section-title">基本信息</div>
           <el-descriptions :column="2" border size="small">
@@ -636,6 +792,108 @@ onMounted(() => {
       <template #footer>
         <el-button @click="navDialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="navSaving" @click="saveNav">提交</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 交易规则与阶梯费率弹窗 -->
+    <el-dialog v-model="rulesDialogVisible" :title="`交易规则与阶梯费率 · ${rulesForm.productName}`" width="760px">
+      <el-form label-width="128px" size="small">
+        <el-row :gutter="12">
+          <el-col :span="24">
+            <el-form-item label="适当性越级策略">
+              <el-radio-group v-model="rulesForm.forbidMismatch">
+                <el-radio :value="1">严格拦截（客户风险等级必须 ≥ 产品等级）</el-radio>
+                <el-radio :value="0">风险告知后放行（R1保守型仍拦截）</el-radio>
+              </el-radio-group>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="首次最低申购(元)">
+              <el-input-number v-model="rulesForm.minPurchaseYuan" :precision="2" :min="0" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="追加最低申购(元)">
+              <el-input-number v-model="rulesForm.minAddPurchaseYuan" :precision="2" :min="0" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="单笔申购上限(元)">
+              <el-input-number v-model="rulesForm.maxSinglePurchaseYuan" :precision="2" :min="0" placeholder="留空不限" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="单日累计上限(元)">
+              <el-input-number v-model="rulesForm.dailyPurchaseLimitYuan" :precision="2" :min="0" placeholder="留空不限" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="客户持有上限(元)">
+              <el-input-number v-model="rulesForm.maxHoldingYuan" :precision="2" :min="0" placeholder="留空不限" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="最低赎回份额(份)">
+              <el-input-number v-model="rulesForm.minRedeemShares" :precision="2" :min="0" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="最低保留份额(份)">
+              <el-input-number v-model="rulesForm.minHoldingShares" :precision="2" :min="0" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+
+        <el-divider content-position="left">
+          申购金额阶梯费率
+          <el-button link type="primary" size="small" @click="addPurchaseTier">+ 新增档位</el-button>
+        </el-divider>
+        <el-table :data="purchaseTiers" size="small" border>
+          <el-table-column label="下限(含,元)" width="130">
+            <template #default="{ row }"><el-input-number v-model="row.minYuan" :min="0" :controls="false" style="width: 100%" /></template>
+          </el-table-column>
+          <el-table-column label="上限(不含,元)" width="130">
+            <template #default="{ row }"><el-input-number v-model="row.maxYuan" :min="0" :controls="false" placeholder="不封顶" style="width: 100%" /></template>
+          </el-table-column>
+          <el-table-column label="费率(%)" width="100">
+            <template #default="{ row }"><el-input-number v-model="row.feeRatePct" :precision="2" :min="0" :max="20" :controls="false" style="width: 100%" /></template>
+          </el-table-column>
+          <el-table-column label="说明" min-width="160">
+            <template #default="{ row }"><el-input v-model="row.remark" placeholder="档位备注" /></template>
+          </el-table-column>
+          <el-table-column width="60" align="center">
+            <template #default="{ $index }"><el-button link type="danger" @click="purchaseTiers.splice($index, 1)">删</el-button></template>
+          </el-table-column>
+        </el-table>
+
+        <el-divider content-position="left">
+          赎回持有期阶梯与惩罚性费率（按 FIFO 持有天数）
+          <el-button link type="primary" size="small" @click="addRedeemTier">+ 新增档位</el-button>
+        </el-divider>
+        <el-table :data="redeemTiers" size="small" border>
+          <el-table-column label="下限(含,天)" width="110">
+            <template #default="{ row }"><el-input-number v-model="row.minDays" :min="0" :controls="false" style="width: 100%" /></template>
+          </el-table-column>
+          <el-table-column label="上限(不含,天)" width="110">
+            <template #default="{ row }"><el-input-number v-model="row.maxDays" :min="0" :controls="false" placeholder="不封顶" style="width: 100%" /></template>
+          </el-table-column>
+          <el-table-column label="费率(%)" width="95">
+            <template #default="{ row }"><el-input-number v-model="row.feeRatePct" :precision="2" :min="0" :max="20" :controls="false" style="width: 100%" /></template>
+          </el-table-column>
+          <el-table-column label="惩罚性" width="76" align="center">
+            <template #default="{ row }"><el-checkbox v-model="row.isPunitive" /></template>
+          </el-table-column>
+          <el-table-column label="说明" min-width="150">
+            <template #default="{ row }"><el-input v-model="row.remark" placeholder="如：持有<7天惩罚性1.50%" /></template>
+          </el-table-column>
+          <el-table-column width="60" align="center">
+            <template #default="{ $index }"><el-button link type="danger" @click="redeemTiers.splice($index, 1)">删</el-button></template>
+          </el-table-column>
+        </el-table>
+      </el-form>
+      <template #footer>
+        <el-button @click="rulesDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="rulesSaving" @click="saveRules">保存规则</el-button>
       </template>
     </el-dialog>
   </div>

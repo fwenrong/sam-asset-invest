@@ -5,6 +5,8 @@ import com.sam.invest.common.pojo.BaseDO;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
+import java.time.LocalDateTime;
+
 /**
  * 系统用户。
  */
@@ -30,4 +32,16 @@ public class SysUserDO extends BaseDO {
 
     /** 状态：0-启用 1-停用 */
     private Integer status;
+
+    /** 密码最后修改时间 */
+    private LocalDateTime passwordUpdateTime;
+
+    /** 是否必须改密：0-否 1-是 */
+    private Integer mustChangePassword;
+
+    /** 是否开启 MFA（TOTP）：0-否 1-是 */
+    private Integer mfaEnabled;
+
+    /** TOTP Base32 密钥 */
+    private String mfaSecret;
 }

@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.sam.invest.common.exception.ServiceException;
+import com.sam.invest.common.lock.DistributedLock;
 import com.sam.invest.common.pojo.PageResult;
 import com.sam.invest.common.sequence.SerialService;
 import com.sam.invest.common.util.MoneyUtil;
@@ -102,7 +103,8 @@ public class DividendServiceImpl implements DividendService {
         if (plan.getPayDate() != null) {
             plan.setPayDate(tradeCalendarService.nextOrSameTradingDay(plan.getPayDate()));
         }
-        plan.setPlanNo("FH" + serialService.nextFormatted(serialService.dateKey("FH"), 5));
+        String fhKey = serialService.dateKey("FH");
+        plan.setPlanNo(fhKey + serialService.nextFormatted(fhKey, 5));
         plan.setStatus("DRAFT");
         plan.setCreator(getUsernameOrSystem());
         plan.setUpdater(getUsernameOrSystem());
@@ -193,6 +195,8 @@ public class DividendServiceImpl implements DividendService {
      * 避免百万持有人大单事务拖死连接池与 undo log。
      */
     @Override
+    @DistributedLock(prefix = "sam:lock:dividend:pay:", key = "#planId", waitMs = 3000L, leaseMs = 60_000L,
+            message = "分红方案正在发放中，请勿重复操作")
     public void pay(Long planId) {
         DividendPlanDO plan = requiresNewTx.execute(status -> {
             DividendPlanDO p = getValidPlan(planId);

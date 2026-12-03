@@ -39,6 +39,19 @@ public interface TradeOrderMapper extends BaseMapper<TradeOrderDO> {
             + "GROUP BY apply_date")
     List<OrderDayAggRow> aggregateByDateRange(@Param("begin") LocalDate begin);
 
+    @Select("SELECT COALESCE(SUM(amount), 0) FROM trade_order "
+            + "WHERE deleted = 0 AND biz_type = 0 AND customer_id = #{customerId} "
+            + "AND product_id = #{productId} AND apply_date = #{applyDate} AND status <> 'CANCELLED'")
+    Long sumDailyPurchaseAmount(@Param("customerId") Long customerId,
+                                @Param("productId") Long productId,
+                                @Param("applyDate") LocalDate applyDate);
+
+    @Select("SELECT COALESCE(SUM(amount), 0) FROM trade_order "
+            + "WHERE deleted = 0 AND biz_type = 0 AND customer_id = #{customerId} "
+            + "AND product_id = #{productId} AND status IN ('SUBMIT', 'PAID', 'CONFIRMED')")
+    Long sumPendingPurchaseAmount(@Param("customerId") Long customerId,
+                                  @Param("productId") Long productId);
+
     /** 游标分页按状态扫描订单（避免全表加载 OOM） */
     default List<TradeOrderDO> selectByStatusAfterId(String status, Integer bizType, Long afterId, int limit) {
         LambdaQueryWrapper<TradeOrderDO> qw = new LambdaQueryWrapper<TradeOrderDO>()

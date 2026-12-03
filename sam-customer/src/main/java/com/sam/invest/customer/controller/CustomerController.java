@@ -1,12 +1,16 @@
 package com.sam.invest.customer.controller;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
+import com.sam.invest.common.operlog.OperLog;
 import com.sam.invest.common.pojo.CommonResult;
 import com.sam.invest.common.pojo.PageResult;
 import com.sam.invest.customer.controller.vo.CustomerPageReqVO;
 import com.sam.invest.customer.controller.vo.CustomerRespVO;
 import com.sam.invest.customer.controller.vo.CustomerSaveReqVO;
 import com.sam.invest.customer.controller.vo.CustomerStatusReqVO;
+import com.sam.invest.customer.controller.vo.FundAccountAdjustReqVO;
+import com.sam.invest.customer.dal.dataobject.CustomerFundTxnDO;
+import com.sam.invest.customer.service.CustomerFundAccountService;
 import com.sam.invest.customer.service.CustomerService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -30,6 +34,7 @@ import java.util.List;
 public class CustomerController {
 
     private final CustomerService customerService;
+    private final CustomerFundAccountService fundAccountService;
 
     @Operation(summary = "客户分页")
     @SaCheckPermission("customer:query")
@@ -64,6 +69,7 @@ public class CustomerController {
 
     @Operation(summary = "新建客户")
     @SaCheckPermission("customer:save")
+    @OperLog(module = "客户管理", operation = "新建客户")
     @PostMapping("/create")
     public CommonResult<Long> createCustomer(@Valid @RequestBody CustomerSaveReqVO reqVO) {
         return CommonResult.success(customerService.createCustomer(reqVO));
@@ -71,6 +77,7 @@ public class CustomerController {
 
     @Operation(summary = "更新客户")
     @SaCheckPermission("customer:save")
+    @OperLog(module = "客户管理", operation = "更新客户")
     @PutMapping("/update")
     public CommonResult<Void> updateCustomer(@Valid @RequestBody CustomerSaveReqVO reqVO) {
         customerService.updateCustomer(reqVO);
@@ -79,9 +86,39 @@ public class CustomerController {
 
     @Operation(summary = "冻结 / 解冻")
     @SaCheckPermission("customer:save")
+    @OperLog(module = "客户管理", operation = "冻结/解冻客户")
     @PutMapping("/status")
     public CommonResult<Void> updateStatus(@Valid @RequestBody CustomerStatusReqVO reqVO) {
         customerService.updateStatus(reqVO.getId(), reqVO.getStatus());
         return CommonResult.success();
+    }
+
+    @Operation(summary = "资金账户充值入账")
+    @SaCheckPermission("customer:save")
+    @OperLog(module = "客户管理", operation = "资金账户充值")
+    @PostMapping("/fund-account/recharge")
+    public CommonResult<Void> recharge(@Valid @RequestBody FundAccountAdjustReqVO reqVO) {
+        fundAccountService.recharge(reqVO.getAccountId(), reqVO.getAmount(), reqVO.getRemark());
+        return CommonResult.success();
+    }
+
+    @Operation(summary = "资金账户提现出金")
+    @SaCheckPermission("customer:save")
+    @OperLog(module = "客户管理", operation = "资金账户提现")
+    @PostMapping("/fund-account/withdraw")
+    public CommonResult<Void> withdraw(@Valid @RequestBody FundAccountAdjustReqVO reqVO) {
+        fundAccountService.withdraw(reqVO.getAccountId(), reqVO.getAmount(), reqVO.getRemark());
+        return CommonResult.success();
+    }
+
+    @Operation(summary = "客户资金流水明细分页")
+    @SaCheckPermission("customer:query")
+    @GetMapping("/fund-txn/page")
+    public CommonResult<PageResult<CustomerFundTxnDO>> getFundTxnPage(
+            @RequestParam(value = "customerId", required = false) Long customerId,
+            @RequestParam(value = "accountId", required = false) Long accountId,
+            @RequestParam(value = "pageNo", defaultValue = "1") int pageNo,
+            @RequestParam(value = "pageSize", defaultValue = "10") int pageSize) {
+        return CommonResult.success(fundAccountService.getFundTxnPage(customerId, accountId, pageNo, pageSize));
     }
 }

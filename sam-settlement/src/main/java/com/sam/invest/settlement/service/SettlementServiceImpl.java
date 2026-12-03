@@ -8,6 +8,7 @@ import com.sam.invest.common.pojo.PageResult;
 import com.sam.invest.common.sequence.SerialService;
 import com.sam.invest.customer.dal.dataobject.CustomerFundAccountDO;
 import com.sam.invest.customer.dal.mysql.CustomerFundAccountMapper;
+import com.sam.invest.customer.service.CustomerFundAccountService;
 import com.sam.invest.product.dal.dataobject.ProductDO;
 import com.sam.invest.product.service.ProductService;
 import com.sam.invest.settlement.channel.BankChannel;
@@ -61,6 +62,7 @@ public class SettlementServiceImpl implements SettlementService {
     private final SettlementBillMapper billMapper;
     private final TradeOrderService tradeOrderService;
     private final CustomerFundAccountMapper fundAccountMapper;
+    private final CustomerFundAccountService fundAccountService;
     private final ProductService productService;
     private final BankTransactionService bankTransactionService;
     private final BankChannel bankChannel;
@@ -117,8 +119,13 @@ public class SettlementServiceImpl implements SettlementService {
         if (billMapper.update(null, guard) == 0) {
             throw ErrorCodeConstants.BILL_STATUS_TRANSFER_INVALID.exception();
         }
-        // 申购订单 SUBMIT → PAID（同事务联动；失败整体回滚）
+        // 申购订单 SUBMIT → PAID（同事务联动；失败整体回滚）+ 实时实扣资金账户冻结余额
         if (bill.getSourceType() == SOURCE_ORDER && bill.getOrderId() != null) {
+            TradeOrderDO order = tradeOrderService.getValidOrder(bill.getOrderId());
+            if (order.getFundAccountId() != null) {
+                fundAccountService.deductFrozenForPurchase(
+                        order.getFundAccountId(), bill.getAmount(), order.getOrderNo(), bill.getBillNo());
+            }
             tradeOrderService.advanceStatus(bill.getOrderId(), OrderActionEnum.PAY_CONFIRM, operator, "缴款到账 " + bill.getBillNo());
         }
     }
@@ -169,9 +176,19 @@ public class SettlementServiceImpl implements SettlementService {
         if (billMapper.update(null, guard) == 0) {
             throw ErrorCodeConstants.BILL_STATUS_TRANSFER_INVALID.exception();
         }
+        Long preferredAccId = null;
         if (bill.getSourceType() == SOURCE_ORDER && bill.getOrderId() != null) {
+            TradeOrderDO order = tradeOrderService.getValidOrder(bill.getOrderId());
+            preferredAccId = order.getFundAccountId();
             tradeOrderService.advanceStatus(bill.getOrderId(), OrderActionEnum.PAYOUT_DONE, operator, "返款到账 " + bill.getBillNo());
         }
+        String bizType = bill.getSourceType() == SOURCE_DIVIDEND ? "DIVIDEND_INFLOW" : "REDEEM_INFLOW";
+        String inflowRemark = bill.getSourceType() == SOURCE_DIVIDEND
+                ? "现金分红到账 " + bill.getBillNo()
+                : "赎回返款到账 " + bill.getBillNo();
+        fundAccountService.creditInflow(
+                bill.getCustomerId(), preferredAccId, bizType, bill.getAmount(),
+                bill.getOrderNo(), bill.getBillNo(), inflowRemark);
     }
 
     @Override
@@ -183,7 +200,7 @@ public class SettlementServiceImpl implements SettlementService {
             return exists;
         }
         SettlementBillDO bill = new SettlementBillDO();
-        bill.setBillNo("FK" + serialService.nextFormatted(serialService.dateKey("FK"), 8));
+        bill.setBillNo(nextBillNo("FK"));
         bill.setBizType(BIZ_REDEEM_BILL);
         bill.setSourceType(dividendDetailId != null ? SOURCE_DIVIDEND : SOURCE_ORDER);
         bill.setOrderId(orderId);
@@ -213,7 +230,7 @@ public class SettlementServiceImpl implements SettlementService {
             return exists;
         }
         SettlementBillDO bill = new SettlementBillDO();
-        bill.setBillNo("FK" + serialService.nextFormatted(serialService.dateKey("FK"), 8));
+        bill.setBillNo(nextBillNo("FK"));
         bill.setBizType(BIZ_REDEEM_BILL);
         bill.setSourceType(SOURCE_DIVIDEND);
         bill.setDividendDetailId(dividendDetailId);
@@ -285,7 +302,7 @@ public class SettlementServiceImpl implements SettlementService {
 
     private void createPurchaseBill(TradeOrderDO order) {
         SettlementBillDO bill = new SettlementBillDO();
-        bill.setBillNo("JK" + serialService.nextFormatted(serialService.dateKey("JK"), 8));
+        bill.setBillNo(nextBillNo("JK"));
         bill.setBizType(BIZ_PURCHASE_BILL);
         bill.setSourceType(SOURCE_ORDER);
         bill.setOrderId(order.getId());
@@ -326,5 +343,10 @@ public class SettlementServiceImpl implements SettlementService {
             throw ErrorCodeConstants.BILL_NOT_EXISTS.exception();
         }
         return bill;
+    }
+
+    private String nextBillNo(String prefix) {
+        String key = serialService.dateKey(prefix);
+        return key + serialService.nextFormatted(key, 8);
     }
 }

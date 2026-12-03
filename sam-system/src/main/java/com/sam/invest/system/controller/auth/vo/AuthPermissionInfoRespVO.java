@@ -23,4 +23,15 @@ public class AuthPermissionInfoRespVO {
 
     /** 导航菜单树 */
     private List<MenuTreeRespVO> menus;
+
+    /** 安全状态：是否已启用 MFA */
+    private Boolean mfaEnabled;
+    /** 密码是否已过期或强制改密 */
+    private Boolean passwordExpired;
+    /** 密码是否临近过期 */
+    private Boolean passwordExpiringSoon;
+    /** 密码距过期剩余天数 */
+    private Long passwordExpireDaysLeft;
+    /** 是否必须修改密码 */
+    private Boolean mustChangePassword;
 }

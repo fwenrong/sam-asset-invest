@@ -38,6 +38,11 @@ const router = createRouter({
           meta: { title: '交易管理' },
         },
         {
+          path: 'aip',
+          component: () => import('@/views/aip/index.vue'),
+          meta: { title: '定投计划' },
+        },
+        {
           path: 'holding',
           component: () => import('@/views/holding/index.vue'),
           meta: { title: '持仓查询' },
@@ -81,6 +86,16 @@ const router = createRouter({
           path: 'system/calendar',
           component: () => import('@/views/system/calendar/index.vue'),
           meta: { title: '交易日历' },
+        },
+        {
+          path: 'system/oper-log',
+          component: () => import('@/views/system/oper-log/index.vue'),
+          meta: { title: '操作日志' },
+        },
+        {
+          path: 'profile',
+          component: () => import('@/views/profile/index.vue'),
+          meta: { title: '个人中心' },
         },
       ],
     },

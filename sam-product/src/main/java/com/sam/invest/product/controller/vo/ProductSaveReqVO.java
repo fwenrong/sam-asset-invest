@@ -33,6 +33,17 @@ public class ProductSaveReqVO {
     @Pattern(regexp = "R[1-5]", message = "风险等级须为 R1-R5")
     private String riskLevel;
 
+    /** 适当性越级策略：1-严格拦截 0-需确认放行 */
+    private Integer forbidMismatch;
+
+    private Long minPurchaseAmount;
+    private Long minAddPurchaseAmount;
+    private Long maxSinglePurchaseAmount;
+    private Long dailyPurchaseLimit;
+    private Long maxHoldingAmount;
+    private BigDecimal minRedeemShares;
+    private BigDecimal minHoldingShares;
+
     private String manager;
     private String custodian;
 

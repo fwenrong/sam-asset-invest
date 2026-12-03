@@ -48,6 +48,12 @@ public class TaConfirmDO extends BaseDO {
     /** 费用（分） */
     private Long fee;
 
+    /** 实际适用费率 */
+    private BigDecimal appliedFeeRate;
+
+    /** 费率适用说明 */
+    private String feeRemark;
+
     /** 状态：0-有效 1-已撤销 */
     private Integer status;
 }

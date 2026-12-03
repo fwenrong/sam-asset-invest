@@ -1,6 +1,7 @@
 package com.sam.invest.system.controller.menu;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
+import com.sam.invest.common.operlog.OperLog;
 import com.sam.invest.common.pojo.CommonResult;
 import com.sam.invest.system.controller.menu.vo.MenuSaveReqVO;
 import com.sam.invest.system.controller.menu.vo.MenuTreeRespVO;
@@ -37,6 +38,7 @@ public class SysMenuController {
 
     @Operation(summary = "创建/更新菜单")
     @SaCheckPermission("system:menu:save")
+    @OperLog(module = "系统菜单", operation = "保存菜单")
     @PostMapping("/save")
     public CommonResult<Long> saveMenu(@Valid @RequestBody MenuSaveReqVO reqVO) {
         return CommonResult.success(menuService.saveMenu(reqVO));
@@ -44,6 +46,7 @@ public class SysMenuController {
 
     @Operation(summary = "删除菜单（有子级时拒绝）")
     @SaCheckPermission("system:menu:save")
+    @OperLog(module = "系统菜单", operation = "删除菜单")
     @DeleteMapping("/delete")
     public CommonResult<Void> deleteMenu(@RequestParam("id") Long id) {
         menuService.deleteMenu(id);

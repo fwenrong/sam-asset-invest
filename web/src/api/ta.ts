@@ -40,8 +40,14 @@ export function batchConfirm() {
   return request.post('/ta/batch-confirm') as Promise<{
     confirmedPurchase: number
     confirmedRedeem: number
+    confirmedSwitch?: number
+    registeredRecovered?: number
     failed: number
   }>
+}
+
+export function confirmSwitch(switchId: string) {
+  return request.post('/ta/switch/confirm', null, { params: { switchId } }) as Promise<TaConfirm>
 }
 
 export function getConfirmPage(params: {

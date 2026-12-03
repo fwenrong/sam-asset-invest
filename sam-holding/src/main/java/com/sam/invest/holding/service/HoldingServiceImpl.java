@@ -9,20 +9,30 @@ import com.sam.invest.customer.dal.dataobject.CustomerDO;
 import com.sam.invest.customer.dal.mysql.CustomerMapper;
 import com.sam.invest.holding.controller.vo.HoldingRespVO;
 import com.sam.invest.holding.dal.dataobject.HoldingDO;
+import com.sam.invest.holding.dal.dataobject.HoldingLotDO;
+import com.sam.invest.holding.dal.mysql.HoldingLotMapper;
 import com.sam.invest.holding.dal.mysql.HoldingMapper;
 import com.sam.invest.product.dal.dataobject.ProductDO;
 import com.sam.invest.product.dal.mysql.ProductMapper;
+import com.sam.invest.product.service.FeeRateMatch;
+import com.sam.invest.product.service.ProductService;
+import com.sam.invest.trade.service.FeeCalculator;
+import com.sam.invest.trade.service.port.TradeHoldingPort;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -38,7 +48,10 @@ public class HoldingServiceImpl implements HoldingService {
     private static final int RATE_SCALE = 2;
 
     private final HoldingMapper holdingMapper;
+    private final HoldingLotMapper lotMapper;
     private final ProductMapper productMapper;
+    private final ProductService productService;
+    private final FeeCalculator feeCalculator;
     private final CustomerMapper customerMapper;
 
     @Override
@@ -56,6 +69,7 @@ public class HoldingServiceImpl implements HoldingService {
         fresh.setProductCode(product.getProductCode());
         fresh.setProductName(product.getName());
         fresh.setShares(BigDecimal.ZERO);
+        fresh.setFrozenShares(BigDecimal.ZERO);
         fresh.setCostAmount(0L);
         fresh.setCreator(getUsernameOrSystem());
         fresh.setUpdater(getUsernameOrSystem());
@@ -70,22 +84,155 @@ public class HoldingServiceImpl implements HoldingService {
 
     @Override
     public void applyDelta(HoldingDO locked, BigDecimal deltaShares, Long deltaCost) {
+        applyDeltaAndUnfreeze(locked, deltaShares, deltaCost, BigDecimal.ZERO);
+    }
+
+    @Override
+    public void applyDeltaAndUnfreeze(HoldingDO locked, BigDecimal deltaShares, Long deltaCost, BigDecimal unfreezeShares) {
         BigDecimal newShares = locked.getShares().add(deltaShares);
         if (newShares.compareTo(BigDecimal.ZERO) < 0) {
             throw new IllegalStateException(
                     "持仓份额不足: customerId=" + locked.getCustomerId() + ", productId=" + locked.getProductId());
         }
+        BigDecimal curFrozen = locked.getFrozenShares() == null ? BigDecimal.ZERO : locked.getFrozenShares();
+        BigDecimal release = unfreezeShares == null || unfreezeShares.compareTo(BigDecimal.ZERO) <= 0
+                ? BigDecimal.ZERO : curFrozen.min(unfreezeShares);
+        BigDecimal newFrozen = curFrozen.subtract(release).max(BigDecimal.ZERO);
         long newCost = locked.getCostAmount() + deltaCost;
         String operator = getUsernameOrSystem();
         // 定向列更新，禁止整实体回写
         holdingMapper.update(null, new LambdaUpdateWrapper<HoldingDO>()
                 .eq(HoldingDO::getId, locked.getId())
                 .set(HoldingDO::getShares, newShares)
+                .set(HoldingDO::getFrozenShares, newFrozen)
                 .set(HoldingDO::getCostAmount, newCost)
                 .set(HoldingDO::getUpdater, operator));
         locked.setShares(newShares);
+        locked.setFrozenShares(newFrozen);
         locked.setCostAmount(newCost);
         locked.setUpdater(operator);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void addLot(Long customerId, Long productId, String confirmNo, LocalDate bizDate, BigDecimal shares) {
+        if (shares == null || shares.compareTo(BigDecimal.ZERO) <= 0) {
+            return;
+        }
+        HoldingLotDO lot = new HoldingLotDO();
+        lot.setCustomerId(customerId);
+        lot.setProductId(productId);
+        lot.setConfirmNo(confirmNo);
+        lot.setBizDate(bizDate != null ? bizDate : LocalDate.now());
+        lot.setInitialShares(shares);
+        lot.setRemainingShares(shares);
+        lotMapper.insert(lot);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public TradeHoldingPort.RedeemFeeEstimate calcOrConsumeRedeemLots(ProductDO product, Long customerId,
+                                                                        Long amountFen, BigDecimal redeemShares,
+                                                                        LocalDate refDate, boolean commitDeduction) {
+        if (amountFen == null || amountFen <= 0 || redeemShares == null || redeemShares.compareTo(BigDecimal.ZERO) <= 0) {
+            BigDecimal baseRate = product.getFeeRedeem() == null ? BigDecimal.ZERO : product.getFeeRedeem();
+            FeeCalculator.RedeemBreakdown rb = feeCalculator.calcRedeem(amountFen == null ? 0L : amountFen, baseRate);
+            return new TradeHoldingPort.RedeemFeeEstimate(baseRate, rb.fee(), rb.payout(), false, "产品默认赎回费率");
+        }
+        LocalDate effectiveRef = refDate != null ? refDate : LocalDate.now();
+        List<HoldingLotDO> lots = lotMapper.selectPositiveLotsFifo(customerId, product.getId());
+        long fallbackDays = resolveFallbackHoldingDays(customerId, product.getId(), effectiveRef);
+        if (lots.isEmpty()) {
+            FeeRateMatch match = productService.resolveRedeemFeeRate(product, fallbackDays);
+            FeeCalculator.RedeemBreakdown rb = feeCalculator.calcRedeem(amountFen, match.rate());
+            return new TradeHoldingPort.RedeemFeeEstimate(match.rate(), rb.fee(), rb.payout(), match.punitive(), match.remark());
+        }
+
+        BigDecimal remainingToTake = redeemShares;
+        long allocatedAmountFen = 0L;
+        Set<BigDecimal> ratesSeen = new LinkedHashSet<>();
+        Set<String> remarksSeen = new LinkedHashSet<>();
+        boolean anyPunitive = false;
+        long totalFeeFen = 0L;
+        FeeRateMatch firstMatch = null;
+        String operator = getUsernameOrSystem();
+
+        for (HoldingLotDO lot : lots) {
+            if (remainingToTake.compareTo(BigDecimal.ZERO) <= 0) {
+                break;
+            }
+            BigDecimal lotAvail = lot.getRemainingShares();
+            if (lotAvail == null || lotAvail.compareTo(BigDecimal.ZERO) <= 0) {
+                continue;
+            }
+            BigDecimal take = lotAvail.min(remainingToTake);
+            long holdingDays = Math.max(0L, ChronoUnit.DAYS.between(lot.getBizDate(), effectiveRef));
+            FeeRateMatch match = productService.resolveRedeemFeeRate(product, holdingDays);
+            if (firstMatch == null) {
+                firstMatch = match;
+            }
+            ratesSeen.add(match.rate());
+            remarksSeen.add(match.remark());
+            if (match.punitive()) {
+                anyPunitive = true;
+            }
+
+            BigDecimal nextRemaining = remainingToTake.subtract(take);
+            long segAmountFen = nextRemaining.compareTo(BigDecimal.ZERO) <= 0
+                    ? Math.max(0L, amountFen - allocatedAmountFen)
+                    : Math.min(amountFen - allocatedAmountFen,
+                            MoneyUtil.toFen(MoneyUtil.toYuan(amountFen).multiply(take).divide(redeemShares, 2, RoundingMode.HALF_UP)));
+            allocatedAmountFen += segAmountFen;
+            totalFeeFen += feeCalculator.calcRedeem(segAmountFen, match.rate()).fee();
+
+            if (commitDeduction) {
+                BigDecimal left = lotAvail.subtract(take);
+                lotMapper.update(null, new LambdaUpdateWrapper<HoldingLotDO>()
+                        .eq(HoldingLotDO::getId, lot.getId())
+                        .set(HoldingLotDO::getRemainingShares, left)
+                        .set(HoldingLotDO::getUpdater, operator));
+            }
+            remainingToTake = nextRemaining;
+        }
+
+        if (remainingToTake.compareTo(BigDecimal.ZERO) > 0) {
+            FeeRateMatch fallback = productService.resolveRedeemFeeRate(product, fallbackDays);
+            if (firstMatch == null) {
+                firstMatch = fallback;
+            }
+            ratesSeen.add(fallback.rate());
+            remarksSeen.add(fallback.remark());
+            if (fallback.punitive()) {
+                anyPunitive = true;
+            }
+            long segAmountFen = Math.max(0L, amountFen - allocatedAmountFen);
+            totalFeeFen += feeCalculator.calcRedeem(segAmountFen, fallback.rate()).fee();
+        }
+
+        if (ratesSeen.size() == 1 && firstMatch != null) {
+            FeeCalculator.RedeemBreakdown exact = feeCalculator.calcRedeem(amountFen, firstMatch.rate());
+            return new TradeHoldingPort.RedeemFeeEstimate(
+                    firstMatch.rate(), exact.fee(), exact.payout(), anyPunitive, firstMatch.remark());
+        }
+        totalFeeFen = Math.min(amountFen, totalFeeFen);
+        long payoutFen = amountFen - totalFeeFen;
+        BigDecimal effectiveRate = BigDecimal.valueOf(totalFeeFen)
+                .divide(BigDecimal.valueOf(amountFen), 4, RoundingMode.HALF_UP);
+        String combinedRemark = (anyPunitive ? "含惩罚性赎回费·" : "多批次FIFO组合费率·")
+                + String.join(" / ", remarksSeen);
+        if (combinedRemark.length() > 115) {
+            combinedRemark = combinedRemark.substring(0, 115);
+        }
+        return new TradeHoldingPort.RedeemFeeEstimate(effectiveRate, totalFeeFen, payoutFen, anyPunitive, combinedRemark);
+    }
+
+    /** 历史持仓无明细批次或批次回溯不足时，优先按持仓建仓日估算持有自然日，避免老份额误触短期惩罚费率 */
+    private long resolveFallbackHoldingDays(Long customerId, Long productId, LocalDate effectiveRef) {
+        HoldingDO holding = holdingMapper.selectByCustomerAndProduct(customerId, productId);
+        if (holding != null && holding.getCreateTime() != null) {
+            return Math.max(0L, ChronoUnit.DAYS.between(holding.getCreateTime().toLocalDate(), effectiveRef));
+        }
+        return 0L;
     }
 
     @Override
@@ -158,7 +305,11 @@ public class HoldingServiceImpl implements HoldingService {
             vo.setProductId(holding.getProductId());
             vo.setProductCode(holding.getProductCode());
             vo.setProductName(holding.getProductName());
-            vo.setShares(holding.getShares());
+            BigDecimal totalShares = holding.getShares() == null ? BigDecimal.ZERO : holding.getShares();
+            BigDecimal frozenShares = holding.getFrozenShares() == null ? BigDecimal.ZERO : holding.getFrozenShares();
+            vo.setShares(totalShares);
+            vo.setFrozenShares(frozenShares);
+            vo.setAvailableShares(totalShares.subtract(frozenShares).max(BigDecimal.ZERO));
             vo.setCostAmount(holding.getCostAmount());
             ProductDO product = products.get(holding.getProductId());
             BigDecimal nav = product != null ? product.getNav() : BigDecimal.ZERO;

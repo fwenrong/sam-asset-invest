@@ -43,9 +43,26 @@ onMounted(load)
         <el-table-column prop="customerName" label="客户" min-width="96" show-overflow-tooltip />
         <el-table-column prop="productCode" label="代码" width="68" />
         <el-table-column prop="productName" label="产品" min-width="116" show-overflow-tooltip />
-        <el-table-column label="持仓份额" width="98" align="right">
+        <el-table-column label="总份额" width="98" align="right">
           <template #default="{ row }">
             <span class="num">{{ fmt((row as HoldingRow).shares) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="在途冻结" width="92" align="right">
+          <template #default="{ row }">
+            <span
+              class="num"
+              :style="Number((row as HoldingRow).frozenShares || 0) > 0 ? 'color: #d97706; font-weight: 600' : 'color: var(--text-3)'"
+            >
+              {{ fmt((row as HoldingRow).frozenShares || 0) }}
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column label="可用份额" width="98" align="right">
+          <template #default="{ row }">
+            <span class="num" style="font-weight: 600">
+              {{ fmt((row as HoldingRow).availableShares ?? (row as HoldingRow).shares) }}
+            </span>
           </template>
         </el-table-column>
         <el-table-column label="最新净值" width="80" align="right">

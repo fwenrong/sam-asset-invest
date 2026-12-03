@@ -8,6 +8,8 @@ export interface HoldingRow {
   productCode: string
   productName: string
   shares: string
+  frozenShares?: string
+  availableShares?: string
   /** 持仓成本（分） */
   costAmount: string
   nav?: string

@@ -7,16 +7,21 @@ import {
   createCustomer,
   getCustomerDetail,
   getCustomerPage,
+  getFundTxnPage,
+  rechargeFundAccount,
   updateCustomer,
   updateCustomerStatus,
+  withdrawFundAccount,
   type CustomerRow,
   type CustomerSave,
+  type FundAccount,
+  type FundTxnRow,
 } from '@/api/customer'
 import { getHoldingsByCustomer, type HoldingRow } from '@/api/holding'
 import { getOrderPage, type OrderRow } from '@/api/trade'
 import { fetchDictOptions, type DictDataRow } from '@/api/system'
 import BankSelect from '@/components/BankSelect.vue'
-import { fenToYuan } from '@/utils/money'
+import { fenToYuan, yuanToFen } from '@/utils/money'
 
 const userStore = useUserStore()
 const route = useRoute()
@@ -88,20 +93,52 @@ const detailLoading = ref(false)
 const detail = ref<CustomerRow | null>(null)
 const holdings = ref<HoldingRow[]>([])
 const recentOrders = ref<OrderRow[]>([])
+const fundTxns = ref<FundTxnRow[]>([])
+
+const FUND_BIZ_LABELS: Record<string, string> = {
+  PURCHASE_FREEZE: '申购冻结',
+  PURCHASE_UNFREEZE: '撤单解冻',
+  PURCHASE_DEDUCT: '缴款实扣',
+  REDEEM_INFLOW: '赎回入账',
+  DIVIDEND_INFLOW: '分红入账',
+  RECHARGE: '充值入账',
+  WITHDRAW: '提现出金',
+}
 
 async function openDetail(row: CustomerRow) {
   drawerVisible.value = true
   detailLoading.value = true
   try {
     detail.value = await getCustomerDetail(row.id)
-    const [h, o] = await Promise.all([
+    const [h, o, tx] = await Promise.all([
       getHoldingsByCustomer(row.id),
       getOrderPage({ pageNo: 1, pageSize: 5, customerId: row.id }),
+      getFundTxnPage({ pageNo: 1, pageSize: 10, customerId: row.id }),
     ])
     holdings.value = h
     recentOrders.value = o.list
+    fundTxns.value = tx.list
   } finally {
     detailLoading.value = false
+  }
+}
+
+async function onFundAdjust(acc: FundAccount, mode: 'recharge' | 'withdraw') {
+  const title = mode === 'recharge' ? `资金账户充值 · ${acc.accountNo}` : `资金账户提现 · ${acc.accountNo}`
+  const { value } = await ElMessageBox.prompt('请输入金额（元）', title, {
+    inputPlaceholder: '如：10000.00',
+    inputValidator: (v: string) => (Number(v) > 0 && Number.isFinite(Number(v))) || '请输入大于 0 的有效金额',
+  })
+  const fen = yuanToFen(Number(value))
+  if (mode === 'recharge') {
+    await rechargeFundAccount({ accountId: acc.id, amount: fen })
+    ElMessage.success('充值入账成功')
+  } else {
+    await withdrawFundAccount({ accountId: acc.id, amount: fen })
+    ElMessage.success('提现出金成功')
+  }
+  if (detail.value) {
+    await openDetail(detail.value)
   }
 }
 
@@ -118,6 +155,8 @@ const form = reactive<CustomerSave>({
   mobile: '',
   email: '',
   riskLevel: 'R2',
+  riskExpireDate: '',
+  professionalInvestor: 0,
   remark: '',
   bankAccount: { bankName: '', bankNo: '', bankAccountNo: '', bankAccountName: '' },
 })
@@ -138,6 +177,8 @@ function openCreate() {
     mobile: '',
     email: '',
     riskLevel: 'R2',
+    riskExpireDate: '',
+    professionalInvestor: 0,
     remark: '',
     bankAccount: { bankName: '', bankNo: '', bankAccountNo: '', bankAccountName: '' },
   })
@@ -155,6 +196,8 @@ function openEdit(row: CustomerRow) {
     mobile: row.mobile,
     email: row.email,
     riskLevel: row.riskLevel,
+    riskExpireDate: row.riskExpireDate || '',
+    professionalInvestor: row.professionalInvestor ?? 0,
     remark: row.remark,
     bankAccount: { bankName: '', bankNo: '', bankAccountNo: '', bankAccountName: '' },
   })
@@ -241,9 +284,11 @@ onMounted(() => {
         </el-table-column>
         <el-table-column prop="certNo" label="证件号码" width="190" show-overflow-tooltip />
         <el-table-column prop="mobile" label="手机号" width="130" />
-        <el-table-column label="风险等级" width="90" align="center">
+        <el-table-column label="风险等级" width="135" align="center">
           <template #default="{ row }">
             <span class="risk">{{ row.riskLevel }}</span>
+            <el-tag v-if="row.riskExpired" type="danger" size="small" style="margin-left: 4px">测评过期</el-tag>
+            <el-tag v-else-if="row.professionalInvestor === 1" type="success" size="small" style="margin-left: 4px">专业</el-tag>
           </template>
         </el-table-column>
         <el-table-column label="状态" width="90">
@@ -308,35 +353,62 @@ onMounted(() => {
             <el-descriptions-item label="证件号码">{{ detail.certNo }}</el-descriptions-item>
             <el-descriptions-item label="手机号">{{ detail.mobile || '—' }}</el-descriptions-item>
             <el-descriptions-item label="邮箱">{{ detail.email || '—' }}</el-descriptions-item>
+            <el-descriptions-item label="测评有效期">
+              <span :style="detail.riskExpired ? 'color:#dc2626;font-weight:600' : ''">
+                {{ detail.riskExpireDate || '未设置' }}{{ detail.riskExpired ? '（已过期）' : '' }}
+              </span>
+            </el-descriptions-item>
+            <el-descriptions-item label="投资者类别">
+              {{ detail.professionalInvestor === 1 ? '专业投资者' : '普通投资者' }}
+            </el-descriptions-item>
           </el-descriptions>
 
           <div class="section-title">资金账户（{{ detail.fundAccounts?.length || 0 }}）</div>
           <el-table :data="detail.fundAccounts || []" size="small" border>
-            <el-table-column prop="accountNo" label="账户编号" width="120" />
-            <el-table-column prop="bankName" label="开户行" min-width="120" />
-            <el-table-column prop="bankAccountNo" label="银行账号" width="150" show-overflow-tooltip />
-            <el-table-column label="余额" width="120" align="right">
+            <el-table-column prop="accountNo" label="账户编号" width="135" />
+            <el-table-column prop="bankName" label="开户行" min-width="110" show-overflow-tooltip />
+            <el-table-column label="可用/冻结/总余额(元)" min-width="180" align="right">
               <template #default="{ row }">
-                <span class="num">{{ fenToYuan(row.balance) }}</span>
+                <div class="num" style="font-weight: 600">{{ fenToYuan(row.availableBalance ?? row.balance) }}</div>
+                <div class="num" style="font-size: 11px; color: var(--text-3)">
+                  总 {{ fenToYuan(row.balance) }} / 冻 {{ fenToYuan(row.frozenBalance || 0) }}
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="96" align="center">
+              <template #default="{ row }">
+                <el-button
+                  v-if="userStore.hasPerm('customer:save') && row.status === 0"
+                  link type="primary" size="small"
+                  @click="onFundAdjust(row as FundAccount, 'recharge')"
+                >充值</el-button>
+                <el-button
+                  v-if="userStore.hasPerm('customer:save') && row.status === 0"
+                  link type="warning" size="small"
+                  @click="onFundAdjust(row as FundAccount, 'withdraw')"
+                >提现</el-button>
               </template>
             </el-table-column>
           </el-table>
 
           <div class="section-title">持仓（{{ holdings.length }}）</div>
           <el-table v-if="holdings.length" :data="holdings" size="small" border>
-            <el-table-column prop="productCode" label="代码" width="70" />
-            <el-table-column prop="productName" label="产品" min-width="140" show-overflow-tooltip />
-            <el-table-column label="份额" width="90" align="right">
+            <el-table-column prop="productCode" label="代码" width="68" />
+            <el-table-column prop="productName" label="产品" min-width="120" show-overflow-tooltip />
+            <el-table-column label="可用/在途冻结" width="120" align="right">
               <template #default="{ row }">
-                <span class="num">{{ Number(row.shares).toFixed(2) }}</span>
+                <div class="num">{{ Number(row.availableShares ?? row.shares).toFixed(2) }}</div>
+                <div v-if="Number(row.frozenShares || 0) > 0" class="num" style="font-size: 11px; color: #d97706">
+                  冻 {{ Number(row.frozenShares).toFixed(2) }}
+                </div>
               </template>
             </el-table-column>
-            <el-table-column label="市值" width="110" align="right">
+            <el-table-column label="市值" width="100" align="right">
               <template #default="{ row }">
                 <span class="num">{{ fenToYuan(row.marketValue) }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="浮盈" width="90" align="right">
+            <el-table-column label="浮盈" width="85" align="right">
               <template #default="{ row }">
                 <span class="num" :class="Number(row.profit) >= 0 ? 'up' : 'down'">
                   {{ Number(row.profit) >= 0 ? '+' : '' }}{{ fenToYuan(row.profit) }}
@@ -345,6 +417,23 @@ onMounted(() => {
             </el-table-column>
           </el-table>
           <el-empty v-else description="暂无持仓" :image-size="48" />
+
+          <div class="section-title">资金流水（{{ fundTxns.length }}）</div>
+          <el-table v-if="fundTxns.length" :data="fundTxns" size="small" border>
+            <el-table-column label="类型" width="84">
+              <template #default="{ row }">{{ FUND_BIZ_LABELS[row.bizType] || row.bizType }}</template>
+            </el-table-column>
+            <el-table-column label="发生额" width="98" align="right">
+              <template #default="{ row }"><span class="num">{{ fenToYuan(row.amount) }}</span></template>
+            </el-table-column>
+            <el-table-column label="变动后可用" width="102" align="right">
+              <template #default="{ row }">
+                <span class="num">{{ fenToYuan(Number(row.afterBalance) - Number(row.afterFrozen)) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="remark" label="摘要" min-width="110" show-overflow-tooltip />
+          </el-table>
+          <el-empty v-else description="暂无资金流水" :image-size="40" />
 
           <div class="section-title">近期交易（{{ recentOrders.length }}）</div>
           <el-table v-if="recentOrders.length" :data="recentOrders" size="small" border>
@@ -398,6 +487,22 @@ onMounted(() => {
           <el-select v-model="form.riskLevel" style="width: 120px">
             <el-option v-for="o in dictRiskOptions" :key="o.value" :label="o.label" :value="o.value" />
           </el-select>
+        </el-form-item>
+        <el-form-item label="测评有效期">
+          <el-date-picker
+            v-model="form.riskExpireDate"
+            type="date"
+            value-format="YYYY-MM-DD"
+            placeholder="默认创建起1年有效"
+            clearable
+            style="width: 180px"
+          />
+        </el-form-item>
+        <el-form-item label="投资者类别">
+          <el-radio-group v-model="form.professionalInvestor">
+            <el-radio :value="0">普通投资者</el-radio>
+            <el-radio :value="1">专业投资者</el-radio>
+          </el-radio-group>
         </el-form-item>
         <el-divider content-position="left">资金账户</el-divider>
         <el-form-item label="开户行">

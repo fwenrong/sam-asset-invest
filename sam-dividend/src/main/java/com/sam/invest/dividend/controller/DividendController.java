@@ -1,6 +1,7 @@
 package com.sam.invest.dividend.controller;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
+import com.sam.invest.common.operlog.OperLog;
 import com.sam.invest.common.pojo.CommonResult;
 import com.sam.invest.common.pojo.PageResult;
 import com.sam.invest.dividend.dal.dataobject.DividendDetailDO;
@@ -47,6 +48,7 @@ public class DividendController {
 
     @Operation(summary = "新建方案（预案）")
     @SaCheckPermission("dividend:save")
+    @OperLog(module = "分红管理", operation = "新建分红方案")
     @PostMapping("/plan/create")
     public CommonResult<DividendPlanDO> createPlan(@RequestBody DividendPlanDO plan) {
         return CommonResult.success(dividendService.createPlan(plan));
@@ -54,6 +56,7 @@ public class DividendController {
 
     @Operation(summary = "公告")
     @SaCheckPermission("dividend:save")
+    @OperLog(module = "分红管理", operation = "公告分红方案")
     @PostMapping("/plan/announce")
     public CommonResult<Void> announce(@RequestParam("planId") Long planId) {
         dividendService.announce(planId);
@@ -62,6 +65,7 @@ public class DividendController {
 
     @Operation(summary = "生成明细")
     @SaCheckPermission("dividend:save")
+    @OperLog(module = "分红管理", operation = "生成分红明细")
     @PostMapping("/plan/generate")
     public CommonResult<Void> generateDetails(@RequestParam("planId") Long planId) {
         dividendService.generateDetails(planId);
@@ -70,6 +74,7 @@ public class DividendController {
 
     @Operation(summary = "发放（现金生成返款单 / 再投份额登记）")
     @SaCheckPermission("dividend:pay")
+    @OperLog(module = "分红管理", operation = "发放分红")
     @PostMapping("/plan/pay")
     public CommonResult<Void> pay(@RequestParam("planId") Long planId) {
         dividendService.pay(planId);

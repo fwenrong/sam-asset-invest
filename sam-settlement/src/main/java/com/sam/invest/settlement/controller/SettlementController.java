@@ -1,6 +1,7 @@
 package com.sam.invest.settlement.controller;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
+import com.sam.invest.common.operlog.OperLog;
 import com.sam.invest.common.pojo.CommonResult;
 import com.sam.invest.common.pojo.PageResult;
 import com.sam.invest.settlement.dal.dataobject.SettlementBillDO;
@@ -54,6 +55,7 @@ public class SettlementController {
 
     @Operation(summary = "缴款到账确认（联动申购订单 → 已缴款）")
     @SaCheckPermission("settle:confirm")
+    @OperLog(module = "资金清算", operation = "缴款到账确认")
     @PostMapping("/purchase/confirm-arrival")
     public CommonResult<Void> confirmArrival(@RequestParam("billId") Long billId) {
         settlementService.confirmArrival(billId);
@@ -62,6 +64,7 @@ public class SettlementController {
 
     @Operation(summary = "返款执行划款")
     @SaCheckPermission("settle:confirm")
+    @OperLog(module = "资金清算", operation = "返款执行划款")
     @PostMapping("/redeem/transfer")
     public CommonResult<Void> executeTransfer(@RequestParam("billId") Long billId) {
         settlementService.executeTransfer(billId);
@@ -70,6 +73,7 @@ public class SettlementController {
 
     @Operation(summary = "返款到账确认（联动赎回订单 → 已完成）")
     @SaCheckPermission("settle:confirm")
+    @OperLog(module = "资金清算", operation = "返款到账确认")
     @PostMapping("/redeem/confirm-arrival")
     public CommonResult<Void> confirmPayoutArrival(@RequestParam("billId") Long billId) {
         settlementService.confirmPayoutArrival(billId);

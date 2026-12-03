@@ -25,12 +25,18 @@ public class TradeOrderDO extends BaseDO {
     /** 业务类型：0-申购 1-赎回 */
     private Integer bizType;
 
+    /** 赎回模式：0-按金额 1-按份额 2-一键全额清仓 */
+    private Integer redeemMode;
+
     private Long customerId;
     private String customerName;
 
     private Long productId;
     private String productCode;
     private String productName;
+
+    /** 联动客户资金账户 ID */
+    private Long fundAccountId;
 
     /** 申请日（T 日） */
     private LocalDate applyDate;
@@ -44,11 +50,20 @@ public class TradeOrderDO extends BaseDO {
     /** 份额（申购确认后回填；赎回为按金额折算，确认时回填） */
     private BigDecimal shares;
 
+    /** 赎回下单时冻结的在途份额 */
+    private BigDecimal frozenShares;
+
     /** 适用净值（确认时回填） */
     private BigDecimal nav;
 
     /** 费用（确认时计算，分） */
     private Long fee;
+
+    /** 实际适用费率 */
+    private BigDecimal appliedFeeRate;
+
+    /** 费率适用说明 */
+    private String feeRemark;
 
     /** 状态：见 {@link com.sam.invest.trade.enums.OrderStatusEnum} */
     private String status;

@@ -4,6 +4,7 @@ import com.sam.invest.common.pojo.PageResult;
 import com.sam.invest.trade.controller.vo.OrderCancelReqVO;
 import com.sam.invest.trade.controller.vo.OrderCreateReqVO;
 import com.sam.invest.trade.controller.vo.OrderPageReqVO;
+import com.sam.invest.trade.controller.vo.OrderPreviewRespVO;
 import com.sam.invest.trade.controller.vo.OrderRespVO;
 import com.sam.invest.trade.dal.dataobject.TradeOrderDO;
 import com.sam.invest.trade.enums.OrderActionEnum;
@@ -17,6 +18,9 @@ import java.util.List;
 public interface TradeOrderService {
 
     OrderRespVO createOrder(OrderCreateReqVO reqVO);
+
+    /** 下单前实时试算与风控预检（适当性 / 限额 / 资金与份额 / 阶梯与惩罚费率） */
+    OrderPreviewRespVO previewOrder(OrderCreateReqVO reqVO);
 
     void cancelOrder(OrderCancelReqVO reqVO);
 
@@ -40,8 +44,9 @@ public interface TradeOrderService {
     /** 按状态游标扫描订单（id > afterId，上限 limit），供千万级批处理分块拉取 */
     List<TradeOrderDO> findOrdersByStatusAfterId(OrderStatusEnum status, Integer bizType, Long afterId, int limit);
 
-    /** TA 确认后回填确认信息（份额/净值 BigDecimal，费用分 Long），仅限 CONFIRMED 之后状态 */
-    void updateConfirmInfo(Long orderId, java.math.BigDecimal shares, java.math.BigDecimal nav, java.lang.Long fee);
+    /** TA 确认后回填确认信息（份额/净值/费用/适用费率与说明），仅限 CONFIRMED 之后状态 */
+    void updateConfirmInfo(Long orderId, java.math.BigDecimal shares, java.math.BigDecimal nav,
+                           java.lang.Long fee, java.math.BigDecimal appliedFeeRate, String feeRemark);
 
     /** 赎回确认后按净额更新订单金额（返款额 = 金额 - 费用，分） */
     void updateOrderAmount(Long orderId, java.lang.Long amount);

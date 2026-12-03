@@ -19,6 +19,8 @@ public class SaTokenConfig implements WebMvcConfigurer {
                 .addPathPatterns("/**")
                 .excludePathPatterns(
                         "/auth/login",
+                        "/auth/captcha",
+                        "/auth/mfa/verify",
                         "/actuator/**",
                         "/v3/api-docs/**",
                         "/swagger-ui/**",

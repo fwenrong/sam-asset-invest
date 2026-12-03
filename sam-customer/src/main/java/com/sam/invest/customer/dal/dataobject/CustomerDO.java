@@ -5,6 +5,9 @@ import com.sam.invest.common.pojo.BaseDO;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+
 /**
  * 客户（个人 / 机构）。
  */
@@ -34,6 +37,15 @@ public class CustomerDO extends BaseDO {
 
     /** 风险等级：R1-R5 */
     private String riskLevel;
+
+    /** 风险测评有效期 */
+    private LocalDate riskExpireDate;
+
+    /** 最近风险测评时间 */
+    private LocalDateTime riskAssessTime;
+
+    /** 投资者类别：0-普通投资者 1-专业投资者 */
+    private Integer professionalInvestor;
 
     /** 状态：0-正常 1-冻结 */
     private Integer status;

@@ -58,7 +58,9 @@ public class SerialService {
     private int resolveSegmentSize(String key) {
         if (key.startsWith("SG") || key.startsWith("SH")
                 || key.startsWith("JK") || key.startsWith("FK")
-                || key.startsWith("TA") || key.startsWith("MOCK")) {
+                || key.startsWith("TA") || key.startsWith("FT")
+                || key.startsWith("ZH") || key.startsWith("DT")
+                || key.startsWith("MOCK")) {
             return HIGH_VOLUME_SEGMENT_SIZE;
         }
         return DEFAULT_SEGMENT_SIZE;

@@ -1,5 +1,6 @@
 package com.sam.invest.system.service.bank;
 
+import com.sam.invest.common.lock.DistributedLockService;
 import com.sam.invest.system.service.BankBranchService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -20,16 +21,19 @@ import org.springframework.stereotype.Component;
 public class BankSyncJob implements ApplicationRunner {
 
     private final BankBranchService bankBranchService;
+    private final DistributedLockService lockService;
 
     @Scheduled(cron = "0 0 2 * * ?")
     public void syncDaily() {
-        try {
-            String result = bankBranchService.syncFromUrl("url");
-            log.info("[syncDaily] 联行号每日同步完成: {}", result);
-        } catch (Exception ex) {
-            // 同步失败不影响既有数据，次日重试；可由管理员手工导入兜底
-            log.error("[syncDaily] 联行号每日同步失败", ex);
-        }
+        lockService.tryRunWithLock("sam:lock:job:bank-sync", 180_000L, () -> {
+            try {
+                String result = bankBranchService.syncFromUrl("url");
+                log.info("[syncDaily] 联行号每日同步完成: {}", result);
+            } catch (Exception ex) {
+                // 同步失败不影响既有数据，次日重试；可由管理员手工导入兜底
+                log.error("[syncDaily] 联行号每日同步失败", ex);
+            }
+        });
     }
 
     @Override

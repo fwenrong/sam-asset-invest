@@ -18,6 +18,10 @@ public class HoldingRespVO {
     private String productName;
 
     private BigDecimal shares;
+    /** 在途冻结份额（待确认赎回占用） */
+    private BigDecimal frozenShares;
+    /** 可用份额 = shares - frozenShares */
+    private BigDecimal availableShares;
     /** 持仓成本（分） */
     private Long costAmount;
 

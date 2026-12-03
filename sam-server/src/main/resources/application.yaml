@@ -22,6 +22,20 @@ spring:
       maximum-pool-size: 50
       connection-timeout: 15000
       leak-detection-threshold: 10000
+  data:
+    redis:
+      # 生产环境由环境变量覆盖（SAM_REDIS_HOST / SAM_REDIS_PORT / SAM_REDIS_DATABASE / SAM_REDIS_PASSWORD），勿硬编码真实凭据
+      host: ${SAM_REDIS_HOST:127.0.0.1}
+      port: ${SAM_REDIS_PORT:6379}
+      database: ${SAM_REDIS_DATABASE:4}
+      password: ${SAM_REDIS_PASSWORD:}
+      timeout: 5s
+      lettuce:
+        pool:
+          max-active: 32
+          max-idle: 16
+          min-idle: 4
+          max-wait: 2000ms
   flyway:
     enabled: true
     locations: classpath:db/migration
@@ -66,6 +80,22 @@ sam:
       base-url: https://api.ashareapi.com/v1/trade-calendar
       read-timeout-seconds: 30
       cron: "0 0 3 5-10 12 ?"
+  # 安全策略（密码复杂度/有效期、失败锁定、图片验证码）
+  security:
+    password:
+      min-length: 8
+      require-upper: true
+      require-lower: true
+      require-digit: true
+      require-special: true
+      max-age-days: 90
+      warn-before-days: 15
+    login:
+      max-fail-count: 5
+      lock-minutes: 15
+      # local 模式下允许首试无验证码（前端页面仍始终展示并提交验证码；失败 1 次后接口强制必填）
+      captcha-fail-threshold: 1
+      captcha-ttl-seconds: 120
 
 springdoc:
   swagger-ui:
@@ -103,6 +133,12 @@ spring:
       on-profile: prod
   flyway:
     clean-disabled: true
+
+sam:
+  security:
+    login:
+      # 生产环境强制每次登录校验图片验证码
+      captcha-fail-threshold: 0
 
 springdoc:
   swagger-ui:

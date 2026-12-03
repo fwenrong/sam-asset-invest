@@ -7,6 +7,8 @@ import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 
+import java.math.BigDecimal;
+
 @Data
 public class OrderCreateReqVO {
 
@@ -15,16 +17,23 @@ public class OrderCreateReqVO {
     @Min(0) @Max(1)
     private Integer bizType;
 
+    /** 赎回模式：0-按金额 1-按份额 2-全额清仓（仅 bizType=1 生效） */
+    @Min(0) @Max(2)
+    private Integer redeemMode;
+
     @NotNull(message = "客户不能为空")
     private Long customerId;
 
     @NotNull(message = "产品不能为空")
     private Long productId;
 
-    /** 申购金额 / 赎回金额（单位：分，前端由元 ×100 转换），MVP 按金额申赎 */
-    @NotNull(message = "交易金额不能为空")
+    /** 申购金额 / 按金额赎回金额（分；按份额/全额清仓赎回时可空） */
     @Positive(message = "交易金额必须大于 0")
     private Long amount;
+
+    /** 赎回份额（当 bizType=1 且 redeemMode=1 时必填） */
+    @Positive(message = "赎回份额必须大于 0")
+    private BigDecimal redeemShares;
 
     @Size(max = 200, message = "备注最长 200 字符")
     private String remark;
@@ -32,4 +41,10 @@ public class OrderCreateReqVO {
     /** 客户端幂等键：同一键重复提交返回既有订单（防网络重试/双击下单） */
     @Size(max = 64, message = "幂等键最长 64 字符")
     private String clientReqId;
+
+    /** 指定联动客户资金账户（可空，默认取客户主正常账户） */
+    private Long fundAccountId;
+
+    /** 若产品允许越级确认（forbidMismatch=0），前端风险提示弹窗二次确认后传 true */
+    private Boolean confirmRiskMismatch;
 }

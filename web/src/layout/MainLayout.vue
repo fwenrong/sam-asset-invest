@@ -215,6 +215,19 @@ async function onLogout() {
           </el-autocomplete>
         </div>
         <div class="topbar-right">
+          <button
+            v-if="userStore.passwordExpired || userStore.passwordExpiringSoon"
+            type="button"
+            class="pwd-warn-chip"
+            :class="{ danger: userStore.passwordExpired }"
+            @click="router.push('/profile')"
+          >
+            {{
+              userStore.passwordExpired
+                ? '密码需修改'
+                : `密码 ${userStore.passwordExpireDaysLeft ?? 0} 天后过期`
+            }}
+          </button>
           <el-dropdown>
             <span class="user-chip">
               <span class="user-avatar">{{ userStore.nickname?.slice(0, 1) || '管' }}</span>
@@ -226,7 +239,8 @@ async function onLogout() {
             </span>
             <template #dropdown>
               <el-dropdown-menu>
-                <el-dropdown-item @click="onLogout">退出登录</el-dropdown-item>
+                <el-dropdown-item @click="router.push('/profile')">个人中心 · 安全设置</el-dropdown-item>
+                <el-dropdown-item divided @click="onLogout">退出登录</el-dropdown-item>
               </el-dropdown-menu>
             </template>
           </el-dropdown>
@@ -509,6 +523,29 @@ async function onLogout() {
   overflow: hidden;
   text-overflow: ellipsis;
   margin-left: auto;
+}
+
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pwd-warn-chip {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 3px 8px;
+  border-radius: 4px;
+  border: 1px solid rgba(180, 83, 9, 0.3);
+  background: var(--warn-bg);
+  color: var(--warn);
+  cursor: pointer;
+}
+
+.pwd-warn-chip.danger {
+  border-color: rgba(185, 28, 28, 0.3);
+  background: rgba(254, 226, 226, 0.65);
+  color: #b91c1c;
 }
 
 .user-chip {

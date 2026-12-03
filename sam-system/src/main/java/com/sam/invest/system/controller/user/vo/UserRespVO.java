@@ -15,6 +15,14 @@ public class UserRespVO {
     private String email;
     private Integer status;
     private LocalDateTime createTime;
+    private LocalDateTime passwordUpdateTime;
+    private Integer mustChangePassword;
+    private Integer mfaEnabled;
+
+    /** 是否处于登录失败锁定中 */
+    private Boolean locked;
+    /** 锁定剩余分钟数 */
+    private Long lockRemainMinutes;
 
     /** 用户所属角色 ID 集合 */
     private List<Long> roleIds;

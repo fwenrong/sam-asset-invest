@@ -1,6 +1,7 @@
 package com.sam.invest.system.controller.dict;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
+import com.sam.invest.common.operlog.OperLog;
 import com.sam.invest.common.pojo.CommonResult;
 import com.sam.invest.common.pojo.PageResult;
 import com.sam.invest.system.controller.dict.vo.DictDataSaveReqVO;
@@ -47,6 +48,7 @@ public class SysDictController {
 
     @Operation(summary = "创建字典类型")
     @SaCheckPermission("system:dict:save")
+    @OperLog(module = "数据字典", operation = "创建字典类型")
     @PostMapping("/type/create")
     public CommonResult<Long> createType(@Valid @RequestBody DictTypeSaveReqVO reqVO) {
         return CommonResult.success(dictService.createType(reqVO));
@@ -54,6 +56,7 @@ public class SysDictController {
 
     @Operation(summary = "更新字典类型")
     @SaCheckPermission("system:dict:save")
+    @OperLog(module = "数据字典", operation = "更新字典类型")
     @PutMapping("/type/update")
     public CommonResult<Void> updateType(@Valid @RequestBody DictTypeSaveReqVO reqVO) {
         dictService.updateType(reqVO);
@@ -62,6 +65,7 @@ public class SysDictController {
 
     @Operation(summary = "删除字典类型（存在字典项时拒绝）")
     @SaCheckPermission("system:dict:save")
+    @OperLog(module = "数据字典", operation = "删除字典类型")
     @DeleteMapping("/type/delete")
     public CommonResult<Void> deleteType(@RequestParam("id") Long id) {
         dictService.deleteType(id);
@@ -79,6 +83,7 @@ public class SysDictController {
 
     @Operation(summary = "创建/更新字典项")
     @SaCheckPermission("system:dict:save")
+    @OperLog(module = "数据字典", operation = "保存字典项")
     @PostMapping("/data/save")
     public CommonResult<Long> saveData(@Valid @RequestBody DictDataSaveReqVO reqVO) {
         return CommonResult.success(dictService.saveData(reqVO));
@@ -86,6 +91,7 @@ public class SysDictController {
 
     @Operation(summary = "删除字典项")
     @SaCheckPermission("system:dict:save")
+    @OperLog(module = "数据字典", operation = "删除字典项")
     @DeleteMapping("/data/delete")
     public CommonResult<Void> deleteData(@RequestParam("id") Long id) {
         dictService.deleteData(id);

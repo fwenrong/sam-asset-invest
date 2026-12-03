@@ -16,8 +16,8 @@ import { fenToYuan } from '@/utils/money'
 const userStore = useUserStore()
 
 const activePane = ref<'confirm' | 'ledger'>('confirm')
-const LEDGER_BIZ = ['申购', '赎回', '红利再投', '初始登记']
-const CONFIRM_BIZ = ['申购确认', '赎回确认', '红利再投确认']
+const LEDGER_BIZ = ['申购', '赎回', '红利再投', '初始登记', '基金转出', '基金转入']
+const CONFIRM_BIZ = ['申购确认', '赎回确认', '红利再投确认', '—', '基金转出确认', '基金转入确认']
 
 const loading = ref(false)
 const confirms = ref<TaConfirm[]>([])
@@ -74,7 +74,7 @@ async function onBatchConfirm() {
   try {
     const result = await batchConfirm()
     ElMessage.success(
-      `批量确认完成：申购 ${result.confirmedPurchase} 笔（含登记）、赎回 ${result.confirmedRedeem} 笔、失败 ${result.failed} 笔`,
+      `批量确认完成：申购 ${result.confirmedPurchase} 笔、赎回 ${result.confirmedRedeem} 笔、基金转换 ${result.confirmedSwitch || 0} 笔、失败 ${result.failed} 笔`,
     )
     await load()
   } finally {

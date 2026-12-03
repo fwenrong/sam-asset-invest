@@ -10,6 +10,11 @@ export interface UserRow {
   email?: string
   status: number
   createTime: string
+  passwordUpdateTime?: string
+  mustChangePassword?: number
+  mfaEnabled?: number
+  locked?: boolean
+  lockRemainMinutes?: number
   roleIds: string[]
 }
 
@@ -40,6 +45,86 @@ export function updateUserStatus(id: string, status: number) {
 
 export function resetUserPassword(id: string, password: string) {
   return request.put('/system/user/reset-password', { id, password })
+}
+
+export function unlockUser(id: string) {
+  return request.put('/system/user/unlock', null, { params: { id } })
+}
+
+/* ---------- 个人中心与 MFA ---------- */
+
+export interface ProfileInfo {
+  id: string
+  username: string
+  nickname: string
+  mobile?: string
+  email?: string
+  roleNames: string[]
+  createTime: string
+  passwordUpdateTime?: string
+  passwordExpired: boolean
+  passwordExpiringSoon: boolean
+  passwordExpireDaysLeft: number
+  mustChangePassword: boolean
+  mfaEnabled: boolean
+  passwordPolicyDesc: string
+}
+
+export interface MfaSetupInfo {
+  secret: string
+  otpAuthUri: string
+  qrImageBase64: string
+}
+
+export function getProfile() {
+  return request.get('/system/user/profile') as Promise<ProfileInfo>
+}
+
+export function updateProfile(data: { nickname: string; mobile?: string; email?: string }) {
+  return request.put('/system/user/profile', data)
+}
+
+export function changeOwnPassword(data: { oldPassword: string; newPassword: string }) {
+  return request.put('/system/user/profile/password', data)
+}
+
+export function setupOwnMfa() {
+  return request.post('/system/user/profile/mfa/setup') as Promise<MfaSetupInfo>
+}
+
+export function enableOwnMfa(code: string) {
+  return request.post('/system/user/profile/mfa/enable', { code })
+}
+
+export function disableOwnMfa(data: { password: string; code: string }) {
+  return request.post('/system/user/profile/mfa/disable', data)
+}
+
+/* ---------- 操作审计日志 ---------- */
+
+export interface OperLogRow {
+  id: string
+  userId?: string
+  username?: string
+  module: string
+  operation: string
+  method?: string
+  params?: string
+  resultCode?: number
+  ip?: string
+  durationMs?: number
+  createTime: string
+}
+
+export function getOperLogPage(params: {
+  pageNo: number
+  pageSize: number
+  module?: string
+  username?: string
+  resultCode?: number
+  keyword?: string
+}) {
+  return request.get('/system/oper-log/page', { params }) as Promise<{ total: number; list: OperLogRow[] }>
 }
 
 /* ---------- 角色 ---------- */

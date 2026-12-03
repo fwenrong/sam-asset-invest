@@ -1,6 +1,7 @@
 package com.sam.invest.ta.controller;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
+import com.sam.invest.common.operlog.OperLog;
 import com.sam.invest.common.pojo.CommonResult;
 import com.sam.invest.common.pojo.PageParam;
 import com.sam.invest.common.pojo.PageResult;
@@ -29,6 +30,7 @@ public class TaController {
 
     @Operation(summary = "T+1 批量确认登记")
     @SaCheckPermission("ta:confirm")
+    @OperLog(module = "份额登记", operation = "批量确认登记")
     @PostMapping("/batch-confirm")
     public CommonResult<Map<String, Integer>> batchConfirm() {
         return CommonResult.success(taService.batchConfirm(
@@ -37,6 +39,7 @@ public class TaController {
 
     @Operation(summary = "单笔份额确认")
     @SaCheckPermission("ta:confirm")
+    @OperLog(module = "份额登记", operation = "单笔份额确认")
     @PostMapping("/confirm")
     public CommonResult<TaConfirmDO> confirmOrder(@RequestParam("orderId") Long orderId) {
         return CommonResult.success(taService.confirmOrder(orderId,
@@ -45,14 +48,25 @@ public class TaController {
 
     @Operation(summary = "申购份额登记")
     @SaCheckPermission("ta:confirm")
+    @OperLog(module = "份额登记", operation = "申购份额登记")
     @PostMapping("/register")
     public CommonResult<TaConfirmDO> registerPurchase(@RequestParam("orderId") Long orderId) {
         return CommonResult.success(taService.registerPurchase(orderId,
                 com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
     }
 
+    @Operation(summary = "基金转换份额确认")
+    @SaCheckPermission("ta:confirm")
+    @OperLog(module = "份额登记", operation = "基金转换确认")
+    @PostMapping("/switch/confirm")
+    public CommonResult<TaConfirmDO> confirmSwitch(@RequestParam("switchId") Long switchId) {
+        return CommonResult.success(taService.confirmSwitch(switchId,
+                com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
+    }
+
     @Operation(summary = "日终核对（台账重算 vs 持仓表）")
     @SaCheckPermission("ta:confirm")
+    @OperLog(module = "份额登记", operation = "日终核对")
     @PostMapping("/daily-check")
     public CommonResult<List<Map<String, Object>>> dailyCheck() {
         return CommonResult.success(taService.dailyCheck());

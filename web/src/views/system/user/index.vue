@@ -7,6 +7,7 @@ import {
   getRoleList,
   getUserPage,
   resetUserPassword,
+  unlockUser,
   updateUser,
   updateUserStatus,
   type RoleRow,
@@ -81,7 +82,7 @@ async function save() {
     await updateUser(payload)
   } else {
     await createUser(payload)
-    ElMessage.info(`初始密码为 sam@2026，请提醒用户登录后修改`)
+    ElMessage.info('初始密码为 Sam@2026!，首次登录后需修改密码')
   }
   dialogVisible.value = false
   await load()
@@ -97,12 +98,23 @@ async function toggleStatus(row: UserRow) {
 }
 
 async function resetPwd(row: UserRow) {
-  const { value } = await ElMessageBox.prompt(`为「${row.nickname}」设置新密码（8-32 位）`, '重置密码', {
-    inputType: 'password',
-    inputValidator: (v: string) => (v && v.length >= 8 && v.length <= 32) || '长度需在 8-32 位之间',
-  })
+  const { value } = await ElMessageBox.prompt(
+    `为「${row.nickname}」设置新密码（8~32 位，需含大小写字母、数字和特殊字符）`,
+    '重置密码',
+    {
+      inputType: 'password',
+      inputValidator: (v: string) =>
+        (v && v.length >= 8 && v.length <= 32) || '长度需在 8-32 位之间，且含大小写字母/数字/特殊字符',
+    },
+  )
   await resetUserPassword(row.id, value)
-  ElMessage.success('密码已重置')
+  ElMessage.success('密码已重置，用户下次登录需改密')
+}
+
+async function onUnlock(row: UserRow) {
+  await unlockUser(row.id)
+  ElMessage.success(`已解锁账号 ${row.username}`)
+  await load()
 }
 
 onMounted(() => {
@@ -149,14 +161,34 @@ onMounted(() => {
             </el-tag>
           </template>
         </el-table-column>
+        <el-table-column label="安全保护" width="160">
+          <template #default="{ row }">
+            <div style="display: flex; gap: 4px; flex-wrap: wrap">
+              <el-tag :type="(row as UserRow).mfaEnabled === 1 ? 'success' : 'info'" size="small">
+                {{ (row as UserRow).mfaEnabled === 1 ? 'MFA已开' : 'MFA未开' }}
+              </el-tag>
+              <el-tag v-if="(row as UserRow).locked" type="warning" size="small">
+                锁定 {{ (row as UserRow).lockRemainMinutes }}m
+              </el-tag>
+            </div>
+          </template>
+        </el-table-column>
         <el-table-column prop="createTime" label="创建时间" width="170" />
-        <el-table-column label="操作" width="200" fixed="right">
+        <el-table-column label="操作" width="240" fixed="right">
           <template #default="{ row }">
             <el-button v-if="userStore.hasPerm('system:user:save')" link type="primary" @click="openEdit(row as UserRow)">
               编辑
             </el-button>
             <el-button v-if="userStore.hasPerm('system:user:reset-pwd')" link type="warning" @click="resetPwd(row as UserRow)">
               重置密码
+            </el-button>
+            <el-button
+              v-if="userStore.hasPerm('system:user:save') && (row as UserRow).locked"
+              link
+              type="success"
+              @click="onUnlock(row as UserRow)"
+            >
+              解锁
             </el-button>
             <el-button v-if="userStore.hasPerm('system:user:save')" link :type="(row as UserRow).status === 0 ? 'danger' : 'success'" @click="toggleStatus(row as UserRow)">
               {{ (row as UserRow).status === 0 ? '停用' : '启用' }}

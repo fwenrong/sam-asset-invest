@@ -16,6 +16,7 @@ import com.sam.invest.system.enums.ErrorCodeConstants;
 import com.sam.invest.system.service.TradeCalendarService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -63,11 +64,13 @@ public class TradeCalendarServiceImpl implements TradeCalendarService {
 
     private static final int MIN_YEAR = 2000;
     private static final int MAX_YEAR = 2100;
+    private static final String CACHE_VER_KEY_PREFIX = "sam:calendar:ver:";
     private static final Pattern MD_DATE_ROW_PATTERN = Pattern.compile(
             "^\\|\\s*(\\d{4}-\\d{2}-\\d{2})\\s*\\|\\s*([^|]+?)\\s*\\|\\s*([^|]*?)\\s*\\|\\s*([^|]*?)\\s*\\|\\s*([^|]*?)\\s*\\|\\s*([^|]*?)\\s*\\|?$");
 
     private final TradeCalendarMapper calendarMapper;
     private final TradeCalendarSyncLogMapper syncLogMapper;
+    private final StringRedisTemplate stringRedisTemplate;
     private final TransactionTemplate txTemplate;
     private final JsonMapper jsonMapper = JsonMapper.builder().build();
     private final ConcurrentHashMap<Integer, YearCache> yearCacheMap = new ConcurrentHashMap<>();
@@ -81,9 +84,11 @@ public class TradeCalendarServiceImpl implements TradeCalendarService {
 
     public TradeCalendarServiceImpl(TradeCalendarMapper calendarMapper,
                                     TradeCalendarSyncLogMapper syncLogMapper,
+                                    StringRedisTemplate stringRedisTemplate,
                                     PlatformTransactionManager transactionManager) {
         this.calendarMapper = calendarMapper;
         this.syncLogMapper = syncLogMapper;
+        this.stringRedisTemplate = stringRedisTemplate;
         this.txTemplate = new TransactionTemplate(transactionManager);
     }
 
@@ -381,20 +386,41 @@ public class TradeCalendarServiceImpl implements TradeCalendarService {
     }
 
     private YearCache getOrLoadYearCache(int year) {
-        return yearCacheMap.computeIfAbsent(year, this::loadYearCache);
+        String remoteVer = readRemoteVersion(year);
+        YearCache cached = yearCacheMap.get(year);
+        if (cached != null && (remoteVer == null || remoteVer.equals(cached.version()))) {
+            return cached;
+        }
+        YearCache reloaded = loadYearCache(year, remoteVer);
+        yearCacheMap.put(year, reloaded);
+        return reloaded;
     }
 
     private void refreshYearCache(int year) {
-        yearCacheMap.put(year, loadYearCache(year));
+        String newVer = String.valueOf(System.nanoTime());
+        try {
+            stringRedisTemplate.opsForValue().set(CACHE_VER_KEY_PREFIX + year, newVer);
+        } catch (Exception ex) {
+            log.debug("[refreshYearCache] 写 Redis 缓存版本失败 year={}: {}", year, ex.getMessage());
+        }
+        yearCacheMap.put(year, loadYearCache(year, newVer));
     }
 
-    private YearCache loadYearCache(int year) {
+    private String readRemoteVersion(int year) {
+        try {
+            return stringRedisTemplate.opsForValue().get(CACHE_VER_KEY_PREFIX + year);
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    private YearCache loadYearCache(int year, String version) {
         List<TradeCalendarDO> rows = calendarMapper.selectList(
                 new LambdaQueryWrapper<TradeCalendarDO>()
                         .select(TradeCalendarDO::getCalDate, TradeCalendarDO::getIsTrading)
                         .eq(TradeCalendarDO::getCalYear, year));
         if (rows.isEmpty()) {
-            return new YearCache(false, Collections.emptyNavigableSet());
+            return new YearCache(version, false, Collections.emptyNavigableSet());
         }
         TreeSet<LocalDate> tradingSet = new TreeSet<>();
         for (TradeCalendarDO row : rows) {
@@ -402,7 +428,7 @@ public class TradeCalendarServiceImpl implements TradeCalendarService {
                 tradingSet.add(row.getCalDate());
             }
         }
-        return new YearCache(true, Collections.unmodifiableNavigableSet(tradingSet));
+        return new YearCache(version, true, Collections.unmodifiableNavigableSet(tradingSet));
     }
 
     private FetchOutcome fetchOpenDaysFromApi(int year) throws Exception {
@@ -591,7 +617,7 @@ public class TradeCalendarServiceImpl implements TradeCalendarService {
         return s.substring(0, max);
     }
 
-    private record YearCache(boolean initialized, NavigableSet<LocalDate> tradingDays) {
+    private record YearCache(String version, boolean initialized, NavigableSet<LocalDate> tradingDays) {
     }
 
     private record OpenDayMeta(boolean lastWeek, boolean lastMonth, boolean lastQuarter, boolean lastYear) {

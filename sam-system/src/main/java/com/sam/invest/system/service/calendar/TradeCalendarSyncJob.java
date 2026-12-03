@@ -1,5 +1,6 @@
 package com.sam.invest.system.service.calendar;
 
+import com.sam.invest.common.lock.DistributedLockService;
 import com.sam.invest.system.controller.calendar.vo.TradeCalendarSyncResultVO;
 import com.sam.invest.system.service.TradeCalendarService;
 import lombok.RequiredArgsConstructor;
@@ -15,9 +16,9 @@ import java.time.LocalDate;
 /**
  * A 股交易日历调度与启动引导：
  * <ul>
- *   <li>年度调度：每年 12 月 5 日 ~ 10 日每天凌晨 3:00 自动从 ashareapi 拉取次年开市日；
- *       若前一日已拉取成功（次年已有交易日记录）则幂等跳过；若失败则次日继续窗口重试，12 月 10 日仍未获取打 ERROR 告警；</li>
- *   <li>启动引导：系统首次部署或当年尚无开市日数据时，异步从 ashareapi 初始化并同步当年日历（不阻塞启动）。</li>
+ *   <li>年度调度：每年 12 月 5 日 ~ 10 日每天凌晨 3:00 自动拉取次年开市日；
+ *       多节点部署通过 Redis 分布式锁抢占执行；若前一日已拉取成功则幂等跳过；</li>
+ *   <li>启动引导：系统首次部署或当年尚无开市日数据时，异步初始化并同步当年日历（不阻塞启动）。</li>
  * </ul>
  */
 @Slf4j
@@ -30,9 +31,14 @@ public class TradeCalendarSyncJob implements ApplicationRunner {
     private static final long RETRY_BACKOFF_MS = 5000L;
 
     private final TradeCalendarService tradeCalendarService;
+    private final DistributedLockService lockService;
 
     @Scheduled(cron = "${sam.calendar.sync.cron:0 0 3 5-10 12 ?}")
     public void syncNextYearCalendar() {
+        lockService.tryRunWithLock("sam:lock:job:calendar-sync", 120_000L, this::doSyncNextYearCalendar);
+    }
+
+    private void doSyncNextYearCalendar() {
         LocalDate today = LocalDate.now();
         int currentYear = today.getYear();
         int nextYear = currentYear + 1;

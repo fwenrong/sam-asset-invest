@@ -19,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
 
@@ -54,9 +55,15 @@ public class CustomerServiceImpl implements CustomerService {
         CustomerRespVO vo = toRespVO(customer);
         List<CustomerFundAccountDO> accounts = fundAccountMapper.selectListByCustomerId(id);
         vo.setFundAccounts(accounts.stream().map(this::toAccountVO).toList());
-        vo.setTotalBalance(accounts.stream()
+        long totalBalance = accounts.stream()
                 .mapToLong(a -> a.getBalance() == null ? 0L : a.getBalance())
-                .sum());
+                .sum();
+        long totalFrozen = accounts.stream()
+                .mapToLong(a -> a.getFrozenBalance() == null ? 0L : a.getFrozenBalance())
+                .sum();
+        vo.setTotalBalance(totalBalance);
+        vo.setTotalFrozenBalance(totalFrozen);
+        vo.setTotalAvailableBalance(totalBalance - totalFrozen);
         return vo;
     }
 
@@ -89,6 +96,15 @@ public class CustomerServiceImpl implements CustomerService {
         customer.setStatus(0);
         if (!StringUtils.hasText(customer.getRiskLevel())) {
             customer.setRiskLevel("R2");
+        }
+        if (customer.getRiskAssessTime() == null) {
+            customer.setRiskAssessTime(LocalDateTime.now());
+        }
+        if (customer.getRiskExpireDate() == null) {
+            customer.setRiskExpireDate(LocalDate.now().plusYears(1));
+        }
+        if (customer.getProfessionalInvestor() == null) {
+            customer.setProfessionalInvestor(0);
         }
         customerMapper.insert(customer);
         saveBankAccount(reqVO, customer.getId());
@@ -136,13 +152,15 @@ public class CustomerServiceImpl implements CustomerService {
         account.setBankNo(bank.getBankNo());
         account.setBankAccountNo(bank.getBankAccountNo());
         account.setBankAccountName(StringUtils.hasText(bank.getBankAccountName()) ? bank.getBankAccountName() : reqVO.getName());
-        account.setAccountNo("FA" + serialService.nextFormatted(serialService.dateKey("FA"), 8));
+        account.setAccountNo(nextBizNo("FA"));
         account.setBalance(0L);
+        account.setFrozenBalance(0L);
         account.setStatus(0);
         fundAccountMapper.insert(account);
     }
 
     private void copyFromReq(CustomerSaveReqVO reqVO, CustomerDO customer) {
+        String oldRisk = customer.getRiskLevel();
         customer.setName(reqVO.getName());
         customer.setType(reqVO.getType());
         customer.setCertType(reqVO.getCertType());
@@ -150,12 +168,29 @@ public class CustomerServiceImpl implements CustomerService {
         customer.setMobile(reqVO.getMobile());
         customer.setEmail(reqVO.getEmail());
         customer.setRiskLevel(reqVO.getRiskLevel());
+        if (reqVO.getRiskExpireDate() != null) {
+            customer.setRiskExpireDate(reqVO.getRiskExpireDate());
+        }
+        if (reqVO.getProfessionalInvestor() != null) {
+            customer.setProfessionalInvestor(reqVO.getProfessionalInvestor());
+        }
+        if (StringUtils.hasText(reqVO.getRiskLevel()) && !Objects.equals(oldRisk, reqVO.getRiskLevel())) {
+            customer.setRiskAssessTime(LocalDateTime.now());
+            if (reqVO.getRiskExpireDate() == null && customer.getRiskExpireDate() == null) {
+                customer.setRiskExpireDate(LocalDate.now().plusYears(1));
+            }
+        }
         customer.setRemark(reqVO.getRemark() == null ? customer.getRemark() : reqVO.getRemark());
     }
 
     /** 客户编号：C + yyMMdd + 8 位流水（号段服务原子发号，并发唯一） */
     private String nextCustomerNo() {
-        return "C" + serialService.nextFormatted(serialService.dateKey("C"), 8);
+        return nextBizNo("C");
+    }
+
+    private String nextBizNo(String prefix) {
+        String key = serialService.dateKey(prefix);
+        return key + serialService.nextFormatted(key, 8);
     }
 
     private CustomerRespVO toRespVO(CustomerDO customer) {
@@ -169,6 +204,10 @@ public class CustomerServiceImpl implements CustomerService {
         vo.setMobile(customer.getMobile());
         vo.setEmail(customer.getEmail());
         vo.setRiskLevel(customer.getRiskLevel());
+        vo.setRiskExpireDate(customer.getRiskExpireDate());
+        vo.setRiskAssessTime(customer.getRiskAssessTime());
+        vo.setRiskExpired(customer.getRiskExpireDate() != null && customer.getRiskExpireDate().isBefore(LocalDate.now()));
+        vo.setProfessionalInvestor(customer.getProfessionalInvestor() == null ? 0 : customer.getProfessionalInvestor());
         vo.setStatus(customer.getStatus());
         vo.setRemark(customer.getRemark());
         vo.setCreateTime(customer.getCreateTime());
@@ -183,7 +222,11 @@ public class CustomerServiceImpl implements CustomerService {
         vo.setBankNo(account.getBankNo());
         vo.setBankAccountNo(account.getBankAccountNo());
         vo.setBankAccountName(account.getBankAccountName());
-        vo.setBalance(account.getBalance());
+        long bal = account.getBalance() == null ? 0L : account.getBalance();
+        long frz = account.getFrozenBalance() == null ? 0L : account.getFrozenBalance();
+        vo.setBalance(bal);
+        vo.setFrozenBalance(frz);
+        vo.setAvailableBalance(bal - frz);
         vo.setStatus(account.getStatus());
         return vo;
     }

@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
-import { User, Lock } from '@element-plus/icons-vue'
-import { login } from '@/api/auth'
+import { User, Lock, Key } from '@element-plus/icons-vue'
+import { getCaptcha, login, verifyMfa, type LoginResp } from '@/api/auth'
 import { useUserStore } from '@/stores/user'
 import logoUrl from '@/assets/logo.png'
 import loginHeroUrl from '@/assets/login-hero.jpg'
@@ -15,7 +15,33 @@ const route = useRoute()
 
 const formRef = ref<FormInstance>()
 const loading = ref(false)
-const form = reactive({ username: 'admin', password: 'admin123' })
+const form = reactive({
+  username: 'admin',
+  password: 'admin123',
+  captchaId: '',
+  captchaCode: '',
+})
+
+const captchaImg = ref('')
+const captchaLoading = ref(false)
+
+async function refreshCaptcha() {
+  captchaLoading.value = true
+  try {
+    const res = await getCaptcha(form.username)
+    form.captchaId = res.captchaId
+    form.captchaCode = ''
+    captchaImg.value = res.imageBase64
+  } finally {
+    captchaLoading.value = false
+  }
+}
+
+/* ---------- MFA 二次认证弹窗 ---------- */
+const mfaVisible = ref(false)
+const mfaLoading = ref(false)
+const mfaTicket = ref('')
+const mfaCode = ref('')
 
 const DEMO_ACCOUNTS = [
   { label: '超级管理员', username: 'admin', password: 'admin123' },
@@ -32,22 +58,69 @@ function fillAccount(acc: (typeof DEMO_ACCOUNTS)[number]) {
 const rules: FormRules = {
   username: [{ required: true, message: '请输入操作员账号', trigger: 'blur' }],
   password: [{ required: true, message: '请输入登录密码', trigger: 'blur' }],
+  captchaCode: [{ required: true, message: '请输入图形验证码', trigger: 'blur' }],
+}
+
+async function finishLogin(res: LoginResp) {
+  if (!res.tokenValue) return
+  userStore.setToken(res.tokenValue)
+  await userStore.loadPermissionInfo()
+  if (res.passwordExpired || res.mustChangePassword) {
+    ElMessage.warning('当前密码已过期或为初始重置密码，请前往个人中心修改')
+    router.push('/profile')
+    return
+  }
+  if (res.passwordExpiringSoon) {
+    ElMessage.warning(`欢迎，${userStore.nickname}（密码将在 ${res.passwordExpireDaysLeft ?? 0} 天后过期）`)
+  } else {
+    ElMessage.success(`欢迎，${userStore.nickname}`)
+  }
+  const redirect = (route.query.redirect as string) || '/dashboard'
+  router.push(redirect)
 }
 
 async function onSubmit() {
   await formRef.value?.validate()
   loading.value = true
   try {
-    const res = await login(form)
-    userStore.setToken(res.tokenValue)
-    await userStore.loadPermissionInfo()
-    ElMessage.success(`欢迎，${userStore.nickname}`)
-    const redirect = (route.query.redirect as string) || '/dashboard'
-    router.push(redirect)
+    const res = await login({
+      username: form.username.trim(),
+      password: form.password,
+      captchaId: form.captchaId,
+      captchaCode: form.captchaCode.trim(),
+    })
+    if (res.mfaRequired && res.mfaTicket) {
+      mfaTicket.value = res.mfaTicket
+      mfaCode.value = ''
+      mfaVisible.value = true
+      return
+    }
+    await finishLogin(res)
+  } catch {
+    await refreshCaptcha()
   } finally {
     loading.value = false
   }
 }
+
+async function onSubmitMfa() {
+  if (!mfaCode.value.trim()) {
+    ElMessage.warning('请输入 6 位动态口令')
+    return
+  }
+  mfaLoading.value = true
+  try {
+    const res = await verifyMfa({ mfaTicket: mfaTicket.value, mfaCode: mfaCode.value.trim() })
+    mfaVisible.value = false
+    await finishLogin(res)
+  } finally {
+    mfaLoading.value = false
+  }
+}
+
+onMounted(() => {
+  refreshCaptcha()
+})
 </script>
 
 <template>
@@ -117,10 +190,48 @@ async function onSubmit() {
               :prefix-icon="Lock"
             />
           </el-form-item>
+          <el-form-item label="图形验证码" prop="captchaCode">
+            <div class="captcha-row">
+              <el-input
+                v-model="form.captchaCode"
+                placeholder="输入右侧字符（忽略大小写）"
+                :prefix-icon="Key"
+                maxlength="6"
+              />
+              <button
+                type="button"
+                class="captcha-box"
+                title="点击刷新验证码"
+                :disabled="captchaLoading"
+                @click="refreshCaptcha"
+              >
+                <img v-if="captchaImg" :src="captchaImg" alt="图形验证码" />
+                <span v-else class="captcha-loading">加载中</span>
+              </button>
+            </div>
+          </el-form-item>
           <el-button type="primary" class="login-btn" :loading="loading" @click="onSubmit">
             进入运营工作台
           </el-button>
         </el-form>
+
+        <el-dialog v-model="mfaVisible" title="双因素身份验证（MFA）" width="400px" :close-on-click-modal="false">
+          <div style="font-size: 12.5px; color: var(--text-2); margin-bottom: 12px">
+            当前账号已开启 TOTP 动态口令保护，请输入身份验证器 App 中显示的 6 位验证码。
+          </div>
+          <el-input
+            v-model="mfaCode"
+            placeholder="请输入 6 位动态口令"
+            maxlength="6"
+            size="large"
+            class="mono"
+            @keyup.enter="onSubmitMfa"
+          />
+          <template #footer>
+            <el-button @click="mfaVisible = false">取消</el-button>
+            <el-button type="primary" :loading="mfaLoading" @click="onSubmitMfa">验证并登录</el-button>
+          </template>
+        </el-dialog>
 
         <div class="demo-panel">
           <div class="demo-title">演示岗位快捷填充（虚构演示环境）</div>
@@ -321,6 +432,38 @@ async function onSubmit() {
 .login-btn:hover {
   background: var(--blue-700);
   border-color: var(--blue-700);
+}
+
+.captcha-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.captcha-box {
+  flex-shrink: 0;
+  width: 128px;
+  height: 42px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #f8fafc;
+  cursor: pointer;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+}
+
+.captcha-box img {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.captcha-loading {
+  font-size: 11px;
+  color: var(--text-3);
 }
 
 .demo-panel {

@@ -1,11 +1,13 @@
 package com.sam.invest.trade.controller;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
+import com.sam.invest.common.operlog.OperLog;
 import com.sam.invest.common.pojo.CommonResult;
 import com.sam.invest.common.pojo.PageResult;
 import com.sam.invest.trade.controller.vo.OrderCancelReqVO;
 import com.sam.invest.trade.controller.vo.OrderCreateReqVO;
 import com.sam.invest.trade.controller.vo.OrderPageReqVO;
+import com.sam.invest.trade.controller.vo.OrderPreviewRespVO;
 import com.sam.invest.trade.controller.vo.OrderRespVO;
 import com.sam.invest.trade.service.TradeOrderService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -42,8 +44,16 @@ public class TradeOrderController {
         return CommonResult.success(orderService.getOrderDetail(id));
     }
 
+    @Operation(summary = "下单前风控预检与费用试算")
+    @SaCheckPermission("trade:save")
+    @PostMapping("/preview")
+    public CommonResult<OrderPreviewRespVO> previewOrder(@Valid @RequestBody OrderCreateReqVO reqVO) {
+        return CommonResult.success(orderService.previewOrder(reqVO));
+    }
+
     @Operation(summary = "新建交易（申购/赎回）")
     @SaCheckPermission("trade:save")
+    @OperLog(module = "交易管理", operation = "新建交易")
     @PostMapping("/create")
     public CommonResult<OrderRespVO> createOrder(@Valid @RequestBody OrderCreateReqVO reqVO) {
         return CommonResult.success(orderService.createOrder(reqVO));
@@ -51,6 +61,7 @@ public class TradeOrderController {
 
     @Operation(summary = "撤单")
     @SaCheckPermission("trade:cancel")
+    @OperLog(module = "交易管理", operation = "交易撤单")
     @PutMapping("/cancel")
     public CommonResult<Void> cancelOrder(@Valid @RequestBody OrderCancelReqVO reqVO) {
         orderService.cancelOrder(reqVO);

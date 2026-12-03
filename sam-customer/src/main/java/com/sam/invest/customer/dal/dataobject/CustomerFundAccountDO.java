@@ -30,6 +30,9 @@ public class CustomerFundAccountDO extends BaseDO {
     /** 账户余额（分） */
     private Long balance;
 
+    /** 在途冻结余额（分，待缴款申购占用） */
+    private Long frozenBalance;
+
     /** 状态：0-正常 1-冻结 */
     private Integer status;
 }

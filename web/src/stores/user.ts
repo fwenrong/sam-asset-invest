@@ -12,6 +12,11 @@ export const useUserStore = defineStore('user', () => {
   const roles = ref<string[]>([])
   const permissions = ref<string[]>([])
   const menus = ref<MenuTreeNode[]>([])
+  const mfaEnabled = ref(false)
+  const passwordExpired = ref(false)
+  const passwordExpiringSoon = ref(false)
+  const passwordExpireDaysLeft = ref<number | undefined>(undefined)
+  const mustChangePassword = ref(false)
 
   function setToken(value: string) {
     token.value = value
@@ -25,6 +30,11 @@ export const useUserStore = defineStore('user', () => {
     roles.value = []
     permissions.value = []
     menus.value = []
+    mfaEnabled.value = false
+    passwordExpired.value = false
+    passwordExpiringSoon.value = false
+    passwordExpireDaysLeft.value = undefined
+    mustChangePassword.value = false
     localStorage.removeItem(TOKEN_KEY)
   }
 
@@ -35,6 +45,11 @@ export const useUserStore = defineStore('user', () => {
     roles.value = info.roles
     permissions.value = info.permissions
     menus.value = info.menus
+    mfaEnabled.value = Boolean(info.mfaEnabled)
+    passwordExpired.value = Boolean(info.passwordExpired)
+    passwordExpiringSoon.value = Boolean(info.passwordExpiringSoon)
+    passwordExpireDaysLeft.value = info.passwordExpireDaysLeft
+    mustChangePassword.value = Boolean(info.mustChangePassword)
   }
 
   /** 按钮级权限判断：super_admin 持有 * 通配 */
@@ -51,6 +66,11 @@ export const useUserStore = defineStore('user', () => {
     roles,
     permissions,
     menus,
+    mfaEnabled,
+    passwordExpired,
+    passwordExpiringSoon,
+    passwordExpireDaysLeft,
+    mustChangePassword,
     setToken,
     clear,
     loadPermissionInfo,

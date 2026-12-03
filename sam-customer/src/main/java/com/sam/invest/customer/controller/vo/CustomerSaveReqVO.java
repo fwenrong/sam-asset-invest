@@ -6,6 +6,8 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 
+import java.time.LocalDate;
+
 @Data
 public class CustomerSaveReqVO {
 
@@ -33,6 +35,12 @@ public class CustomerSaveReqVO {
     /** 风险等级 R1-R5，默认 R2 */
     @Pattern(regexp = "R[1-5]", message = "风险等级须为 R1-R5")
     private String riskLevel;
+
+    /** 风险测评有效期（不填创建时默认一年） */
+    private LocalDate riskExpireDate;
+
+    /** 投资者类别：0-普通投资者 1-专业投资者 */
+    private Integer professionalInvestor;
 
     private String remark;
 

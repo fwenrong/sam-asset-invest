@@ -20,14 +20,47 @@ export interface PermissionInfo {
   roles: string[]
   permissions: string[]
   menus: MenuTreeNode[]
+  mfaEnabled?: boolean
+  passwordExpired?: boolean
+  passwordExpiringSoon?: boolean
+  passwordExpireDaysLeft?: number
+  mustChangePassword?: boolean
 }
 
-export function login(data: { username: string; password: string }) {
-  return request.post('/auth/login', data) as Promise<{
-    userId: string
-    tokenName: string
-    tokenValue: string
-  }>
+export interface CaptchaResp {
+  captchaId: string
+  imageBase64: string
+  captchaRequired: boolean
+}
+
+export interface LoginResp {
+  userId: string
+  tokenName?: string
+  tokenValue?: string
+  mfaRequired?: boolean
+  mfaTicket?: string
+  passwordExpired?: boolean
+  passwordExpiringSoon?: boolean
+  passwordExpireDaysLeft?: number
+  mustChangePassword?: boolean
+}
+
+export function getCaptcha(username?: string) {
+  return request.get('/auth/captcha', { params: username ? { username } : undefined }) as Promise<CaptchaResp>
+}
+
+export function login(data: {
+  username: string
+  password: string
+  captchaId?: string
+  captchaCode?: string
+  mfaCode?: string
+}) {
+  return request.post('/auth/login', data) as Promise<LoginResp>
+}
+
+export function verifyMfa(data: { mfaTicket: string; mfaCode: string }) {
+  return request.post('/auth/mfa/verify', data) as Promise<LoginResp>
 }
 
 export function logout() {

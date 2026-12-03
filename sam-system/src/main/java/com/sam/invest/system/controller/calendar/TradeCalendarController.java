@@ -1,6 +1,7 @@
 package com.sam.invest.system.controller.calendar;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
+import com.sam.invest.common.operlog.OperLog;
 import com.sam.invest.common.pojo.CommonResult;
 import com.sam.invest.system.controller.calendar.vo.TradeCalendarDayRespVO;
 import com.sam.invest.system.controller.calendar.vo.TradeCalendarSyncResultVO;
@@ -75,6 +76,7 @@ public class TradeCalendarController {
 
     @Operation(summary = "初始化整年为非交易日（仅补齐缺失自然日）")
     @SaCheckPermission("system:calendar:save")
+    @OperLog(module = "交易日历", operation = "初始化整年")
     @PostMapping("/init-year")
     public CommonResult<Map<String, Object>> initYear(@RequestParam("year") int year) {
         int inserted = tradeCalendarService.initYearNonTrading(year);
@@ -83,6 +85,7 @@ public class TradeCalendarController {
 
     @Operation(summary = "手工触发同步指定年份证券交易日历")
     @SaCheckPermission("system:calendar:save")
+    @OperLog(module = "交易日历", operation = "同步年份日历")
     @PostMapping("/sync")
     public CommonResult<TradeCalendarSyncResultVO> syncYear(
             @RequestParam("year") int year,
@@ -92,6 +95,7 @@ public class TradeCalendarController {
 
     @Operation(summary = "人工调整单日交易日状态与备注")
     @SaCheckPermission("system:calendar:save")
+    @OperLog(module = "交易日历", operation = "调整单日状态")
     @PutMapping("/update-day")
     public CommonResult<Void> updateDay(@Valid @RequestBody TradeCalendarUpdateReqVO reqVO) {
         tradeCalendarService.updateDay(reqVO);
