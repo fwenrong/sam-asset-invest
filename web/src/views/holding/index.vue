@@ -1,9 +1,13 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, ArrowUp } from '@element-plus/icons-vue'
 import { getHoldingPage, type HoldingRow } from '@/api/holding'
+import { submitMethodChange } from '@/api/dividend'
+import { useUserStore } from '@/stores/user'
 import { fenToYuan } from '@/utils/money'
 
+const userStore = useUserStore()
 const loading = ref(false)
 const rows = ref<HoldingRow[]>([])
 const total = ref(0)
@@ -32,6 +36,24 @@ function fmtMoney(v?: string | number): string {
 }
 
 onMounted(load)
+
+async function onToggleDividendMethod(row: HoldingRow) {
+  const current = row.dividendMethod === 1 ? 1 : 0
+  const toMethod = current === 1 ? 0 : 1
+  const label = toMethod === 1 ? '红利再投' : '现金分红'
+  await ElMessageBox.confirm(
+    `确认为客户「${row.customerName}」持有的「${row.productName}」提交分红方式变更单，改为「${label}」？`,
+    '提交分红方式变更单',
+    { type: 'info' },
+  )
+  const change = await submitMethodChange({
+    customerId: row.customerId,
+    productId: row.productId,
+    toMethod,
+    remark: `持仓页发起变更为${label}`,
+  })
+  ElMessage.success(`变更单 ${change.changeNo} 已创建（待生效），请前往「分红管理」确认生效`)
+}
 </script>
 
 <template>
@@ -94,6 +116,20 @@ onMounted(load)
               <el-icon v-else :size="11"><ArrowDown /></el-icon>
               {{ Number((row as HoldingRow).profitRate) > 0 ? '+' : '' }}{{ fmt((row as HoldingRow).profitRate) }}%
             </span>
+          </template>
+        </el-table-column>
+        <el-table-column label="默认分红方式" width="110" align="center">
+          <template #default="{ row }">
+            <el-tag size="small" :type="(row as HoldingRow).dividendMethod === 1 ? 'warning' : 'info'" effect="plain">
+              {{ (row as HoldingRow).dividendMethod === 1 ? '红利再投' : '现金分红' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="userStore.hasPerm('dividend:save')" label="操作" width="112" fixed="right">
+          <template #default="{ row }">
+            <el-button link type="primary" @click="onToggleDividendMethod(row as HoldingRow)">
+              变更分红方式
+            </el-button>
           </template>
         </el-table-column>
       </el-table>

@@ -67,4 +67,15 @@ public class TradeOrderController {
         orderService.cancelOrder(reqVO);
         return CommonResult.success();
     }
+
+    @Operation(summary = "适当性越级冷静期回访确认（通过=2放行确认，拒绝=false无损撤销并退还资金）")
+    @SaCheckPermission("trade:save")
+    @OperLog(module = "交易管理", operation = "冷静期回访确认")
+    @PutMapping("/callback-confirm")
+    public CommonResult<OrderRespVO> confirmCallback(
+            @RequestParam("id") Long id,
+            @RequestParam(value = "pass", defaultValue = "true") boolean pass,
+            @RequestParam(value = "remark", required = false) String remark) {
+        return CommonResult.success(orderService.confirmCallback(id, pass, remark));
+    }
 }

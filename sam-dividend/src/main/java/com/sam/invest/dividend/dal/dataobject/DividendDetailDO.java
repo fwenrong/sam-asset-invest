@@ -26,6 +26,9 @@ public class DividendDetailDO extends BaseDO {
     /** 分红金额（现金=实发金额；再投=折算金额，分） */
     private Long dividendAmount;
 
+    /** 该客户分红方式：0-现金分红 1-红利再投（NULL=按方案） */
+    private Integer method;
+
     /** 再投新增份额（method=1） */
     private BigDecimal reinvestShares;
 

@@ -70,4 +70,10 @@ public interface HoldingService {
 
     /** SQL 侧台账与持仓差量核对（仅返回有差异的行，避免千万级加载 OOM） */
     List<java.util.Map<String, Object>> findHoldingLedgerDiffs();
+
+    /** 更新客户×产品的默认分红方式（0-现金分红 1-红利再投） */
+    void updateDividendMethod(Long customerId, Long productId, Integer dividendMethod);
+
+    /** 查询指定产品有效总持仓份额 */
+    BigDecimal sumProductTotalShares(Long productId);
 }

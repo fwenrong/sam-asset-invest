@@ -12,6 +12,8 @@ export interface HoldingRow {
   availableShares?: string
   /** 持仓成本（分） */
   costAmount: string
+  /** 默认分红方式：0-现金分红 1-红利再投 */
+  dividendMethod?: number
   nav?: string
   /** 市值（分） */
   marketValue?: string

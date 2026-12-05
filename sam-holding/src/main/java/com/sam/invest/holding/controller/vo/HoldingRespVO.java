@@ -25,6 +25,9 @@ public class HoldingRespVO {
     /** 持仓成本（分） */
     private Long costAmount;
 
+    /** 默认分红方式：0-现金分红 1-红利再投 */
+    private Integer dividendMethod;
+
     /** 最新单位净值 */
     private BigDecimal nav;
     /** 市值 = shares × nav（分） */

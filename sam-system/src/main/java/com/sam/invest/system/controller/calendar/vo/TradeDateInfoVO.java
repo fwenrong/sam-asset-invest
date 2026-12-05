@@ -20,7 +20,7 @@ public class TradeDateInfoVO {
     /** 基准自然日是否开市交易日 */
     private Boolean tradingDay;
 
-    /** 受理归属交易日（交易日为当天；非交易日顺延至下一交易日） */
+    /** 受理归属交易日（15:00前交易日为当天；非交易日或过15:00截点顺延至下一交易日） */
     private LocalDate applyDate;
 
     /** 预计确认日（applyDate 后的 T+1 交易日） */
@@ -28,4 +28,15 @@ public class TradeDateInfoVO {
 
     /** 当日日历来源是否已由官方日历初始化（false 表示暂按工作日降级兜底） */
     private Boolean calendarInitialized;
+
+    /** 配置收市截点（如 15:00） */
+    private String cutOffTime;
+
+    /** 是否已过当日收市截点 */
+    private Boolean afterCutOff;
+
+    public TradeDateInfoVO(LocalDate baseDate, Boolean tradingDay, LocalDate applyDate,
+                           LocalDate confirmDate, Boolean calendarInitialized) {
+        this(baseDate, tradingDay, applyDate, confirmDate, calendarInitialized, "15:00", false);
+    }
 }

@@ -20,6 +20,7 @@ import {
   type ProductSave,
 } from '@/api/product'
 import { getPlanPage, type DividendPlan } from '@/api/dividend'
+import { establishIpo } from '@/api/ta'
 import BankSelect from '@/components/BankSelect.vue'
 import { fenToYuan, yuanToFen } from '@/utils/money'
 
@@ -27,8 +28,8 @@ const userStore = useUserStore()
 const route = useRoute()
 
 const TYPE_LABELS = ['股票型', '债券型', '混合型', '货币型', '指数型', 'QDII']
-const STATUS_LABELS = ['正常', '暂停申购', '清算中']
-const STATUS_CLASS = ['ok', 'warn', 'frozen']
+const STATUS_LABELS = ['正常', '暂停申购', '清算中', '募集中', '封闭期']
+const STATUS_CLASS = ['ok', 'warn', 'frozen', 'info', 'warn']
 
 const loading = ref(false)
 const rows = ref<ProductRow[]>([])
@@ -153,6 +154,11 @@ const form = reactive<ProductSave>({
   shortName: '',
   type: 2,
   riskLevel: 'R2',
+  status: 0,
+  raiseStartDate: '',
+  raiseEndDate: '',
+  closedEndDate: '',
+  raiseInterestRate: '0.0035',
   manager: '',
   custodian: '',
   feePurchase: '0.0150',
@@ -190,6 +196,11 @@ function openCreate() {
     shortName: '',
     type: 2,
     riskLevel: 'R2',
+    status: 0,
+    raiseStartDate: '',
+    raiseEndDate: '',
+    closedEndDate: '',
+    raiseInterestRate: '0.0035',
     manager: '',
     custodian: '',
     estDate: '',
@@ -216,6 +227,11 @@ function openEdit(row: ProductRow) {
     shortName: row.shortName,
     type: row.type,
     riskLevel: row.riskLevel,
+    status: row.status ?? 0,
+    raiseStartDate: row.raiseStartDate || '',
+    raiseEndDate: row.raiseEndDate || '',
+    closedEndDate: row.closedEndDate || '',
+    raiseInterestRate: row.raiseInterestRate || '0.0035',
     manager: row.manager,
     custodian: row.custodian,
     estDate: row.estDate,
@@ -261,16 +277,25 @@ async function save() {
   }
 }
 
-/* ---------- 暂停 / 恢复申购 ---------- */
+/* ---------- 暂停 / 恢复申购 / 募集成立 ---------- */
 async function togglePurchase(row: ProductRow) {
   const next = row.status === 0 ? 1 : 0
-  await ElMessageBox.confirm(
-    `确认${next === 1 ? '暂停' : '恢复'}「${row.shortName || row.name}」的申购？`,
-    '提示',
-    { type: 'warning' },
-  )
+  const label = row.status === 4 ? '解除封闭期并恢复正常交易' : next === 1 ? '暂停申购' : '恢复申购'
+  await ElMessageBox.confirm(`确认将「${row.shortName || row.name}」${label}？`, '提示', { type: 'warning' })
   await updateProductStatus(row.id, next)
-  ElMessage.success(next === 1 ? '已暂停申购' : '已恢复申购')
+  ElMessage.success(`已${label}`)
+  await load()
+}
+
+async function onEstablishIpo(row: ProductRow) {
+  const today = new Date().toISOString().slice(0, 10)
+  const { value } = await ElMessageBox.prompt(
+    `将为「${row.shortName || row.name}」按面值 1.0000 统一折算认购份额并计算募集期利息（若已设封闭期截止日将自动进入封闭期）`,
+    '基金募集成立折算',
+    { inputValue: today, inputPlaceholder: '成立日期 YYYY-MM-DD', type: 'warning' },
+  )
+  const res = await establishIpo(row.id, value || today)
+  ElMessage.success(`募集成立完成：折算 ${res.convertedCount} 笔、失败 ${res.failedCount} 笔，合计 ${Number(res.totalShares).toFixed(2)} 份`)
   await load()
 }
 
@@ -324,6 +349,7 @@ const rulesForm = reactive({
   productId: '',
   productName: '',
   forbidMismatch: 1,
+  coolingPeriodHours: 0,
   minPurchaseYuan: 100,
   minAddPurchaseYuan: 100,
   maxSinglePurchaseYuan: undefined as number | undefined,
@@ -331,6 +357,13 @@ const rulesForm = reactive({
   maxHoldingYuan: undefined as number | undefined,
   minRedeemShares: 1,
   minHoldingShares: 0,
+  hugeRedeemEnabled: 0,
+  hugeRedeemThresholdPct: 10,
+  hugeRedeemPolicy: 'PRORATA',
+  quickRedeemEnabled: 0,
+  quickRedeemDailyLimitYuan: undefined as number | undefined,
+  quickRedeemAdvanceMaxYuan: undefined as number | undefined,
+  quickRedeemAdvanceBalanceYuan: undefined as number | undefined,
 })
 const purchaseTiers = ref<Array<{ minYuan: number; maxYuan?: number; feeRatePct: number; remark: string }>>([])
 const redeemTiers = ref<Array<{ minDays: number; maxDays?: number; feeRatePct: number; isPunitive: boolean; remark: string }>>([])
@@ -340,6 +373,7 @@ async function openRulesDialog(row: ProductRow) {
     productId: row.id,
     productName: row.shortName || row.name,
     forbidMismatch: row.forbidMismatch ?? 1,
+    coolingPeriodHours: row.coolingPeriodHours ?? 0,
     minPurchaseYuan: Number(row.minPurchaseAmount ?? 10000) / 100,
     minAddPurchaseYuan: Number(row.minAddPurchaseAmount ?? 10000) / 100,
     maxSinglePurchaseYuan: row.maxSinglePurchaseAmount ? Number(row.maxSinglePurchaseAmount) / 100 : undefined,
@@ -347,6 +381,13 @@ async function openRulesDialog(row: ProductRow) {
     maxHoldingYuan: row.maxHoldingAmount ? Number(row.maxHoldingAmount) / 100 : undefined,
     minRedeemShares: Number(row.minRedeemShares ?? 1),
     minHoldingShares: Number(row.minHoldingShares ?? 0),
+    hugeRedeemEnabled: row.hugeRedeemEnabled ?? 0,
+    hugeRedeemThresholdPct: Number(row.hugeRedeemThreshold ?? 0.1) * 100,
+    hugeRedeemPolicy: row.hugeRedeemPolicy || 'PRORATA',
+    quickRedeemEnabled: row.quickRedeemEnabled ?? 0,
+    quickRedeemDailyLimitYuan: row.quickRedeemDailyLimit ? Number(row.quickRedeemDailyLimit) / 100 : undefined,
+    quickRedeemAdvanceMaxYuan: row.quickRedeemAdvanceMax ? Number(row.quickRedeemAdvanceMax) / 100 : undefined,
+    quickRedeemAdvanceBalanceYuan: row.quickRedeemAdvanceBalance ? Number(row.quickRedeemAdvanceBalance) / 100 : undefined,
   })
   const tiers = await getFeeTiers(row.id)
   purchaseTiers.value = tiers
@@ -401,6 +442,7 @@ async function saveRules() {
     await saveProductRules({
       productId: rulesForm.productId,
       forbidMismatch: rulesForm.forbidMismatch,
+      coolingPeriodHours: rulesForm.coolingPeriodHours || 0,
       minPurchaseAmount: yuanToFen(rulesForm.minPurchaseYuan || 0),
       minAddPurchaseAmount: yuanToFen(rulesForm.minAddPurchaseYuan || 0),
       maxSinglePurchaseAmount: rulesForm.maxSinglePurchaseYuan ? yuanToFen(rulesForm.maxSinglePurchaseYuan) : null,
@@ -408,6 +450,13 @@ async function saveRules() {
       maxHoldingAmount: rulesForm.maxHoldingYuan ? yuanToFen(rulesForm.maxHoldingYuan) : null,
       minRedeemShares: Number(rulesForm.minRedeemShares || 0),
       minHoldingShares: Number(rulesForm.minHoldingShares || 0),
+      hugeRedeemEnabled: rulesForm.hugeRedeemEnabled,
+      hugeRedeemThreshold: Number((Number(rulesForm.hugeRedeemThresholdPct || 10) / 100).toFixed(4)),
+      hugeRedeemPolicy: rulesForm.hugeRedeemPolicy,
+      quickRedeemEnabled: rulesForm.quickRedeemEnabled,
+      quickRedeemDailyLimit: rulesForm.quickRedeemDailyLimitYuan ? yuanToFen(rulesForm.quickRedeemDailyLimitYuan) : null,
+      quickRedeemAdvanceMax: rulesForm.quickRedeemAdvanceMaxYuan ? yuanToFen(rulesForm.quickRedeemAdvanceMaxYuan) : null,
+      quickRedeemAdvanceBalance: rulesForm.quickRedeemAdvanceBalanceYuan != null ? yuanToFen(rulesForm.quickRedeemAdvanceBalanceYuan) : null,
       feeTiers,
     })
     ElMessage.success('产品交易规则与费率已保存')
@@ -514,7 +563,7 @@ onMounted(() => {
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="248" fixed="right">
+        <el-table-column label="操作" width="280" fixed="right">
           <template #default="{ row }">
             <el-button
               v-if="userStore.hasPerm('product:nav')"
@@ -541,12 +590,20 @@ onMounted(() => {
               编辑
             </el-button>
             <el-button
-              v-if="userStore.hasPerm('product:save') && (row as ProductRow).status !== 2"
+              v-if="userStore.hasPerm('ta:confirm') && (row as ProductRow).status === 3"
+              link
+              type="success"
+              @click.stop="onEstablishIpo(row as ProductRow)"
+            >
+              募集成立
+            </el-button>
+            <el-button
+              v-if="userStore.hasPerm('product:save') && (row as ProductRow).status !== 2 && (row as ProductRow).status !== 3"
               link
               :type="(row as ProductRow).status === 0 ? 'warning' : 'success'"
               @click.stop="togglePurchase(row as ProductRow)"
             >
-              {{ (row as ProductRow).status === 0 ? '暂停申购' : '恢复申购' }}
+              {{ (row as ProductRow).status === 4 ? '解除封闭' : (row as ProductRow).status === 0 ? '暂停申购' : '恢复申购' }}
             </el-button>
           </template>
         </el-table-column>
@@ -614,6 +671,14 @@ onMounted(() => {
             </el-descriptions-item>
             <el-descriptions-item label="最低赎回份额">{{ Number(detail.minRedeemShares ?? 1).toFixed(2) }} 份</el-descriptions-item>
             <el-descriptions-item label="最低保留份额">{{ Number(detail.minHoldingShares ?? 0).toFixed(2) }} 份</el-descriptions-item>
+            <el-descriptions-item label="越级冷静期">{{ detail.coolingPeriodHours ? `${detail.coolingPeriodHours} 小时` : '无' }}</el-descriptions-item>
+            <el-descriptions-item label="巨额赎回控制">
+              {{ detail.hugeRedeemEnabled === 1 ? `已启用 (≥${(Number(detail.hugeRedeemThreshold || 0.1) * 100).toFixed(1)}% · ${detail.hugeRedeemPolicy || 'PRORATA'})` : '未启用' }}
+            </el-descriptions-item>
+            <el-descriptions-item v-if="detail.type === 3 || detail.quickRedeemEnabled === 1" label="货币收益/快赎额度" :span="2">
+              <span v-if="detail.type === 3">万份 ¥{{ Number(detail.profit10k || 0).toFixed(4) }} · 7日年化 {{ Number(detail.annualized7d || 0).toFixed(2) }}% · </span>
+              {{ detail.quickRedeemEnabled === 1 ? `T+0垫资池可用 ¥${fmtMoney(detail.quickRedeemAdvanceBalance ?? 0)} / 日限 ¥${fmtMoney(detail.quickRedeemDailyLimit ?? 0)}` : '未启用快赎' }}
+            </el-descriptions-item>
           </el-descriptions>
 
           <div v-if="detail.feeTiers?.length" class="section-title">阶梯与惩罚性费率规则</div>
@@ -715,6 +780,22 @@ onMounted(() => {
           <el-select v-model="form.type" style="width: 180px">
             <el-option v-for="(label, i) in TYPE_LABELS" :key="i" :label="label" :value="i" />
           </el-select>
+        </el-form-item>
+        <el-form-item label="产品状态">
+          <el-select v-model="form.status" style="width: 180px">
+            <el-option :value="0" label="正常交易" />
+            <el-option :value="1" label="暂停申购" />
+            <el-option :value="3" label="募集中（IPO认购）" />
+            <el-option :value="4" label="封闭期（限申赎）" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="form.status === 3 || form.raiseStartDate" label="募集起止日">
+          <el-date-picker v-model="form.raiseStartDate" type="date" value-format="YYYY-MM-DD" placeholder="募集开始" style="width: 155px" />
+          <span style="margin: 0 6px">-</span>
+          <el-date-picker v-model="form.raiseEndDate" type="date" value-format="YYYY-MM-DD" placeholder="募集结束" style="width: 155px" />
+        </el-form-item>
+        <el-form-item v-if="form.status === 3 || form.status === 4 || form.closedEndDate" label="封闭截止日">
+          <el-date-picker v-model="form.closedEndDate" type="date" value-format="YYYY-MM-DD" placeholder="封闭期截止日（可选）" style="width: 180px" />
         </el-form-item>
         <el-form-item label="风险等级">
           <el-select v-model="form.riskLevel" style="width: 120px">
@@ -840,6 +921,48 @@ onMounted(() => {
           <el-col :span="12">
             <el-form-item label="最低保留份额(份)">
               <el-input-number v-model="rulesForm.minHoldingShares" :precision="2" :min="0" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="越级冷静期(小时)">
+              <el-input-number v-model="rulesForm.coolingPeriodHours" :precision="0" :min="0" :max="168" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="24">
+            <el-divider content-position="left">巨额赎回与 T+0 快赎额度配置</el-divider>
+          </el-col>
+          <el-col :span="8">
+            <el-form-item label="启用巨额赎回控制">
+              <el-switch v-model="rulesForm.hugeRedeemEnabled" :active-value="1" :inactive-value="0" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="8">
+            <el-form-item label="触发比例(%)">
+              <el-input-number v-model="rulesForm.hugeRedeemThresholdPct" :precision="1" :min="1" :max="50" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="8">
+            <el-form-item label="默认处置策略">
+              <el-select v-model="rulesForm.hugeRedeemPolicy" style="width: 100%">
+                <el-option value="PRORATA" label="按比例确认" />
+                <el-option value="DEFER" label="顺延下一日" />
+                <el-option value="CANCEL" label="撤销超额" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="8">
+            <el-form-item label="启用T+0快赎">
+              <el-switch v-model="rulesForm.quickRedeemEnabled" :active-value="1" :inactive-value="0" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="8">
+            <el-form-item label="单日快赎限额(元)">
+              <el-input-number v-model="rulesForm.quickRedeemDailyLimitYuan" :precision="2" :min="0" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="8">
+            <el-form-item label="垫资可用余额(元)">
+              <el-input-number v-model="rulesForm.quickRedeemAdvanceBalanceYuan" :precision="2" :min="0" style="width: 100%" />
             </el-form-item>
           </el-col>
         </el-row>

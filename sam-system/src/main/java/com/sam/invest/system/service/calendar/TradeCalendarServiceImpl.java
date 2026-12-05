@@ -82,6 +82,10 @@ public class TradeCalendarServiceImpl implements TradeCalendarService {
     @Value("${sam.calendar.sync.read-timeout-seconds:30}")
     private long readTimeoutSeconds;
 
+    /** 申购/赎回/转换受理收市截点（HH:mm），默认 15:00；截点后受理自动归属下一交易日 */
+    @Value("${sam.trade.cut-off:15:00}")
+    private String cutOffTime;
+
     public TradeCalendarServiceImpl(TradeCalendarMapper calendarMapper,
                                     TradeCalendarSyncLogMapper syncLogMapper,
                                     StringRedisTemplate stringRedisTemplate,
@@ -370,14 +374,50 @@ public class TradeCalendarServiceImpl implements TradeCalendarService {
     }
 
     @Override
+    public LocalDate resolveApplyDate(LocalDate baseDate, java.time.LocalDateTime now) {
+        LocalDate target = baseDate == null ? LocalDate.now() : baseDate;
+        java.time.LocalDateTime moment = now == null ? java.time.LocalDateTime.now() : now;
+        LocalDate applyDate = nextOrSameTradingDay(target);
+        // 仅当「当日即为归属日且已过收市截点」时顺延；非交易日/休市日本就顺延，与截点无关
+        boolean sameDay = applyDate.equals(target) && target.equals(moment.toLocalDate());
+        if (sameDay && !moment.toLocalTime().isBefore(parseCutOff())) {
+            return addTradingDays(applyDate, 1);
+        }
+        return applyDate;
+    }
+
+    private java.time.LocalTime parseCutOff() {
+        try {
+            return java.time.LocalTime.parse(StringUtils.hasText(cutOffTime) ? cutOffTime : "15:00");
+        } catch (Exception ex) {
+            log.warn("[resolveApplyDate] 非法收市截点配置 sam.trade.cut-off={}，回退 15:00", cutOffTime);
+            return java.time.LocalTime.of(15, 0);
+        }
+    }
+
+    @Override
     public TradeDateInfoVO getTradeDateInfo(LocalDate baseDate) {
+        return getTradeDateInfo(baseDate, baseDate == null ? java.time.LocalTime.now() : null);
+    }
+
+    @Override
+    public TradeDateInfoVO getTradeDateInfo(LocalDate baseDate, java.time.LocalTime time) {
         LocalDate target = baseDate == null ? LocalDate.now() : baseDate;
         YearCache cache = getOrLoadYearCache(target.getYear());
         boolean calendarReady = !cache.tradingDays().isEmpty();
         boolean trading = isTradingDay(target);
-        LocalDate applyDate = nextOrSameTradingDay(target);
+        boolean afterCutOff = time != null && trading && !time.isBefore(parseCutOff());
+        LocalDate applyDate = time != null
+                ? resolveApplyDate(target, java.time.LocalDateTime.of(target, time))
+                : nextOrSameTradingDay(target);
         LocalDate confirmDate = addTradingDays(applyDate, 1);
-        return new TradeDateInfoVO(target, trading, applyDate, confirmDate, calendarReady);
+        return new TradeDateInfoVO(target, trading, applyDate, confirmDate, calendarReady,
+                getCutOffTimeText(), afterCutOff);
+    }
+
+    @Override
+    public String getCutOffTimeText() {
+        return StringUtils.hasText(cutOffTime) ? cutOffTime : "15:00";
     }
 
     @Override

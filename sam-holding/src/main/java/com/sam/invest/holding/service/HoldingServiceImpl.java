@@ -71,6 +71,7 @@ public class HoldingServiceImpl implements HoldingService {
         fresh.setShares(BigDecimal.ZERO);
         fresh.setFrozenShares(BigDecimal.ZERO);
         fresh.setCostAmount(0L);
+        fresh.setDividendMethod(0);
         fresh.setCreator(getUsernameOrSystem());
         fresh.setUpdater(getUsernameOrSystem());
         fresh.setCreateTime(LocalDateTime.now());
@@ -282,6 +283,23 @@ public class HoldingServiceImpl implements HoldingService {
         return holdingMapper.findHoldingLedgerDiffs();
     }
 
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void updateDividendMethod(Long customerId, Long productId, Integer dividendMethod) {
+        HoldingDO locked = lockOrCreateHolding(customerId, productId);
+        int target = Integer.valueOf(1).equals(dividendMethod) ? 1 : 0;
+        holdingMapper.update(null, new LambdaUpdateWrapper<HoldingDO>()
+                .eq(HoldingDO::getId, locked.getId())
+                .set(HoldingDO::getDividendMethod, target)
+                .set(HoldingDO::getUpdater, getUsernameOrSystem()));
+    }
+
+    @Override
+    public BigDecimal sumProductTotalShares(Long productId) {
+        BigDecimal total = holdingMapper.sumTotalSharesByProduct(productId);
+        return total == null ? BigDecimal.ZERO : total;
+    }
+
     private List<HoldingRespVO> toVOs(List<HoldingDO> holdings) {
         if (holdings.isEmpty()) {
             return List.of();
@@ -311,6 +329,7 @@ public class HoldingServiceImpl implements HoldingService {
             vo.setFrozenShares(frozenShares);
             vo.setAvailableShares(totalShares.subtract(frozenShares).max(BigDecimal.ZERO));
             vo.setCostAmount(holding.getCostAmount());
+            vo.setDividendMethod(holding.getDividendMethod() == null ? 0 : holding.getDividendMethod());
             ProductDO product = products.get(holding.getProductId());
             BigDecimal nav = product != null ? product.getNav() : BigDecimal.ZERO;
             vo.setNav(nav);

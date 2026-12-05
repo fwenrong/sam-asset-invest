@@ -23,6 +23,15 @@ public enum OrderActionEnum {
     /** 返款到账（清算模块 M3 调用，赎回 CONFIRMED → COMPLETED） */
     PAYOUT_DONE("payout_done", "返款完成"),
 
+    /** T+0 快赎到账（货币基金 SUBMIT → COMPLETED） */
+    QUICK_REDEEM("quick_redeem", "T+0快赎到账"),
+
+    /** 越级冷静期回访确认 */
+    CALLBACK_CONFIRM("callback_confirm", "回访确认"),
+
+    /** 巨额赎回处理 */
+    HUGE_REDEEM("huge_redeem", "巨额赎回处置"),
+
     /** 撤单（交易岗，非终态 → CANCELLED） */
     CANCEL("cancel", "撤单");
 

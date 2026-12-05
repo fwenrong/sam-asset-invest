@@ -24,6 +24,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.List;
 import java.util.Map;
 
@@ -41,11 +42,16 @@ public class TradeCalendarController {
 
     private final TradeCalendarService tradeCalendarService;
 
-    @Operation(summary = "查询基准日交易日历详情（登录即可调用，返回是否开市、归属 T 日与 T+1 确认日）")
+    @Operation(summary = "查询基准日交易日历详情（支持可选 time 参数验证 15:00 收市截点）")
     @GetMapping("/trade-info")
     public CommonResult<TradeDateInfoVO> getTradeInfo(
             @RequestParam(value = "date", required = false)
-            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
+            @RequestParam(value = "time", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.TIME) LocalTime time) {
+        if (time != null) {
+            return CommonResult.success(tradeCalendarService.getTradeDateInfo(date, time));
+        }
         return CommonResult.success(tradeCalendarService.getTradeDateInfo(date));
     }
 

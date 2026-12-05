@@ -27,7 +27,7 @@ spring:
       # 生产环境由环境变量覆盖（SAM_REDIS_HOST / SAM_REDIS_PORT / SAM_REDIS_DATABASE / SAM_REDIS_PASSWORD），勿硬编码真实凭据
       host: ${SAM_REDIS_HOST:127.0.0.1}
       port: ${SAM_REDIS_PORT:6379}
-      database: ${SAM_REDIS_DATABASE:4}
+      database: ${SAM_REDIS_DATABASE:0}
       password: ${SAM_REDIS_PASSWORD:}
       timeout: 5s
       lettuce:
@@ -102,49 +102,6 @@ springdoc:
     enabled: true
   api-docs:
     enabled: true
-
-logging:
-  level:
-    com.sam.invest: info
-
----
-# ================= 本地开发 =================
-spring:
-  config:
-    activate:
-      on-profile: local
-  flyway:
-    # 首次启动自动建表失败时便于排查 SQL 报错
-    clean-disabled: false
-
-mybatis-plus:
-  configuration:
-    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
-
-logging:
-  level:
-    com.sam.invest: debug
-
----
-# ================= 生产环境（启动加 --spring.profiles.active=prod） =================
-spring:
-  config:
-    activate:
-      on-profile: prod
-  flyway:
-    clean-disabled: true
-
-sam:
-  security:
-    login:
-      # 生产环境强制每次登录校验图片验证码
-      captcha-fail-threshold: 0
-
-springdoc:
-  swagger-ui:
-    enabled: false
-  api-docs:
-    enabled: false
 
 logging:
   level:

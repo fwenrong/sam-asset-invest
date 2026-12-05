@@ -57,8 +57,28 @@ public interface TradeCalendarService {
     /** 返回当日及之前最近的交易日 */
     LocalDate prevOrSameTradingDay(LocalDate date);
 
+    /**
+     * 交易受理归属日（15:00 收市截点口径）：
+     * 交易日 15:00（含配置）之前受理归属当日 T；15:00 之后或非交易日受理顺延至下一交易日。
+     *
+     * @param baseDate 待归属的自然日（通常为今天）
+     * @param now      受理时刻（由调用方传入便于测试）
+     */
+    LocalDate resolveApplyDate(LocalDate baseDate, java.time.LocalDateTime now);
+
+    /** {@link #resolveApplyDate(LocalDate, LocalDateTime)} 的便捷重载：基准与时刻均取当前 */
+    default LocalDate resolveApplyDate() {
+        return resolveApplyDate(LocalDate.now(), java.time.LocalDateTime.now());
+    }
+
     /** 查询某基准自然日的交易日历详情（含归属 T 日与 T+1 确认日预览） */
     TradeDateInfoVO getTradeDateInfo(LocalDate baseDate);
+
+    /** 查询某基准自然日+时刻（含 15:00 收市截点判定）的交易日历详情 */
+    TradeDateInfoVO getTradeDateInfo(LocalDate baseDate, java.time.LocalTime time);
+
+    /** 获取配置的收市截点（默认 15:00） */
+    String getCutOffTimeText();
 
     /** 预记录一条同步跳过/失败告警日志（供调度任务调用） */
     void recordJobLog(int year, String triggerType, int tradingDays, boolean success, String message);

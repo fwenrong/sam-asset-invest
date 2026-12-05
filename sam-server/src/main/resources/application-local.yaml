@@ -1,0 +1,16 @@
+# ================= 本地开发 =================
+spring:
+  config:
+    activate:
+      on-profile: local
+  flyway:
+    # 首次启动自动建表失败时便于排查 SQL 报错
+    clean-disabled: false
+
+mybatis-plus:
+  configuration:
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+
+logging:
+  level:
+    com.sam.invest: debug

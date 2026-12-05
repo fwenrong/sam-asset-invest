@@ -32,4 +32,7 @@ public class HoldingDO extends BaseDO {
 
     /** 持仓成本（申购确认金额含费；赎回按比例结转，分） */
     private Long costAmount;
+
+    /** 默认分红方式：0-现金分红 1-红利再投 */
+    private Integer dividendMethod;
 }

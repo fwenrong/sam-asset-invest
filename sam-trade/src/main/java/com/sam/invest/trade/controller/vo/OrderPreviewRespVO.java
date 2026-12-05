@@ -43,4 +43,15 @@ public class OrderPreviewRespVO {
     private Long estimatedNetOrPayout;
     private Boolean punitiveFeeTriggered;
     private String feeRemark;
+
+    /** 15:00 截点与生命周期预检字段 */
+    private java.time.LocalDate applyDate;
+    private java.time.LocalDate confirmDate;
+    private Boolean afterCutOff;
+    private String cutOffNotice;
+    private Integer orderKind;
+    private Integer coolingPeriodHours;
+    private String hugeRedeemWarning;
+    private Boolean quickRedeemAvailable;
+    private Long quickRedeemDailyRemaining;
 }

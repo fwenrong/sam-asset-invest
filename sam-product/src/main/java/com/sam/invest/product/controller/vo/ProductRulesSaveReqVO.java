@@ -7,6 +7,7 @@ import jakarta.validation.constraints.NotNull;
 import lombok.Data;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.List;
 
 /**
@@ -20,6 +21,21 @@ public class ProductRulesSaveReqVO {
 
     /** 适当性越级策略：1-严格拦截 0-需风险确认放行 */
     private Integer forbidMismatch;
+
+    /** 越级申购冷静期小时数（0=不启用，推荐24） */
+    private Integer coolingPeriodHours;
+
+    private LocalDate raiseStartDate;
+    private LocalDate raiseEndDate;
+    private LocalDate closedEndDate;
+    private BigDecimal raiseInterestRate;
+    private Integer hugeRedeemEnabled;
+    private BigDecimal hugeRedeemThreshold;
+    private String hugeRedeemPolicy;
+    private Integer quickRedeemEnabled;
+    private Long quickRedeemDailyLimit;
+    private Long quickRedeemAdvanceMax;
+    private Long quickRedeemAdvanceBalance;
 
     @Min(value = 0, message = "最低首次申购金额不能为负")
     private Long minPurchaseAmount;

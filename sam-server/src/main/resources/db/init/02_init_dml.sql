@@ -165,6 +165,7 @@ JOIN (
     UNION ALL SELECT 'product_status', '正常', '0', 1, NULL
     UNION ALL SELECT 'product_status', '暂停申购', '1', 2, NULL
     UNION ALL SELECT 'product_status', '清算中', '2', 3, NULL
+    UNION ALL SELECT 'product_status', '募集中', '3', 4, '募集期认购阶段'
     UNION ALL SELECT 'trade_biz_type', '申购', '0', 1, NULL
     UNION ALL SELECT 'trade_biz_type', '赎回', '1', 2, NULL
     UNION ALL SELECT 'order_status', '待缴款', 'SUBMIT', 1, '申购链路亦称待确认（赎回）'
@@ -190,6 +191,7 @@ JOIN (
     UNION ALL SELECT 'ledger_biz_type', '赎回', '1', 2, NULL
     UNION ALL SELECT 'ledger_biz_type', '红利再投', '2', 3, NULL
     UNION ALL SELECT 'ledger_biz_type', '初始登记', '3', 4, NULL
+    UNION ALL SELECT 'ledger_biz_type', '每日结转', '6', 5, '货币基金万份收益每日结转'
     UNION ALL SELECT 'common_status', '启用', '0', 1, NULL
     UNION ALL SELECT 'common_status', '停用', '1', 2, NULL
 ) d ON d.`code` = t.`code`;
@@ -212,7 +214,18 @@ INSERT INTO `customer_fund_account` (`id`, `account_no`, `customer_id`, `bank_na
 INSERT INTO `product` (`id`, `product_code`, `name`, `short_name`, `type`, `risk_level`, `nav`, `nav_acc`, `nav_date`, `scale`, `manager`, `custodian`, `fee_purchase`, `fee_redeem`, `fee_management`, `est_date`, `status`, `creator`, `updater`) VALUES
 (1, '910001', '汇盈成长精选混合型证券投资基金',     '汇盈成长精选', 2, 'R4', 1.52360000, 1.81520000, '2026-11-14', 386500000000, '陈志远', '工商银行', 0.0150, 0.0050, 0.0120, '2020-03-18', 0, 'system', 'system'),
 (2, '910002', '汇盈稳健回报债券型证券投资基金',     '汇盈稳健回报', 1, 'R2', 1.10820000, 1.25640000, '2026-11-14', 221000000000, '王雅婷', '建设银行', 0.0080, 0.0000, 0.0070, '2019-06-10', 0, 'system', 'system'),
-(3, '910003', '汇盈沪深300指数增强型证券投资基金', '汇盈300增强',  4, 'R3', 1.34150000, 1.34150000, '2026-11-14', 154000000000, '刘思聪', '交通银行', 0.0120, 0.0050, 0.0100, '2021-09-22', 0, 'system', 'system');
+(3, '910003', '汇盈沪深300指数增强型证券投资基金', '汇盈300增强',  4, 'R3', 1.34150000, 1.34150000, '2026-11-14', 154000000000, '刘思聪', '交通银行', 0.0120, 0.0050, 0.0100, '2021-09-22', 0, 'system', 'system'),
+(4, '910004', '汇盈现金宝货币市场基金',           '汇盈现金宝',  3, 'R1', 1.00000000, 1.00000000, CURDATE(),   500000000,   '孙嘉宁', '工商银行', 0.0000, 0.0000, 0.0030, CURDATE(),   0, 'system', 'system');
+
+-- 货币基金 910004：T+0 快速赎回（单客户日限额 1 万元，垫资池 100 万元）与万份收益
+UPDATE `product`
+SET `quick_redeem_enabled` = 1,
+    `quick_redeem_daily_limit` = 1000000,
+    `quick_redeem_advance_max` = 100000000,
+    `quick_redeem_advance_balance` = 100000000,
+    `profit_10k` = 0.85000000,
+    `annualized_7d` = 3.1000
+WHERE `product_code` = '910004' AND `deleted` = 0;
 
 INSERT INTO `product_nav` (`product_id`, `nav_date`, `nav`, `nav_acc`, `creator`, `updater`) VALUES
 (1, '2026-11-12', 1.49810000, 1.78970000, 'system', 'system'),
@@ -224,6 +237,12 @@ INSERT INTO `product_nav` (`product_id`, `nav_date`, `nav`, `nav_acc`, `creator`
 (3, '2026-11-12', 1.32980000, 1.32980000, 'system', 'system'),
 (3, '2026-11-13', 1.33620000, 1.33620000, 'system', 'system'),
 (3, '2026-11-14', 1.34150000, 1.34150000, 'system', 'system');
+
+INSERT INTO `product_nav` (`product_id`, `nav_date`, `nav`, `nav_acc`, `profit_10k`, `annualized_7d`, `creator`, `updater`)
+SELECT p.`id`, CURDATE(), 1.00000000, 1.00000000, 0.85000000, 3.1000, 'system', 'system'
+FROM `product` p
+WHERE p.`product_code` = '910004' AND p.`deleted` = 0
+  AND NOT EXISTS (SELECT 1 FROM `product_nav` n WHERE n.`product_id` = p.`id` AND n.`nav_date` = CURDATE());
 
 INSERT INTO `product_fee_tier` (`product_id`, `biz_type`, `threshold_min`, `threshold_max`, `fee_rate`, `is_punitive`, `remark`, `creator`, `updater`) VALUES
 (1, 0, 0,         100000000, 0.0150, 0, '申购金额 < 100万元 标准费率', 'system', 'system'),

@@ -17,6 +17,7 @@ public class ProductRespVO {
     private Integer type;
     private String riskLevel;
     private Integer forbidMismatch;
+    private Integer coolingPeriodHours;
     private BigDecimal nav;
     private BigDecimal navAcc;
     private LocalDate navDate;
@@ -37,6 +38,19 @@ public class ProductRespVO {
     private BigDecimal minRedeemShares;
     private BigDecimal minHoldingShares;
     private LocalDate estDate;
+    private LocalDate raiseStartDate;
+    private LocalDate raiseEndDate;
+    private LocalDate closedEndDate;
+    private BigDecimal raiseInterestRate;
+    private Integer hugeRedeemEnabled;
+    private BigDecimal hugeRedeemThreshold;
+    private String hugeRedeemPolicy;
+    private Integer quickRedeemEnabled;
+    private Long quickRedeemDailyLimit;
+    private Long quickRedeemAdvanceMax;
+    private Long quickRedeemAdvanceBalance;
+    private BigDecimal profit10k;
+    private BigDecimal annualized7d;
     private Integer status;
     private String remark;
     private LocalDateTime createTime;

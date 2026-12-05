@@ -25,8 +25,11 @@ public class TradeOrderDO extends BaseDO {
     /** 业务类型：0-申购 1-赎回 */
     private Integer bizType;
 
-    /** 赎回模式：0-按金额 1-按份额 2-一键全额清仓 */
+    /** 赎回模式：0-按金额 1-按份额 2-一键全额清仓 3-T+0快速赎回 */
     private Integer redeemMode;
+
+    /** 订单类别：0-常规申赎 1-募集期认购 */
+    private Integer orderKind;
 
     private Long customerId;
     private String customerName;
@@ -74,4 +77,22 @@ public class TradeOrderDO extends BaseDO {
 
     /** 客户端幂等键（防重复下单，唯一约束兜底） */
     private String clientReqId;
+
+    /** 适当性越级冷静期截止时间 */
+    private java.time.LocalDateTime coolingUntil;
+
+    /** 越级回访状态：0-无需回访 1-待回访/冷静中 2-回访通过 3-回访拒绝 */
+    private Integer callbackConfirmed;
+
+    private java.time.LocalDateTime callbackTime;
+    private String callbackOperator;
+
+    /** 巨额赎回顺延目标交易日 */
+    private LocalDate deferredDate;
+
+    /** 巨额赎回处理标记：0-正常 1-顺延 2-按比例部分确认 3-超额撤销 */
+    private Integer hugeFlag;
+
+    /** 巨额赎回客户意愿：0-顺延 1-取消未确认部分 */
+    private Integer largeRedeemAction;
 }

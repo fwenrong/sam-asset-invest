@@ -55,4 +55,26 @@ public interface TaService {
 
     /** 今日汇总（确认记录数/确认份额/确认金额） */
     Map<String, Object> getTodaySummary();
+
+    /** 募集期基金成立统一按面值(1.0000)+认购期利息折算全部已缴款认购单并激活产品 */
+    Map<String, Object> establishIpo(Long productId, java.time.LocalDate establishDate, String operator);
+
+    /** 巨额赎回检测（统计指定产品在指定交易日的净赎回与比例） */
+    Map<String, Object> checkHugeRedeem(Long productId, java.time.LocalDate tradeDate);
+
+    /** 巨额赎回处置（按 DEFER-整单顺延 / PRORATA-按比例部分确认+余单顺延或撤销 / CANCEL-超额撤销） */
+    com.sam.invest.ta.dal.dataobject.HugeRedeemDecisionDO processHugeRedeem(
+            Long productId, java.time.LocalDate tradeDate, String policy, String operator);
+
+    /** 查询巨额赎回历史决策记录 */
+    PageResult<com.sam.invest.ta.dal.dataobject.HugeRedeemDecisionDO> getHugeRedeemPage(
+            Long productId, int pageNo, int pageSize);
+
+    /** 货币基金每日万份收益结转（按持仓比例派发收益份额，保持台账零差量） */
+    Map<String, Object> settleMoneyFundYield(Long productId, java.time.LocalDate yieldDate,
+                                             BigDecimal profit10k, BigDecimal annualized7d, String operator);
+
+    /** 货币基金每日收益结转明细分页 */
+    PageResult<com.sam.invest.ta.dal.dataobject.MoneyFundAccrualDO> getMoneyFundAccrualPage(
+            Long productId, Long customerId, int pageNo, int pageSize);
 }

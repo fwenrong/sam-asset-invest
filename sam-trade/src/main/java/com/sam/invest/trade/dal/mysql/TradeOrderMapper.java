@@ -8,6 +8,7 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -51,6 +52,49 @@ public interface TradeOrderMapper extends BaseMapper<TradeOrderDO> {
             + "AND product_id = #{productId} AND status IN ('SUBMIT', 'PAID', 'CONFIRMED')")
     Long sumPendingPurchaseAmount(@Param("customerId") Long customerId,
                                   @Param("productId") Long productId);
+
+    /** 统计单客户×产品当日 T+0 快速赎回已用总额（分） */
+    @Select("SELECT COALESCE(SUM(amount), 0) FROM trade_order "
+            + "WHERE deleted = 0 AND biz_type = 1 AND redeem_mode = 3 AND customer_id = #{customerId} "
+            + "AND product_id = #{productId} AND apply_date = #{applyDate} AND status <> 'CANCELLED'")
+    Long sumDailyQuickRedeemAmount(@Param("customerId") Long customerId,
+                                   @Param("productId") Long productId,
+                                   @Param("applyDate") LocalDate applyDate);
+
+    /** 统计某产品在指定受理日待确认+已确认普通赎回申请折算份额合计（含T+1普通赎回，不含T+0快赎） */
+    @Select("SELECT COALESCE(SUM(COALESCE(frozen_shares, shares, 0)), 0) FROM trade_order "
+            + "WHERE deleted = 0 AND biz_type = 1 AND redeem_mode <> 3 AND product_id = #{productId} "
+            + "AND apply_date = #{applyDate} AND status IN ('SUBMIT', 'CONFIRMED', 'COMPLETED')")
+    BigDecimal sumDayRedeemShares(@Param("productId") Long productId,
+                                  @Param("applyDate") LocalDate applyDate);
+
+    /** 统计某产品在指定受理日有效申购总额（分，用于净赎回抵减） */
+    @Select("SELECT COALESCE(SUM(amount), 0) FROM trade_order "
+            + "WHERE deleted = 0 AND biz_type = 0 AND product_id = #{productId} "
+            + "AND apply_date = #{applyDate} AND status <> 'CANCELLED'")
+    Long sumDayPurchaseAmountByProduct(@Param("productId") Long productId,
+                                       @Param("applyDate") LocalDate applyDate);
+
+    /** 查询某产品在指定受理日待确认（SUBMIT）普通赎回订单列表 */
+    default List<TradeOrderDO> selectDaySubmitRedeems(Long productId, LocalDate applyDate) {
+        return selectList(new LambdaQueryWrapper<TradeOrderDO>()
+                .eq(TradeOrderDO::getBizType, 1)
+                .ne(TradeOrderDO::getRedeemMode, 3)
+                .eq(TradeOrderDO::getProductId, productId)
+                .eq(TradeOrderDO::getApplyDate, applyDate)
+                .eq(TradeOrderDO::getStatus, "SUBMIT")
+                .orderByAsc(TradeOrderDO::getId));
+    }
+
+    /** 查询募集期产品已缴款（PAID）认购订单列表，供基金成立日统一按面值折算 */
+    default List<TradeOrderDO> selectPaidSubscriptionsByProduct(Long productId) {
+        return selectList(new LambdaQueryWrapper<TradeOrderDO>()
+                .eq(TradeOrderDO::getBizType, 0)
+                .eq(TradeOrderDO::getOrderKind, 1)
+                .eq(TradeOrderDO::getProductId, productId)
+                .eq(TradeOrderDO::getStatus, "PAID")
+                .orderByAsc(TradeOrderDO::getId));
+    }
 
     /** 游标分页按状态扫描订单（避免全表加载 OOM） */
     default List<TradeOrderDO> selectByStatusAfterId(String status, Integer bizType, Long afterId, int limit) {

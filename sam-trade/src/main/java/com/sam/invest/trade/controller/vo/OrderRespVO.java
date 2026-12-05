@@ -14,6 +14,7 @@ public class OrderRespVO {
     private String orderNo;
     private Integer bizType;
     private Integer redeemMode;
+    private Integer orderKind;
     private Long customerId;
     private String customerName;
     private Long productId;
@@ -35,6 +36,13 @@ public class OrderRespVO {
     private String statusLabel;
     private String cancelReason;
     private String remark;
+    private LocalDateTime coolingUntil;
+    private Integer callbackConfirmed;
+    private LocalDateTime callbackTime;
+    private String callbackOperator;
+    private LocalDate deferredDate;
+    private Integer hugeFlag;
+    private Integer largeRedeemAction;
     private LocalDateTime createTime;
     private LocalDateTime updateTime;
 

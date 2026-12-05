@@ -1,5 +1,6 @@
 package com.sam.invest.product.dal.dataobject;
 
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.sam.invest.common.pojo.BaseDO;
 import lombok.Data;
@@ -32,6 +33,9 @@ public class ProductDO extends BaseDO {
 
     /** 适当性越级策略：1-严格拦截 0-需确认放行 */
     private Integer forbidMismatch;
+
+    /** 越级申购冷静期小时数（0=不启用，推荐24） */
+    private Integer coolingPeriodHours;
 
     /** 最新单位净值 */
     private BigDecimal nav;
@@ -82,7 +86,48 @@ public class ProductDO extends BaseDO {
     /** 成立日期 */
     private LocalDate estDate;
 
-    /** 状态：0-正常 1-暂停申购 2-清算中 */
+    /** 募集期起始日（认购受理起点） */
+    private LocalDate raiseStartDate;
+
+    /** 募集期结束日（此后申购转为普通申购） */
+    private LocalDate raiseEndDate;
+
+    /** 封闭期截止日（该日前禁止申购与赎回） */
+    private LocalDate closedEndDate;
+
+    /** 募集期认购资金利息年化利率（成立日折算份额） */
+    private BigDecimal raiseInterestRate;
+
+    /** 巨额赎回检查开关：0-关闭 1-启用 */
+    private Integer hugeRedeemEnabled;
+
+    /** 巨额赎回阈值：单日净赎回/上一日总份额（默认 0.1000 = 10%） */
+    private BigDecimal hugeRedeemThreshold;
+
+    /** 巨额赎回策略：DEFER-超额整单顺延 PRORATA-按比例确认 CANCEL-超额整单撤销 */
+    private String hugeRedeemPolicy;
+
+    /** T+0 快速赎回开关（仅货币型 type=3 生效） */
+    private Integer quickRedeemEnabled;
+
+    /** 单客户单日 T+0 快速赎回限额（分，NULL 不限） */
+    private Long quickRedeemDailyLimit;
+
+    /** T+0 垫资池总额度（分，NULL 不限） */
+    private Long quickRedeemAdvanceMax;
+
+    /** T+0 垫资池当前余额（分，下单即垫付扣减、产品专户出金后回补） */
+    private Long quickRedeemAdvanceBalance;
+
+    /** 最新万份收益（元/万份，货币型） */
+    @TableField("profit_10k")
+    private BigDecimal profit10k;
+
+    /** 最新七日年化收益率（%，货币型） */
+    @TableField("annualized_7d")
+    private BigDecimal annualized7d;
+
+    /** 状态：0-正常 1-暂停申购 2-清算中 3-募集中 */
     private Integer status;
 
     private String remark;
@@ -110,4 +155,44 @@ public class ProductDO extends BaseDO {
 
     /** 产品专户联行号 */
     private String productBankNo;
+
+    /** 货币型产品类型值 */
+    public static final int TYPE_MONEY = 3;
+    /** 巨额赎回策略：超额整单顺延 */
+    public static final String HUGE_POLICY_DEFER = "DEFER";
+    /** 巨额赎回策略：按比例确认 */
+    public static final String HUGE_POLICY_PRORATA = "PRORATA";
+    /** 巨额赎回策略：超额整单撤销 */
+    public static final String HUGE_POLICY_CANCEL = "CANCEL";
+
+    /** 指定日期是否处于募集期（raise_start_date ≤ date ≤ raise_end_date） */
+    public boolean isRaisingPeriod(LocalDate date) {
+        if (raiseEndDate == null || date.isAfter(raiseEndDate)) {
+            return false;
+        }
+        return raiseStartDate == null || !date.isBefore(raiseStartDate);
+    }
+
+    /** 指定日期是否处于封闭期（募集中尚未成立不视作封闭期；成立后 closed_end_date 之前禁止申赎） */
+    public boolean isInClosedPeriod(LocalDate date) {
+        if (Integer.valueOf(3).equals(status)) {
+            return false;
+        }
+        return closedEndDate != null && !date.isAfter(closedEndDate);
+    }
+
+    /** 产品在指定日期是否已成立（成立日统一按面值折算认购份额） */
+    public boolean isEstablished(LocalDate date) {
+        return estDate != null && !estDate.isAfter(date);
+    }
+
+    /** 巨额赎回阈值（缺省 10%） */
+    public BigDecimal effectiveHugeRedeemThreshold() {
+        return hugeRedeemThreshold == null ? new BigDecimal("0.1000") : hugeRedeemThreshold;
+    }
+
+    /** 巨额赎回策略（缺省顺延 DEFER） */
+    public String effectiveHugeRedeemPolicy() {
+        return hugeRedeemPolicy == null || hugeRedeemPolicy.isBlank() ? HUGE_POLICY_DEFER : hugeRedeemPolicy;
+    }
 }

@@ -304,6 +304,8 @@ export interface TradeDateInfo {
   applyDate: string
   confirmDate: string
   calendarInitialized: boolean
+  cutOffTime?: string
+  afterCutOff?: boolean
 }
 
 export interface TradeCalendarDay {

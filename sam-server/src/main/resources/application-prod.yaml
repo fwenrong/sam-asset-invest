@@ -1,0 +1,23 @@
+# ================= 生产环境（启动加 --spring.profiles.active=prod） =================
+spring:
+  config:
+    activate:
+      on-profile: prod
+  flyway:
+    clean-disabled: true
+
+sam:
+  security:
+    login:
+      # 生产环境强制每次登录校验图片验证码
+      captcha-fail-threshold: 0
+
+springdoc:
+  swagger-ui:
+    enabled: false
+  api-docs:
+    enabled: false
+
+logging:
+  level:
+    com.sam.invest: info

@@ -36,4 +36,7 @@ public class SwitchCreateReqVO {
 
     @Size(max = 64, message = "幂等键最长 64 字符")
     private String clientReqId;
+
+    /** 委托提交时刻（可空默认当前系统时间，用于 15:00 收市截点判定） */
+    private java.time.LocalDateTime orderTime;
 }

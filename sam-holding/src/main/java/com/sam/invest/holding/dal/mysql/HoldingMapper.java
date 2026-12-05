@@ -32,6 +32,10 @@ public interface HoldingMapper extends BaseMapper<HoldingDO> {
     @Select("SELECT * FROM holding WHERE customer_id = #{customerId} AND product_id = #{productId} FOR UPDATE")
     HoldingDO lockByCustomerProduct(@Param("customerId") Long customerId, @Param("productId") Long productId);
 
+    /** 汇总产品有效持仓总份额（用于巨额赎回阈值核算） */
+    @Select("SELECT COALESCE(SUM(shares), 0) FROM holding WHERE product_id = #{productId} AND deleted = 0 AND shares > 0")
+    BigDecimal sumTotalSharesByProduct(@Param("productId") Long productId);
+
     /** 游标分页查询产品有效持仓（shares > 0），避免分红生成明细时全表加载 OOM */
     default List<HoldingDO> selectPositiveByProductAfterId(Long productId, Long afterId, int limit) {
         return selectList(new LambdaQueryWrapper<HoldingDO>()

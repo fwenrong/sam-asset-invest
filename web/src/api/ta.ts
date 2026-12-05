@@ -50,6 +50,105 @@ export function confirmSwitch(switchId: string) {
   return request.post('/ta/switch/confirm', null, { params: { switchId } }) as Promise<TaConfirm>
 }
 
+export function establishIpo(productId: string, establishDate?: string) {
+  return request.post('/ta/ipo/establish', null, { params: { productId, establishDate } }) as Promise<{
+    productId: string
+    establishDate: string
+    newStatus: number
+    convertedCount: number
+    failedCount: number
+    totalShares: string
+  }>
+}
+
+export interface HugeRedeemCheckResp {
+  productId: string
+  tradeDate: string
+  prevTotalShares: string
+  redeemAppliedShares: string
+  purchaseAppliedShares: string
+  netRedeemShares: string
+  ratio: string
+  threshold: string
+  policy: string
+  quotaShares: string
+  triggered: boolean
+}
+
+export interface HugeRedeemDecisionRow {
+  id: string
+  productId: string
+  productCode: string
+  productName: string
+  tradeDate: string
+  prevTotalShares: string
+  redeemAppliedShares: string
+  purchaseAppliedShares: string
+  netRedeemShares: string
+  ratio: string
+  threshold: string
+  policy: string
+  quotaShares: string
+  confirmRatio?: string
+  confirmedShares?: string
+  deferredShares?: string
+  cancelledShares?: string
+  status: string
+  operator?: string
+  remark?: string
+}
+
+export function checkHugeRedeem(productId: string, tradeDate?: string) {
+  return request.get('/ta/huge-redeem/check', { params: { productId, tradeDate } }) as Promise<HugeRedeemCheckResp>
+}
+
+export function processHugeRedeem(productId: string, tradeDate?: string, policy?: string) {
+  return request.post('/ta/huge-redeem/process', null, {
+    params: { productId, tradeDate, policy },
+  }) as Promise<HugeRedeemDecisionRow>
+}
+
+export function getHugeRedeemPage(params: { productId?: string; pageNo: number; pageSize: number }) {
+  return request.get('/ta/huge-redeem/page', { params }) as Promise<{ total: number; list: HugeRedeemDecisionRow[] }>
+}
+
+export interface MoneyFundAccrualRow {
+  id: string
+  productId: string
+  customerId: string
+  accrualDate: string
+  holdingShares: string
+  profit10k: string
+  sharesGain: string
+  ledgerNo?: string
+}
+
+export function settleMoneyFundYield(productId: string, profit10k: number, yieldDate?: string, annualized7d?: number) {
+  return request.post('/ta/money-fund/settle-yield', null, {
+    params: { productId, profit10k, yieldDate, annualized7d },
+  }) as Promise<{
+    productId: string
+    yieldDate: string
+    profit10k: string
+    annualized7d: string
+    settledCount: number
+    skippedCount: number
+    totalGainShares: string
+  }>
+}
+
+export function getMoneyFundAccruals(params: {
+  productId?: string
+  customerId?: string
+  pageNo: number
+  pageSize: number
+}) {
+  return request.get('/ta/money-fund/accruals', { params }) as Promise<{
+    total: number
+    list: MoneyFundAccrualRow[]
+  }>
+}
+
 export function getConfirmPage(params: {
   pageNo: number
   pageSize: number

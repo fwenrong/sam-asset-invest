@@ -88,8 +88,19 @@ public class FundSwitchServiceImpl implements FundSwitchService {
         CustomerDO customer = customerService.getValidCustomer(reqVO.getCustomerId());
         ProductDO fromProduct = productService.getValidProduct(reqVO.getFromProductId());
         ProductDO toProduct = productService.getValidProduct(reqVO.getToProductId());
-        LocalDate applyDate = tradeCalendarService.nextOrSameTradingDay(LocalDate.now());
-        return evaluateSwitch(reqVO, customer, fromProduct, toProduct, applyDate, false).preview();
+        java.time.LocalDateTime submitMoment = reqVO.getOrderTime() != null ? reqVO.getOrderTime() : java.time.LocalDateTime.now();
+        LocalDate applyDate = tradeCalendarService.resolveApplyDate(submitMoment.toLocalDate(), submitMoment);
+        SwitchPreviewRespVO pv = evaluateSwitch(reqVO, customer, fromProduct, toProduct, applyDate, false).preview();
+        boolean dayOpen = tradeCalendarService.isTradingDay(submitMoment.toLocalDate());
+        boolean afterCut = dayOpen && !applyDate.equals(submitMoment.toLocalDate());
+        pv.setApplyDate(applyDate);
+        pv.setConfirmDate(tradeCalendarService.addTradingDays(applyDate, 1));
+        pv.setAfterCutOff(afterCut);
+        pv.setCutOffNotice(!dayOpen
+                ? "今日休市，转换受理顺延至 " + applyDate
+                : (afterCut ? "已过当日 " + tradeCalendarService.getCutOffTimeText() + " 收市截点，顺延至 " + applyDate
+                        : "今日交易时段内受理，归属 " + applyDate));
+        return pv;
     }
 
     @Override
@@ -122,7 +133,8 @@ public class FundSwitchServiceImpl implements FundSwitchService {
         CustomerDO customer = customerService.getValidCustomer(reqVO.getCustomerId());
         ProductDO fromProduct = productService.getValidProduct(reqVO.getFromProductId());
         ProductDO toProduct = productService.getValidProduct(reqVO.getToProductId());
-        LocalDate applyDate = tradeCalendarService.nextOrSameTradingDay(LocalDate.now());
+        java.time.LocalDateTime submitMoment = reqVO.getOrderTime() != null ? reqVO.getOrderTime() : java.time.LocalDateTime.now();
+        LocalDate applyDate = tradeCalendarService.resolveApplyDate(submitMoment.toLocalDate(), submitMoment);
 
         EvaluationResult eval = evaluateSwitch(reqVO, customer, fromProduct, toProduct, applyDate, true);
         if (eval.blockingException() != null) {
@@ -316,8 +328,12 @@ public class FundSwitchServiceImpl implements FundSwitchService {
             blockEx = ErrorCodeConstants.SWITCH_SAME_PRODUCT.exception();
         } else if (fromProduct.getStatus() == 2) {
             blockEx = new ServiceException(400, "转出产品清算中，禁止转换");
+        } else if (fromProduct.getStatus() == 3 || fromProduct.getStatus() == 4 || fromProduct.isInClosedPeriod(applyDate)) {
+            blockEx = new ServiceException(400, "转出产品处于募集期或封闭期，禁止基金转换");
+        } else if (toProduct.getStatus() == 4 || toProduct.isInClosedPeriod(applyDate)) {
+            blockEx = new ServiceException(400, "转入产品处于封闭期，禁止基金转换");
         } else if (toProduct.getStatus() != 0) {
-            blockEx = new ServiceException(400, toProduct.getStatus() == 2 ? "转入产品清算中，禁止转换" : "转入产品已暂停申购，禁止转入");
+            blockEx = new ServiceException(400, toProduct.getStatus() == 2 ? "转入产品清算中，禁止转换" : "转入产品已暂停申购/处于募集期，禁止转入");
         } else if (fromProduct.getNav() == null || fromProduct.getNav().compareTo(BigDecimal.ZERO) <= 0
                 || toProduct.getNav() == null || toProduct.getNav().compareTo(BigDecimal.ZERO) <= 0) {
             blockEx = new ServiceException(400, "转出或转入产品净值无效，暂不可转换");

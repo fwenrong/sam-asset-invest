@@ -1,7 +1,9 @@
 package com.sam.invest.dividend.service;
 
 import com.sam.invest.common.pojo.PageResult;
+import com.sam.invest.dividend.controller.vo.DividendMethodChangeReqVO;
 import com.sam.invest.dividend.dal.dataobject.DividendDetailDO;
+import com.sam.invest.dividend.dal.dataobject.DividendMethodChangeDO;
 import com.sam.invest.dividend.dal.dataobject.DividendPlanDO;
 
 import java.util.List;
@@ -26,4 +28,16 @@ public interface DividendService {
 
     /** 方案明细 */
     List<DividendDetailDO> getDetails(Long planId);
+
+    /** 提交客户默认分红方式变更单（现金分红 ↔ 红利再投，T+1生效） */
+    DividendMethodChangeDO submitMethodChange(DividendMethodChangeReqVO reqVO);
+
+    /** 确认并生效分红方式变更单（回写 holding.dividend_method） */
+    void applyMethodChange(Long id);
+
+    /** 撤销待生效分红方式变更单 */
+    void cancelMethodChange(Long id);
+
+    /** 分红方式变更单分页 */
+    PageResult<DividendMethodChangeDO> getMethodChangePage(Long customerId, Long productId, String status, int pageNo, int pageSize);
 }

@@ -17,9 +17,13 @@ public class OrderCreateReqVO {
     @Min(0) @Max(1)
     private Integer bizType;
 
-    /** 赎回模式：0-按金额 1-按份额 2-全额清仓（仅 bizType=1 生效） */
-    @Min(0) @Max(2)
+    /** 赎回模式：0-按金额 1-按份额 2-全额清仓 3-T+0快速赎回（仅 bizType=1 且货币型生效） */
+    @Min(0) @Max(3)
     private Integer redeemMode;
+
+    /** 订单类别：0-常规申赎 1-募集期认购（可空，募集中产品自动识别为 1） */
+    @Min(0) @Max(1)
+    private Integer orderKind;
 
     @NotNull(message = "客户不能为空")
     private Long customerId;
@@ -47,4 +51,11 @@ public class OrderCreateReqVO {
 
     /** 若产品允许越级确认（forbidMismatch=0），前端风险提示弹窗二次确认后传 true */
     private Boolean confirmRiskMismatch;
+
+    /** 巨额赎回客户意愿：0-顺延下一交易日 1-取消未确认部分 */
+    @Min(0) @Max(1)
+    private Integer largeRedeemAction;
+
+    /** 委托提交时刻（可空默认当前系统时间，用于 15:00 收市截点判定与柜台回放） */
+    private java.time.LocalDateTime orderTime;
 }

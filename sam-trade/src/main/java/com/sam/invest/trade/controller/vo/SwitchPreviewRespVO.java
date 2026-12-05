@@ -26,4 +26,9 @@ public class SwitchPreviewRespVO {
 
     private Boolean punitiveFeeTriggered;
     private String feeRemark;
+
+    private java.time.LocalDate applyDate;
+    private java.time.LocalDate confirmDate;
+    private Boolean afterCutOff;
+    private String cutOffNotice;
 }

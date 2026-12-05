@@ -4,18 +4,25 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/stores/user'
 import {
   announcePlan,
+  applyMethodChange,
+  cancelMethodChange,
   createPlan,
   generateDetails,
   getDetails,
+  getMethodChangePage,
   getPlanPage,
   payPlan,
+  submitMethodChange,
   type DividendDetail,
   type DividendPlan,
+  type MethodChangeRow,
 } from '@/api/dividend'
+import { getCustomerPage, type CustomerRow } from '@/api/customer'
 import { getProductPage, type ProductRow } from '@/api/product'
 import { fenToYuan } from '@/utils/money'
 
 const userStore = useUserStore()
+const activePane = ref<'plan' | 'methodChange'>('plan')
 
 const STATUS_LABELS: Record<string, string> = {
   DRAFT: '预案',
@@ -29,7 +36,9 @@ const STATUS_CLASS: Record<string, string> = {
   GENERATED: 'info',
   PAID: 'ok',
 }
-const METHOD_LABELS = ['现金分红', '红利再投']
+const METHOD_LABELS = ['现金分红', '红利再投', '按客户默认']
+const CHANGE_STATUS_LABELS: Record<string, string> = { PENDING: '待确认', APPLIED: '已生效', CANCELLED: '已撤销' }
+const CHANGE_STATUS_CLASS: Record<string, string> = { PENDING: 'warn', APPLIED: 'ok', CANCELLED: 'frozen' }
 
 const loading = ref(false)
 const rows = ref<DividendPlan[]>([])
@@ -105,7 +114,9 @@ async function onPay(row: DividendPlan) {
   const tip =
     row.method === 0
       ? '发放后将为每条明细生成返款单（可在「资金清算」页执行划款）。'
-      : '发放后将按除息净值折算份额，写 TA 确认与份额台账并更新持仓。'
+      : row.method === 2
+        ? '发放后将按每户持仓默认偏好分别处理（现金生成返款单，再投按除息净值折算份额）。'
+        : '发放后将按除息净值折算份额，写 TA 确认与份额台账并更新持仓。'
   await ElMessageBox.confirm(`确认发放方案 ${row.planNo}？${tip}`, '发放', { type: 'warning' })
   await payPlan(row.id)
   ElMessage.success('已发放')
@@ -178,30 +189,120 @@ async function save() {
   }
 }
 
-onMounted(load)
+/* ---------- 客户默认分红方式变更单 ---------- */
+const changeLoading = ref(false)
+const changeRows = ref<MethodChangeRow[]>([])
+const changeTotal = ref(0)
+const changeQuery = reactive({ pageNo: 1, pageSize: 10, status: '' })
+const changeDialogVisible = ref(false)
+const changeSaving = ref(false)
+const customers = ref<CustomerRow[]>([])
+const changeForm = reactive({ customerId: '', productId: '', toMethod: 1, remark: '' })
+
+async function loadChanges() {
+  changeLoading.value = true
+  try {
+    const res = await getMethodChangePage({
+      pageNo: changeQuery.pageNo,
+      pageSize: changeQuery.pageSize,
+      status: changeQuery.status || undefined,
+    })
+    changeRows.value = res.list
+    changeTotal.value = Number(res.total)
+  } finally {
+    changeLoading.value = false
+  }
+}
+
+async function openCreateChange() {
+  Object.assign(changeForm, { customerId: '', productId: '', toMethod: 1, remark: '' })
+  changeDialogVisible.value = true
+  const [c, p] = await Promise.all([
+    getCustomerPage({ pageNo: 1, pageSize: 200 }),
+    getProductPage({ pageNo: 1, pageSize: 200 }),
+  ])
+  customers.value = c.list
+  products.value = p.list
+}
+
+async function saveChange() {
+  if (!changeForm.customerId || !changeForm.productId) {
+    ElMessage.warning('请选择客户与产品')
+    return
+  }
+  changeSaving.value = true
+  try {
+    await submitMethodChange({
+      customerId: changeForm.customerId,
+      productId: changeForm.productId,
+      toMethod: changeForm.toMethod,
+      remark: changeForm.remark || undefined,
+    })
+    ElMessage.success('分红方式变更单已提交（T+1确认生效）')
+    changeDialogVisible.value = false
+    activePane.value = 'methodChange'
+    await loadChanges()
+  } finally {
+    changeSaving.value = false
+  }
+}
+
+async function onApplyChange(row: MethodChangeRow) {
+  await ElMessageBox.confirm(`确认将变更单 ${row.changeNo} 生效并更新持仓默认分红方式？`, '确认生效', { type: 'warning' })
+  await applyMethodChange(row.id)
+  ElMessage.success('变更已生效')
+  await loadChanges()
+}
+
+async function onCancelChange(row: MethodChangeRow) {
+  await ElMessageBox.confirm(`确认撤销变更单 ${row.changeNo}？`, '撤销确认', { type: 'warning' })
+  await cancelMethodChange(row.id)
+  ElMessage.success('变更单已撤销')
+  await loadChanges()
+}
+
+onMounted(async () => {
+  await load()
+  loadChanges().catch(() => {})
+})
 </script>
 
 <template>
   <div>
     <div class="toolbar card">
-      <el-input
-        v-model="query.keyword"
-        placeholder="方案编号 / 产品名称"
-        clearable
-        style="width: 220px"
-        @keyup.enter="load"
-      />
-      <el-select v-model="query.status" placeholder="状态" clearable style="width: 140px">
-        <el-option v-for="(label, key) in STATUS_LABELS" :key="key" :label="label" :value="key" />
-      </el-select>
-      <el-button type="primary" @click="load">查询</el-button>
+      <el-radio-group v-model="activePane" style="margin-right: 10px">
+        <el-radio-button value="plan">分红方案</el-radio-button>
+        <el-radio-button value="methodChange" @click="loadChanges">分红方式变更单</el-radio-button>
+      </el-radio-group>
+      <template v-if="activePane === 'plan'">
+        <el-input
+          v-model="query.keyword"
+          placeholder="方案编号 / 产品名称"
+          clearable
+          style="width: 200px"
+          @keyup.enter="load"
+        />
+        <el-select v-model="query.status" placeholder="状态" clearable style="width: 130px">
+          <el-option v-for="(label, key) in STATUS_LABELS" :key="key" :label="label" :value="key" />
+        </el-select>
+        <el-button type="primary" @click="load">查询</el-button>
+      </template>
+      <template v-else>
+        <el-select v-model="changeQuery.status" placeholder="变更状态" clearable style="width: 130px">
+          <el-option v-for="(label, key) in CHANGE_STATUS_LABELS" :key="key" :label="label" :value="key" />
+        </el-select>
+        <el-button type="primary" @click="loadChanges">查询</el-button>
+      </template>
       <div class="toolbar-spacer" />
+      <el-button v-if="userStore.hasPerm('dividend:save')" type="primary" plain @click="openCreateChange">
+        变更分红方式
+      </el-button>
       <el-button v-if="userStore.hasPerm('dividend:save')" type="primary" @click="openCreate">
         新建方案
       </el-button>
     </div>
 
-    <div class="table card">
+    <div v-show="activePane === 'plan'" class="table card">
       <el-table v-loading="loading" :data="rows" stripe @row-click="openDetail">
         <el-table-column prop="planNo" label="方案编号" width="150" />
         <el-table-column prop="productName" label="产品" min-width="180" show-overflow-tooltip />
@@ -268,6 +369,59 @@ onMounted(load)
         layout="total, prev, pager, next"
         style="margin-top: 14px; justify-content: flex-end"
         @change="load"
+      />
+    </div>
+
+    <!-- 分红方式变更单列表 -->
+    <div v-show="activePane === 'methodChange'" class="table card">
+      <el-table v-loading="changeLoading" :data="changeRows" stripe>
+        <el-table-column prop="changeNo" label="变更单号" width="160" />
+        <el-table-column prop="customerName" label="客户" min-width="110" show-overflow-tooltip />
+        <el-table-column prop="productName" label="产品" min-width="160" show-overflow-tooltip />
+        <el-table-column label="变更前 → 变更后" width="175">
+          <template #default="{ row }">
+            <span>{{ METHOD_LABELS[(row as MethodChangeRow).fromMethod] }}</span>
+            <span style="margin: 0 4px">→</span>
+            <strong style="color: var(--blue-600)">{{ METHOD_LABELS[(row as MethodChangeRow).toMethod] }}</strong>
+          </template>
+        </el-table-column>
+        <el-table-column prop="effectiveDate" label="预计生效日" width="110" />
+        <el-table-column label="状态" width="95">
+          <template #default="{ row }">
+            <span class="status-pill" :class="CHANGE_STATUS_CLASS[(row as MethodChangeRow).status]">
+              <span class="dot" />{{ CHANGE_STATUS_LABELS[(row as MethodChangeRow).status] || (row as MethodChangeRow).status }}
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="remark" label="备注" min-width="130" show-overflow-tooltip />
+        <el-table-column label="操作" width="135" fixed="right">
+          <template #default="{ row }">
+            <el-button
+              v-if="userStore.hasPerm('dividend:save') && (row as MethodChangeRow).status === 'PENDING'"
+              link
+              type="success"
+              @click="onApplyChange(row as MethodChangeRow)"
+            >
+              确认生效
+            </el-button>
+            <el-button
+              v-if="userStore.hasPerm('dividend:save') && (row as MethodChangeRow).status === 'PENDING'"
+              link
+              type="danger"
+              @click="onCancelChange(row as MethodChangeRow)"
+            >
+              撤销
+            </el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <el-pagination
+        v-model:current-page="changeQuery.pageNo"
+        v-model:page-size="changeQuery.pageSize"
+        :total="changeTotal"
+        layout="total, prev, pager, next"
+        style="margin-top: 14px; justify-content: flex-end"
+        @change="loadChanges"
       />
     </div>
 
@@ -350,6 +504,7 @@ onMounted(load)
           <el-radio-group v-model="form.method">
             <el-radio :value="0">现金分红</el-radio>
             <el-radio :value="1">红利再投</el-radio>
+            <el-radio :value="2">按持仓客户默认偏好</el-radio>
           </el-radio-group>
         </el-form-item>
         <el-form-item label="备注">
@@ -362,6 +517,35 @@ onMounted(load)
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="saving" @click="save">保存预案</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 提交分红方式变更单 -->
+    <el-dialog v-model="changeDialogVisible" title="提交分红方式变更单" width="480px">
+      <el-form :model="changeForm" label-width="100px">
+        <el-form-item label="客户">
+          <el-select v-model="changeForm.customerId" filterable style="width: 100%">
+            <el-option v-for="c in customers" :key="c.id" :label="`${c.name}（${c.customerNo}）`" :value="c.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="产品">
+          <el-select v-model="changeForm.productId" filterable style="width: 100%">
+            <el-option v-for="p in products" :key="p.id" :label="`${p.shortName || p.name}（${p.productCode}）`" :value="p.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="目标方式">
+          <el-radio-group v-model="changeForm.toMethod">
+            <el-radio :value="0">现金分红</el-radio>
+            <el-radio :value="1">红利再投</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="changeForm.remark" type="textarea" :rows="2" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="changeDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="changeSaving" @click="saveChange">提交变更</el-button>
       </template>
     </el-dialog>
   </div>

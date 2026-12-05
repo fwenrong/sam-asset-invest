@@ -13,8 +13,9 @@ export interface OrderLog {
 export interface OrderRow {
   id: string
   orderNo: string
-  bizType: number // 0 申购 1 赎回
-  redeemMode?: number // 0 按金额 1 按份额 2 全额清仓
+  bizType: number // 0 申购/认购 1 赎回
+  orderKind?: number // 0 普通申购 1 募集期认购
+  redeemMode?: number // 0 按金额 1 按份额 2 全额清仓 3 T+0快速赎回
   customerId: string
   customerName: string
   productId: string
@@ -35,6 +36,13 @@ export interface OrderRow {
   status: string
   statusLabel: string
   cancelReason?: string
+  coolingUntil?: string
+  callbackConfirmed?: number // 0 无须 1 待回访 2 已通过 -1 已拒绝
+  callbackTime?: string
+  callbackOperator?: string
+  deferredDate?: string
+  hugeFlag?: number
+  largeRedeemAction?: number // 0 顺延下一交易日 1 取消未确认部分
   remark?: string
   createTime: string
   updateTime?: string
@@ -78,6 +86,15 @@ export interface OrderPreviewResp {
   estimatedNetOrPayout: string
   punitiveFeeTriggered: boolean
   feeRemark?: string
+  applyDate?: string
+  confirmDate?: string
+  afterCutOff?: boolean
+  cutOffNotice?: string
+  orderKind?: number
+  coolingPeriodHours?: number
+  hugeRedeemWarning?: string
+  quickRedeemAvailable?: boolean
+  quickRedeemDailyRemaining?: string
 }
 
 export function previewOrder(data: {
@@ -89,6 +106,9 @@ export function previewOrder(data: {
   amount?: number
   redeemShares?: number
   confirmRiskMismatch?: boolean
+  orderKind?: number
+  largeRedeemAction?: number
+  orderTime?: string
 }) {
   return request.post('/trade/order/preview', data) as Promise<OrderPreviewResp>
 }
@@ -105,12 +125,19 @@ export function createOrder(data: {
   remark?: string
   clientReqId?: string
   confirmRiskMismatch?: boolean
+  orderKind?: number
+  largeRedeemAction?: number
+  orderTime?: string
 }) {
   return request.post('/trade/order/create', data) as Promise<OrderRow>
 }
 
 export function cancelOrder(id: string, reason?: string) {
   return request.put('/trade/order/cancel', { id, reason })
+}
+
+export function confirmOrderCallback(id: string, pass: boolean, remark?: string) {
+  return request.put('/trade/order/callback-confirm', null, { params: { id, pass, remark } }) as Promise<OrderRow>
 }
 
 /* ==================== 基金转换 ==================== */
@@ -160,6 +187,10 @@ export interface SwitchPreviewResp {
   estimatedInShares: string
   punitiveFeeTriggered: boolean
   feeRemark?: string
+  applyDate?: string
+  confirmDate?: string
+  afterCutOff?: boolean
+  cutOffNotice?: string
 }
 
 export function getSwitchPage(params: {

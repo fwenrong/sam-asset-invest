@@ -24,6 +24,7 @@ export interface ProductRow {
   type: number // 0 股票 1 债券 2 混合 3 货币 4 指数 5 QDII
   riskLevel: string
   forbidMismatch?: number
+  coolingPeriodHours?: number
   nav: string
   navAcc: string
   navDate?: string
@@ -43,7 +44,20 @@ export interface ProductRow {
   minRedeemShares?: string
   minHoldingShares?: string
   estDate?: string
-  status: number // 0 正常 1 暂停申购 2 清算中
+  raiseStartDate?: string
+  raiseEndDate?: string
+  closedEndDate?: string
+  raiseInterestRate?: string
+  hugeRedeemEnabled?: number
+  hugeRedeemThreshold?: string
+  hugeRedeemPolicy?: string
+  quickRedeemEnabled?: number
+  quickRedeemDailyLimit?: string
+  quickRedeemAdvanceMax?: string
+  quickRedeemAdvanceBalance?: string
+  profit10k?: string
+  annualized7d?: string
+  status: number // 0 正常 1 暂停申购 2 清算中 3 募集中 4 封闭期
   remark?: string
   createTime: string
   /** 募集账户（缴款入金）：开户行 */
@@ -87,6 +101,19 @@ export interface ProductSave {
   shortName?: string
   type: number
   riskLevel?: string
+  status?: number
+  coolingPeriodHours?: number
+  raiseStartDate?: string
+  raiseEndDate?: string
+  closedEndDate?: string
+  raiseInterestRate?: string
+  hugeRedeemEnabled?: number
+  hugeRedeemThreshold?: string
+  hugeRedeemPolicy?: string
+  quickRedeemEnabled?: number
+  quickRedeemDailyLimit?: number
+  quickRedeemAdvanceMax?: number
+  quickRedeemAdvanceBalance?: number
   manager?: string
   custodian?: string
   feePurchase?: string
@@ -127,6 +154,7 @@ export function updateProductStatus(id: string, status: number) {
 export interface ProductRulesSave {
   productId: string
   forbidMismatch: number
+  coolingPeriodHours?: number
   minPurchaseAmount: number
   minAddPurchaseAmount: number
   maxSinglePurchaseAmount?: number | null
@@ -134,6 +162,17 @@ export interface ProductRulesSave {
   maxHoldingAmount?: number | null
   minRedeemShares: number
   minHoldingShares: number
+  raiseStartDate?: string
+  raiseEndDate?: string
+  closedEndDate?: string
+  raiseInterestRate?: number
+  hugeRedeemEnabled?: number
+  hugeRedeemThreshold?: number
+  hugeRedeemPolicy?: string
+  quickRedeemEnabled?: number
+  quickRedeemDailyLimit?: number | null
+  quickRedeemAdvanceMax?: number | null
+  quickRedeemAdvanceBalance?: number | null
   feeTiers: ProductFeeTier[]
 }
 

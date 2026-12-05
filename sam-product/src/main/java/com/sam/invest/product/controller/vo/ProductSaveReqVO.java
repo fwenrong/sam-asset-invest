@@ -36,6 +36,26 @@ public class ProductSaveReqVO {
     /** 适当性越级策略：1-严格拦截 0-需确认放行 */
     private Integer forbidMismatch;
 
+    /** 越级申购冷静期小时数（0=不启用，推荐24） */
+    private Integer coolingPeriodHours;
+
+    /** 产品状态：0-正常 1-暂停申购 2-清算中 3-募集中 4-封闭期（新建默认0） */
+    private Integer status;
+
+    private LocalDate raiseStartDate;
+    private LocalDate raiseEndDate;
+    private LocalDate closedEndDate;
+    private BigDecimal raiseInterestRate;
+    private Integer hugeRedeemEnabled;
+    private BigDecimal hugeRedeemThreshold;
+    private String hugeRedeemPolicy;
+    private Integer quickRedeemEnabled;
+    private Long quickRedeemDailyLimit;
+    private Long quickRedeemAdvanceMax;
+    private Long quickRedeemAdvanceBalance;
+    private BigDecimal profit10k;
+    private BigDecimal annualized7d;
+
     private Long minPurchaseAmount;
     private Long minAddPurchaseAmount;
     private Long maxSinglePurchaseAmount;

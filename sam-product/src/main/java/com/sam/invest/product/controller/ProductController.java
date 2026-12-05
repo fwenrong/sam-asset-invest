@@ -64,8 +64,18 @@ public class ProductController {
             vo.setType(p.getType());
             vo.setRiskLevel(p.getRiskLevel());
             vo.setForbidMismatch(p.getForbidMismatch());
+            vo.setCoolingPeriodHours(p.getCoolingPeriodHours());
             vo.setNav(p.getNav());
             vo.setStatus(p.getStatus());
+            vo.setQuickRedeemEnabled(p.getQuickRedeemEnabled());
+            vo.setQuickRedeemDailyLimit(p.getQuickRedeemDailyLimit());
+            vo.setQuickRedeemAdvanceBalance(p.getQuickRedeemAdvanceBalance());
+            vo.setHugeRedeemEnabled(p.getHugeRedeemEnabled());
+            vo.setHugeRedeemThreshold(p.getHugeRedeemThreshold());
+            vo.setHugeRedeemPolicy(p.getHugeRedeemPolicy());
+            vo.setClosedEndDate(p.getClosedEndDate());
+            vo.setRaiseStartDate(p.getRaiseStartDate());
+            vo.setRaiseEndDate(p.getRaiseEndDate());
             vo.setFeePurchase(p.getFeePurchase());
             vo.setFeeRedeem(p.getFeeRedeem());
             vo.setMinPurchaseAmount(p.getMinPurchaseAmount());

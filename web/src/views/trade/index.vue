@@ -7,6 +7,7 @@ import { useUserStore } from '@/stores/user'
 import {
   cancelOrder,
   cancelSwitch,
+  confirmOrderCallback,
   createOrder,
   createSwitch,
   getOrderDetail,
@@ -55,6 +56,9 @@ const ACTION_LABELS: Record<string, string> = {
   register: '份额登记',
   payout_done: '返款完成',
   cancel: '撤单',
+  QUICK_REDEEM: 'T+0快赎',
+  CALLBACK_CONFIRM: '回访确认',
+  HUGE_REDEEM: '巨额赎回处置',
 }
 
 const TYPE_LABELS = ['申购', '赎回']
@@ -197,12 +201,13 @@ const saving = ref(false)
 const formRef = ref()
 const form = reactive({
   bizType: 0 as number,
-  redeemMode: 0 as number, // 0 按金额 1 按份额 2 一键全额清仓
+  redeemMode: 0 as number, // 0 按金额 1 按份额 2 一键全额清仓 3 T+0快速赎回
   customerId: '' as string,
   productId: '' as string,
   fundAccountId: '' as string,
   amount: undefined as number | undefined,
   redeemShares: undefined as number | undefined,
+  largeRedeemAction: 0 as number,
   remark: '',
   confirmRiskMismatch: false,
   /** 幂等键：对话框打开时生成，防网络重试/双击重复下单 */
@@ -215,7 +220,7 @@ const previewLoading = ref(false)
 let previewTimer: ReturnType<typeof setTimeout> | null = null
 
 const hasInputForPreview = computed(() => {
-  if (form.bizType === 0 || form.redeemMode === 0) return Boolean(form.amount && form.amount > 0)
+  if (form.bizType === 0 || form.redeemMode === 0 || form.redeemMode === 3) return Boolean(form.amount && form.amount > 0)
   if (form.redeemMode === 1) return Boolean(form.redeemShares && form.redeemShares > 0)
   return true
 })
@@ -237,6 +242,7 @@ async function runPreview() {
       amount: amountFen,
       redeemShares: form.bizType === 1 && form.redeemMode === 1 ? form.redeemShares : undefined,
       confirmRiskMismatch: form.confirmRiskMismatch,
+      largeRedeemAction: form.bizType === 1 ? form.largeRedeemAction : undefined,
     })
   } catch {
     preview.value = null
@@ -274,6 +280,7 @@ watch(
       form.fundAccountId,
       form.amount,
       form.redeemShares,
+      form.largeRedeemAction,
     ] as const,
   ([open, , , cId, pId]) => {
     form.confirmRiskMismatch = false
@@ -311,6 +318,7 @@ async function openCreate() {
   customerAccounts.value = []
   form.amount = undefined
   form.redeemShares = undefined
+  form.largeRedeemAction = 0
   form.remark = ''
   form.confirmRiskMismatch = false
   preview.value = null
@@ -343,7 +351,7 @@ async function save() {
     ElMessage.warning('该产品已暂停申购')
     return
   }
-  if ((form.bizType === 0 || form.redeemMode === 0) && (!form.amount || form.amount <= 0)) {
+  if ((form.bizType === 0 || form.redeemMode === 0 || form.redeemMode === 3) && (!form.amount || form.amount <= 0)) {
     ElMessage.warning('请输入大于 0 的交易金额')
     return
   }
@@ -357,24 +365,29 @@ async function save() {
   }
   saving.value = true
   try {
-    await createOrder({
+    const created = await createOrder({
       bizType: form.bizType,
       redeemMode: form.bizType === 1 ? form.redeemMode : 0,
       customerId: form.customerId,
       productId: form.productId,
       fundAccountId: form.fundAccountId || undefined,
-      amount: form.bizType === 0 || form.redeemMode === 0 ? yuanToFen(form.amount) : undefined,
+      amount: form.bizType === 0 || form.redeemMode === 0 || form.redeemMode === 3 ? yuanToFen(form.amount) : undefined,
       redeemShares: form.bizType === 1 && form.redeemMode === 1 ? form.redeemShares : undefined,
+      largeRedeemAction: form.bizType === 1 ? form.largeRedeemAction : undefined,
       remark: form.remark || undefined,
       clientReqId: form.clientReqId || undefined,
       confirmRiskMismatch: form.confirmRiskMismatch || undefined,
     })
     ElMessage.success(
       form.bizType === 0
-        ? '申购已提交并冻结账户资金，预计 T+1 确认'
-        : form.redeemMode === 2
-          ? '全额清仓赎回已提交并冻结全部可用份额，预计 T+1 确认'
-          : '赎回已提交并冻结在途份额，预计 T+1 确认',
+        ? created.orderKind === 1
+          ? '募集期认购已提交并冻结资金，将于基金成立日统一折算份额'
+          : '申购已提交并冻结账户资金，预计 T+1 确认'
+        : form.redeemMode === 3
+          ? 'T+0 快速赎回已完成垫资划付，资金已实时到账'
+          : form.redeemMode === 2
+            ? '全额清仓赎回已提交并冻结全部可用份额，预计 T+1 确认'
+            : '赎回已提交并冻结在途份额，预计 T+1 确认',
     )
     dialogVisible.value = false
     await load()
@@ -518,7 +531,22 @@ async function onCancelSwitch(row: SwitchOrderRow) {
   await load()
 }
 
-/* ---------- 撤单 ---------- */
+/* ---------- 撤单与回访确认 ---------- */
+async function onCallbackConfirm(row: OrderRow, pass: boolean) {
+  const title = pass ? '适当性越级回访通过' : '回访拒绝并全额退款撤单'
+  const { value } = await ElMessageBox.prompt(
+    `${title}：订单 ${row.orderNo}（${row.customerName} · ¥${fenToYuan(row.amount)}）`,
+    title,
+    { inputPlaceholder: '回访记录/原因（可选）', type: pass ? 'info' : 'warning' },
+  )
+  await confirmOrderCallback(row.id, pass, value || undefined)
+  ElMessage.success(pass ? '回访已通过，解除 TA 确认锁定' : '已拒绝并办理无损全额退款撤单')
+  await load()
+  if (detail.value && detail.value.id === row.id) {
+    detail.value = await getOrderDetail(row.id)
+  }
+}
+
 async function onCancel(row: OrderRow) {
   const { value } = await ElMessageBox.prompt(
     `确认撤销订单 ${row.orderNo}（${TYPE_LABELS[row.bizType]} · ${row.customerName} · ¥${fenToYuan(row.amount)}）？`,
@@ -662,13 +690,19 @@ onMounted(load)
     <div v-if="activeTab === 'order'" class="table card">
       <el-table v-loading="loading" :data="rows" stripe @row-click="openDetail">
         <el-table-column prop="orderNo" label="订单号" width="154" />
-        <el-table-column label="类型" width="84">
+        <el-table-column label="类型" width="110">
           <template #default="{ row }">
             <span class="biz-tag" :class="(row as OrderRow).bizType === 0 ? 'purchase' : 'redeem'">
               {{ TYPE_LABELS[(row as OrderRow).bizType] }}
             </span>
-            <span v-if="(row as OrderRow).bizType === 1 && (row as OrderRow).redeemMode === 2" style="font-size: 11px; color: #b45309; margin-left: 3px">
+            <span v-if="(row as OrderRow).bizType === 0 && (row as OrderRow).orderKind === 1" style="font-size: 11px; color: #0284c7; margin-left: 3px">
+              认购
+            </span>
+            <span v-else-if="(row as OrderRow).bizType === 1 && (row as OrderRow).redeemMode === 2" style="font-size: 11px; color: #b45309; margin-left: 3px">
               清仓
+            </span>
+            <span v-else-if="(row as OrderRow).bizType === 1 && (row as OrderRow).redeemMode === 3" style="font-size: 11px; color: #059669; margin-left: 3px">
+              T+0
             </span>
           </template>
         </el-table-column>
@@ -688,11 +722,19 @@ onMounted(load)
         </el-table-column>
         <el-table-column prop="applyDate" label="申请日" width="96" />
         <el-table-column prop="confirmDate" label="预计确认日" width="96" />
-        <el-table-column label="操作" width="92">
+        <el-table-column label="操作" width="150">
           <template #default="{ row }">
             <el-button link type="primary" @click.stop="openDetail(row as OrderRow)">详情</el-button>
             <el-button
-              v-if="userStore.hasPerm('trade:cancel') && (row as OrderRow).status === 'SUBMIT'"
+              v-if="userStore.hasPerm('trade:save') && (row as OrderRow).callbackConfirmed === 1 && (row as OrderRow).status !== 'CANCELLED'"
+              link
+              type="warning"
+              @click.stop="onCallbackConfirm(row as OrderRow, true)"
+            >
+              回访通过
+            </el-button>
+            <el-button
+              v-if="userStore.hasPerm('trade:cancel') && ((row as OrderRow).status === 'SUBMIT' || ((row as OrderRow).status === 'PAID' && (row as OrderRow).callbackConfirmed === 1))"
               link
               type="danger"
               @click.stop="onCancel(row as OrderRow)"
@@ -818,6 +860,22 @@ onMounted(load)
             </el-descriptions-item>
             <el-descriptions-item label="申请日">{{ detail.applyDate }}</el-descriptions-item>
             <el-descriptions-item label="预计确认日">{{ detail.confirmDate || '—' }}</el-descriptions-item>
+            <el-descriptions-item v-if="detail.callbackConfirmed && detail.callbackConfirmed !== 0" label="冷静期 / 回访" :span="2">
+              <el-tag :type="detail.callbackConfirmed === 1 ? 'warning' : detail.callbackConfirmed === 2 ? 'success' : 'danger'" size="small">
+                {{ detail.callbackConfirmed === 1 ? '待回访确认（禁止TA确认）' : detail.callbackConfirmed === 2 ? '回访已通过' : '回访拒绝撤单' }}
+              </el-tag>
+              <span v-if="detail.coolingUntil" style="margin-left: 8px; color: var(--text-3); font-size: 12px">
+                冷静期至 {{ detail.coolingUntil.replace('T', ' ').slice(0, 16) }}
+              </span>
+              <span v-if="detail.callbackConfirmed === 1 && detail.status !== 'CANCELLED' && userStore.hasPerm('trade:save')" style="margin-left: 10px">
+                <el-button link type="success" size="small" @click="onCallbackConfirm(detail, true)">回访通过</el-button>
+                <el-button link type="danger" size="small" @click="onCallbackConfirm(detail, false)">拒绝并退款撤单</el-button>
+              </span>
+            </el-descriptions-item>
+            <el-descriptions-item v-if="detail.deferredDate || detail.hugeFlag === 1" label="巨额赎回顺延" :span="2">
+              <el-tag type="warning" size="small">触发巨额赎回</el-tag>
+              <span v-if="detail.deferredDate" style="margin-left: 8px">顺延至 {{ detail.deferredDate }}</span>
+            </el-descriptions-item>
           </el-descriptions>
           <div v-if="detail.cancelReason" class="cancel-reason">撤单原因：{{ detail.cancelReason }}</div>
 
@@ -858,6 +916,7 @@ onMounted(load)
             <el-radio :value="0">按金额</el-radio>
             <el-radio :value="1">按份额</el-radio>
             <el-radio :value="2">一键全额清仓</el-radio>
+            <el-radio :value="3" :disabled="selectedProduct?.quickRedeemEnabled !== 1">T+0快速赎回</el-radio>
           </el-radio-group>
         </el-form-item>
         <el-form-item label="客户" prop="customerId">
@@ -903,14 +962,16 @@ onMounted(load)
               :key="p.id"
               :label="`${p.shortName || p.name}（${p.productCode}）`"
               :value="p.id"
-              :disabled="form.bizType === 0 && p.status === 1"
+              :disabled="form.bizType === 0 && (p.status === 1 || p.status === 2 || p.status === 4)"
             >
               <span>{{ p.shortName || p.name }}</span>
-              <el-tag v-if="p.status === 1" type="warning" size="small" style="margin-left: 8px">暂停申购</el-tag>
+              <el-tag v-if="p.status === 3" type="primary" size="small" style="margin-left: 8px">募集中</el-tag>
+              <el-tag v-else-if="p.status === 4" type="warning" size="small" style="margin-left: 8px">封闭期</el-tag>
+              <el-tag v-else-if="p.status === 1" type="warning" size="small" style="margin-left: 8px">暂停申购</el-tag>
             </el-option>
           </el-select>
         </el-form-item>
-        <el-form-item v-if="form.bizType === 0 || form.redeemMode === 0" label="交易金额">
+        <el-form-item v-if="form.bizType === 0 || form.redeemMode === 0 || form.redeemMode === 3" label="交易金额">
           <el-input-number
             v-model="form.amount"
             :precision="2"
@@ -950,6 +1011,28 @@ onMounted(load)
         </el-form-item>
 
         <div v-if="preview" v-loading="previewLoading" class="preview-box">
+          <div v-if="preview.cutOffNotice || preview.applyDate" class="preview-row">
+            <span class="preview-label">交易归属：</span>
+            <span class="preview-sub">
+              T 日 <strong>{{ preview.applyDate }}</strong> · 确认日 <strong>{{ preview.confirmDate }}</strong>
+            </span>
+            <el-tag v-if="preview.afterCutOff" type="warning" size="small" style="margin-left: 6px">15:00后T+1</el-tag>
+            <el-tag v-if="preview.orderKind === 1" type="primary" size="small" style="margin-left: 6px">募集期认购</el-tag>
+          </div>
+          <div v-if="preview.cutOffNotice" style="font-size: 11.5px; color: #b45309; margin-bottom: 6px">
+            {{ preview.cutOffNotice }}
+          </div>
+          <div v-if="form.bizType === 1 && preview.hugeRedeemWarning" style="margin: 6px 0; padding: 6px 8px; background: #fffbeb; border-radius: 6px">
+            <div style="font-size: 12px; color: #b45309; margin-bottom: 4px">{{ preview.hugeRedeemWarning }}</div>
+            <el-radio-group v-model="form.largeRedeemAction" size="small">
+              <el-radio :value="0">超额部分顺延下一交易日</el-radio>
+              <el-radio :value="1">撤销未确认超额部分</el-radio>
+            </el-radio-group>
+          </div>
+          <div v-if="form.bizType === 1 && form.redeemMode === 3 && preview.quickRedeemAvailable" class="preview-row">
+            <span class="preview-label">T+0 快赎剩余日限：</span>
+            <strong class="num" style="color: #059669">¥{{ fmtMoney(preview.quickRedeemDailyRemaining) }}</strong>
+          </div>
           <div class="preview-row">
             <span class="preview-label">风险适当性：</span>
             <span
@@ -966,6 +1049,9 @@ onMounted(load)
           <div v-if="preview.riskCheckStatus === 'MISMATCH_CONFIRMABLE'" style="margin: 6px 0">
             <el-checkbox v-model="form.confirmRiskMismatch">
               我已充分了解该产品风险等级高于客户承受能力，确认继续提交申购
+              <span v-if="preview.coolingPeriodHours && preview.coolingPeriodHours > 0" style="color: #d97706">
+                （含 {{ preview.coolingPeriodHours }} 小时冷静期，需回访确认后方可份额登记）
+              </span>
             </el-checkbox>
           </div>
           <div class="preview-row">
@@ -1095,6 +1181,9 @@ onMounted(load)
         </el-form-item>
 
         <div v-if="switchPreview" v-loading="switchPreviewLoading" class="preview-box">
+          <div v-if="switchPreview.cutOffNotice" style="font-size: 11.5px; color: #b45309; margin-bottom: 6px">
+            {{ switchPreview.cutOffNotice }}（T 日 {{ switchPreview.applyDate }} → 确认 {{ switchPreview.confirmDate }}）
+          </div>
           <div class="preview-row">
             <span class="preview-label">转出持仓：</span>
             <strong class="num">{{ Number(switchPreview.fromAvailableShares).toFixed(2) }} 份可用</strong>

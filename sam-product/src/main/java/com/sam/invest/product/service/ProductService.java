@@ -50,4 +50,17 @@ public interface ProductService {
 
     /** 按持有自然日天数匹配赎回费率（含短期惩罚性费率） */
     FeeRateMatch resolveRedeemFeeRate(ProductDO product, long holdingDays);
+
+    /** 原子扣减货币基金 T+0 垫资池额度（无总额度限制时跳过） */
+    void consumeQuickRedeemPool(Long productId, Long amountFen);
+
+    /** 回补货币基金 T+0 垫资池额度 */
+    void replenishQuickRedeemPool(Long productId, Long amountFen);
+
+    /** 募集期基金成立：将募集中状态推进为正常开放（若设置了未来封闭期则进入封闭期） */
+    void markEstablished(Long productId, java.time.LocalDate establishDate);
+
+    /** 更新货币基金最新万份收益、七日年化与净值日期 */
+    void updateMoneyFundYield(Long productId, java.time.LocalDate yieldDate,
+                              java.math.BigDecimal profit10k, java.math.BigDecimal annualized7d);
 }

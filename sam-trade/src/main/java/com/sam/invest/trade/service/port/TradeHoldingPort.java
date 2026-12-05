@@ -33,6 +33,9 @@ public interface TradeHoldingPort {
     RedeemFeeEstimate estimateRedeemFee(ProductDO product, Long customerId,
                                         Long amountFen, BigDecimal redeemShares, LocalDate refDate);
 
+    /** 查询指定产品全市场持仓总份额（巨额赎回阈值核算用） */
+    BigDecimal getProductTotalShares(Long productId);
+
     record HoldingSnapshot(BigDecimal totalShares, BigDecimal frozenShares,
                            BigDecimal availableShares, boolean hasEverHeld) {
         public static HoldingSnapshot empty() {

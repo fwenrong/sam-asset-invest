@@ -50,4 +50,25 @@ public interface TradeOrderService {
 
     /** 赎回确认后按净额更新订单金额（返款额 = 金额 - 费用，分） */
     void updateOrderAmount(Long orderId, java.lang.Long amount);
+
+    /** 适当性越级冷静期人工回访确认（pass=true 放行确认，false 无损退款撤销） */
+    OrderRespVO confirmCallback(Long orderId, boolean pass, String remark);
+
+    /** 巨额赎回：更新订单顺延日期与巨额标记 */
+    void markOrderHugeDeferred(Long orderId, java.time.LocalDate newApplyDate, java.time.LocalDate newConfirmDate,
+                               Integer hugeFlag, String operator, String logRemark);
+
+    /** 巨额赎回按比例确认：释放剩余冻结份额或生成顺延子单 */
+    TradeOrderDO splitDeferredRedeemOrder(TradeOrderDO sourceOrder, java.math.BigDecimal deferredShares,
+                                          java.time.LocalDate targetTradeDate, String operator);
+
+    /** 查询指定产品已缴款认购订单列表（基金成立折算用） */
+    List<TradeOrderDO> findPaidSubscriptions(Long productId);
+
+    /** 查询指定产品某受理日待确认普通赎回订单与净赎回份额统计 */
+    List<TradeOrderDO> findDaySubmitRedeems(Long productId, java.time.LocalDate applyDate);
+
+    java.math.BigDecimal sumDayRedeemShares(Long productId, java.time.LocalDate applyDate);
+
+    java.lang.Long sumDayPurchaseAmountByProduct(Long productId, java.time.LocalDate applyDate);
 }

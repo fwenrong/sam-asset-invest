@@ -106,7 +106,7 @@ public class ProductServiceImpl implements ProductService {
         // 新产品以面值 1.0 起步，等首条净值录入后更新
         product.setNav(BigDecimal.ONE);
         product.setNavAcc(BigDecimal.ONE);
-        product.setStatus(0);
+        product.setStatus(reqVO.getStatus() != null ? reqVO.getStatus() : 0);
         if (!StringUtils.hasText(product.getRiskLevel())) {
             product.setRiskLevel("R2");
         }
@@ -131,6 +131,7 @@ public class ProductServiceImpl implements ProductService {
                 .set(ProductDO::getType, reqVO.getType())
                 .set(ProductDO::getRiskLevel, reqVO.getRiskLevel())
                 .set(reqVO.getForbidMismatch() != null, ProductDO::getForbidMismatch, reqVO.getForbidMismatch())
+                .set(reqVO.getCoolingPeriodHours() != null, ProductDO::getCoolingPeriodHours, reqVO.getCoolingPeriodHours())
                 .set(ProductDO::getManager, reqVO.getManager())
                 .set(ProductDO::getCustodian, reqVO.getCustodian())
                 .set(ProductDO::getFeePurchase, reqVO.getFeePurchase())
@@ -144,6 +145,17 @@ public class ProductServiceImpl implements ProductService {
                 .set(reqVO.getMinRedeemShares() != null, ProductDO::getMinRedeemShares, reqVO.getMinRedeemShares())
                 .set(reqVO.getMinHoldingShares() != null, ProductDO::getMinHoldingShares, reqVO.getMinHoldingShares())
                 .set(ProductDO::getEstDate, reqVO.getEstDate())
+                .set(reqVO.getRaiseStartDate() != null, ProductDO::getRaiseStartDate, reqVO.getRaiseStartDate())
+                .set(reqVO.getRaiseEndDate() != null, ProductDO::getRaiseEndDate, reqVO.getRaiseEndDate())
+                .set(reqVO.getClosedEndDate() != null, ProductDO::getClosedEndDate, reqVO.getClosedEndDate())
+                .set(reqVO.getRaiseInterestRate() != null, ProductDO::getRaiseInterestRate, reqVO.getRaiseInterestRate())
+                .set(reqVO.getHugeRedeemEnabled() != null, ProductDO::getHugeRedeemEnabled, reqVO.getHugeRedeemEnabled())
+                .set(reqVO.getHugeRedeemThreshold() != null, ProductDO::getHugeRedeemThreshold, reqVO.getHugeRedeemThreshold())
+                .set(StringUtils.hasText(reqVO.getHugeRedeemPolicy()), ProductDO::getHugeRedeemPolicy, reqVO.getHugeRedeemPolicy())
+                .set(reqVO.getQuickRedeemEnabled() != null, ProductDO::getQuickRedeemEnabled, reqVO.getQuickRedeemEnabled())
+                .set(reqVO.getQuickRedeemDailyLimit() != null, ProductDO::getQuickRedeemDailyLimit, reqVO.getQuickRedeemDailyLimit())
+                .set(reqVO.getQuickRedeemAdvanceMax() != null, ProductDO::getQuickRedeemAdvanceMax, reqVO.getQuickRedeemAdvanceMax())
+                .set(reqVO.getQuickRedeemAdvanceBalance() != null, ProductDO::getQuickRedeemAdvanceBalance, reqVO.getQuickRedeemAdvanceBalance())
                 .set(ProductDO::getRemark, reqVO.getRemark() == null ? product.getRemark() : reqVO.getRemark())
                 .set(ProductDO::getRaiseBankName, reqVO.getRaiseBankName())
                 .set(ProductDO::getRaiseBankAccountNo, reqVO.getRaiseBankAccountNo())
@@ -194,6 +206,8 @@ public class ProductServiceImpl implements ProductService {
         nav.setNavDate(reqVO.getNavDate());
         nav.setNav(reqVO.getNav());
         nav.setNavAcc(reqVO.getNavAcc() != null ? reqVO.getNavAcc() : reqVO.getNav());
+        nav.setProfit10k(reqVO.getProfit10k());
+        nav.setAnnualized7d(reqVO.getAnnualized7d());
         productNavMapper.insert(nav);
 
         // 定向列更新：禁止整实体回写（并发下会把读取时的旧 status 覆盖回去）
@@ -202,6 +216,8 @@ public class ProductServiceImpl implements ProductService {
                 .set(ProductDO::getNav, reqVO.getNav())
                 .set(ProductDO::getNavAcc, nav.getNavAcc())
                 .set(ProductDO::getNavDate, reqVO.getNavDate())
+                .set(reqVO.getProfit10k() != null, ProductDO::getProfit10k, reqVO.getProfit10k())
+                .set(reqVO.getAnnualized7d() != null, ProductDO::getAnnualized7d, reqVO.getAnnualized7d())
                 .set(ProductDO::getUpdater, getUsernameOrSystem()));
     }
 
@@ -239,6 +255,7 @@ public class ProductServiceImpl implements ProductService {
         product.setType(reqVO.getType());
         product.setRiskLevel(reqVO.getRiskLevel());
         product.setForbidMismatch(reqVO.getForbidMismatch());
+        product.setCoolingPeriodHours(reqVO.getCoolingPeriodHours());
         product.setManager(reqVO.getManager());
         product.setCustodian(reqVO.getCustodian());
         product.setFeePurchase(reqVO.getFeePurchase());
@@ -252,6 +269,19 @@ public class ProductServiceImpl implements ProductService {
         product.setMinRedeemShares(reqVO.getMinRedeemShares());
         product.setMinHoldingShares(reqVO.getMinHoldingShares());
         product.setEstDate(reqVO.getEstDate());
+        product.setRaiseStartDate(reqVO.getRaiseStartDate());
+        product.setRaiseEndDate(reqVO.getRaiseEndDate());
+        product.setClosedEndDate(reqVO.getClosedEndDate());
+        product.setRaiseInterestRate(reqVO.getRaiseInterestRate());
+        product.setHugeRedeemEnabled(reqVO.getHugeRedeemEnabled());
+        product.setHugeRedeemThreshold(reqVO.getHugeRedeemThreshold());
+        product.setHugeRedeemPolicy(reqVO.getHugeRedeemPolicy());
+        product.setQuickRedeemEnabled(reqVO.getQuickRedeemEnabled());
+        product.setQuickRedeemDailyLimit(reqVO.getQuickRedeemDailyLimit());
+        product.setQuickRedeemAdvanceMax(reqVO.getQuickRedeemAdvanceMax());
+        product.setQuickRedeemAdvanceBalance(reqVO.getQuickRedeemAdvanceBalance());
+        product.setProfit10k(reqVO.getProfit10k());
+        product.setAnnualized7d(reqVO.getAnnualized7d());
         product.setRemark(reqVO.getRemark() == null ? product.getRemark() : reqVO.getRemark());
         product.setRaiseBankName(reqVO.getRaiseBankName());
         product.setRaiseBankAccountNo(reqVO.getRaiseBankAccountNo());
@@ -272,6 +302,7 @@ public class ProductServiceImpl implements ProductService {
         vo.setType(product.getType());
         vo.setRiskLevel(product.getRiskLevel());
         vo.setForbidMismatch(product.getForbidMismatch() == null ? 1 : product.getForbidMismatch());
+        vo.setCoolingPeriodHours(product.getCoolingPeriodHours() == null ? 0 : product.getCoolingPeriodHours());
         vo.setNav(product.getNav());
         vo.setNavAcc(product.getNavAcc());
         vo.setNavDate(product.getNavDate());
@@ -289,6 +320,19 @@ public class ProductServiceImpl implements ProductService {
         vo.setMinRedeemShares(product.getMinRedeemShares() == null ? BigDecimal.ONE : product.getMinRedeemShares());
         vo.setMinHoldingShares(product.getMinHoldingShares() == null ? BigDecimal.ZERO : product.getMinHoldingShares());
         vo.setEstDate(product.getEstDate());
+        vo.setRaiseStartDate(product.getRaiseStartDate());
+        vo.setRaiseEndDate(product.getRaiseEndDate());
+        vo.setClosedEndDate(product.getClosedEndDate());
+        vo.setRaiseInterestRate(product.getRaiseInterestRate());
+        vo.setHugeRedeemEnabled(product.getHugeRedeemEnabled() == null ? 0 : product.getHugeRedeemEnabled());
+        vo.setHugeRedeemThreshold(product.effectiveHugeRedeemThreshold());
+        vo.setHugeRedeemPolicy(product.effectiveHugeRedeemPolicy());
+        vo.setQuickRedeemEnabled(product.getQuickRedeemEnabled() == null ? 0 : product.getQuickRedeemEnabled());
+        vo.setQuickRedeemDailyLimit(product.getQuickRedeemDailyLimit());
+        vo.setQuickRedeemAdvanceMax(product.getQuickRedeemAdvanceMax());
+        vo.setQuickRedeemAdvanceBalance(product.getQuickRedeemAdvanceBalance());
+        vo.setProfit10k(product.getProfit10k());
+        vo.setAnnualized7d(product.getAnnualized7d());
         vo.setStatus(product.getStatus());
         vo.setRemark(product.getRemark());
         vo.setCreateTime(product.getCreateTime());
@@ -327,6 +371,7 @@ public class ProductServiceImpl implements ProductService {
         productMapper.update(null, new LambdaUpdateWrapper<ProductDO>()
                 .eq(ProductDO::getId, product.getId())
                 .set(ProductDO::getForbidMismatch, reqVO.getForbidMismatch() == null ? 1 : reqVO.getForbidMismatch())
+                .set(reqVO.getCoolingPeriodHours() != null, ProductDO::getCoolingPeriodHours, reqVO.getCoolingPeriodHours())
                 .set(ProductDO::getMinPurchaseAmount, reqVO.getMinPurchaseAmount() == null ? 10000L : reqVO.getMinPurchaseAmount())
                 .set(ProductDO::getMinAddPurchaseAmount, reqVO.getMinAddPurchaseAmount() == null ? 10000L : reqVO.getMinAddPurchaseAmount())
                 .set(ProductDO::getMaxSinglePurchaseAmount, reqVO.getMaxSinglePurchaseAmount())
@@ -334,6 +379,17 @@ public class ProductServiceImpl implements ProductService {
                 .set(ProductDO::getMaxHoldingAmount, reqVO.getMaxHoldingAmount())
                 .set(ProductDO::getMinRedeemShares, reqVO.getMinRedeemShares() == null ? BigDecimal.ONE : reqVO.getMinRedeemShares())
                 .set(ProductDO::getMinHoldingShares, reqVO.getMinHoldingShares() == null ? BigDecimal.ZERO : reqVO.getMinHoldingShares())
+                .set(reqVO.getRaiseStartDate() != null, ProductDO::getRaiseStartDate, reqVO.getRaiseStartDate())
+                .set(reqVO.getRaiseEndDate() != null, ProductDO::getRaiseEndDate, reqVO.getRaiseEndDate())
+                .set(reqVO.getClosedEndDate() != null, ProductDO::getClosedEndDate, reqVO.getClosedEndDate())
+                .set(reqVO.getRaiseInterestRate() != null, ProductDO::getRaiseInterestRate, reqVO.getRaiseInterestRate())
+                .set(reqVO.getHugeRedeemEnabled() != null, ProductDO::getHugeRedeemEnabled, reqVO.getHugeRedeemEnabled())
+                .set(reqVO.getHugeRedeemThreshold() != null, ProductDO::getHugeRedeemThreshold, reqVO.getHugeRedeemThreshold())
+                .set(StringUtils.hasText(reqVO.getHugeRedeemPolicy()), ProductDO::getHugeRedeemPolicy, reqVO.getHugeRedeemPolicy())
+                .set(reqVO.getQuickRedeemEnabled() != null, ProductDO::getQuickRedeemEnabled, reqVO.getQuickRedeemEnabled())
+                .set(reqVO.getQuickRedeemDailyLimit() != null, ProductDO::getQuickRedeemDailyLimit, reqVO.getQuickRedeemDailyLimit())
+                .set(reqVO.getQuickRedeemAdvanceMax() != null, ProductDO::getQuickRedeemAdvanceMax, reqVO.getQuickRedeemAdvanceMax())
+                .set(reqVO.getQuickRedeemAdvanceBalance() != null, ProductDO::getQuickRedeemAdvanceBalance, reqVO.getQuickRedeemAdvanceBalance())
                 .set(ProductDO::getUpdater, operator));
 
         if (reqVO.getFeeTiers() != null) {
@@ -388,9 +444,79 @@ public class ProductServiceImpl implements ProductService {
         return new FeeRateMatch(rate, false, "产品默认赎回费率");
     }
 
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void consumeQuickRedeemPool(Long productId, Long amountFen) {
+        if (amountFen == null || amountFen <= 0) {
+            return;
+        }
+        ProductDO p = getValidProduct(productId);
+        if (p.getQuickRedeemAdvanceMax() == null) {
+            return;
+        }
+        int rows = productMapper.deductQuickRedeemPool(productId, amountFen, getUsernameOrSystem());
+        if (rows == 0) {
+            throw ErrorCodeConstants.QUICK_REDEEM_POOL_INSUFFICIENT.exception();
+        }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void replenishQuickRedeemPool(Long productId, Long amountFen) {
+        if (amountFen == null || amountFen <= 0) {
+            return;
+        }
+        productMapper.replenishQuickRedeemPool(productId, amountFen, getUsernameOrSystem());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void markEstablished(Long productId, LocalDate establishDate) {
+        ProductDO p = getValidProduct(productId);
+        LocalDate est = establishDate != null ? establishDate : LocalDate.now();
+        int nextStatus = (p.getClosedEndDate() != null && p.getClosedEndDate().isAfter(est)) ? 4 : 0;
+        productMapper.update(null, new LambdaUpdateWrapper<ProductDO>()
+                .eq(ProductDO::getId, productId)
+                .set(ProductDO::getStatus, nextStatus)
+                .set(ProductDO::getEstDate, est)
+                .set(ProductDO::getUpdater, getUsernameOrSystem()));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void updateMoneyFundYield(Long productId, LocalDate yieldDate,
+                                     BigDecimal profit10k, BigDecimal annualized7d) {
+        productMapper.update(null, new LambdaUpdateWrapper<ProductDO>()
+                .eq(ProductDO::getId, productId)
+                .set(ProductDO::getProfit10k, profit10k)
+                .set(ProductDO::getAnnualized7d, annualized7d)
+                .set(ProductDO::getNavDate, yieldDate)
+                .set(ProductDO::getUpdater, getUsernameOrSystem()));
+        ProductNavDO existing = productNavMapper.selectByProductAndDate(productId, yieldDate.toString());
+        if (existing == null) {
+            ProductNavDO nav = new ProductNavDO();
+            nav.setProductId(productId);
+            nav.setNavDate(yieldDate);
+            nav.setNav(BigDecimal.ONE);
+            nav.setNavAcc(BigDecimal.ONE);
+            nav.setProfit10k(profit10k);
+            nav.setAnnualized7d(annualized7d);
+            productNavMapper.insert(nav);
+        } else {
+            productNavMapper.update(null, new LambdaUpdateWrapper<ProductNavDO>()
+                    .eq(ProductNavDO::getId, existing.getId())
+                    .set(ProductNavDO::getProfit10k, profit10k)
+                    .set(ProductNavDO::getAnnualized7d, annualized7d)
+                    .set(ProductNavDO::getUpdater, getUsernameOrSystem()));
+        }
+    }
+
     private void applyRuleDefaults(ProductDO product) {
         if (product.getForbidMismatch() == null) {
             product.setForbidMismatch(1);
+        }
+        if (product.getCoolingPeriodHours() == null) {
+            product.setCoolingPeriodHours(0);
         }
         if (product.getMinPurchaseAmount() == null) {
             product.setMinPurchaseAmount(10000L);
@@ -403,6 +529,25 @@ public class ProductServiceImpl implements ProductService {
         }
         if (product.getMinHoldingShares() == null) {
             product.setMinHoldingShares(BigDecimal.ZERO);
+        }
+        if (product.getRaiseInterestRate() == null) {
+            product.setRaiseInterestRate(BigDecimal.ZERO);
+        }
+        if (product.getHugeRedeemEnabled() == null) {
+            product.setHugeRedeemEnabled(0);
+        }
+        if (product.getHugeRedeemThreshold() == null) {
+            product.setHugeRedeemThreshold(new BigDecimal("0.1000"));
+        }
+        if (!StringUtils.hasText(product.getHugeRedeemPolicy())) {
+            product.setHugeRedeemPolicy(ProductDO.HUGE_POLICY_DEFER);
+        }
+        if (product.getQuickRedeemEnabled() == null) {
+            product.setQuickRedeemEnabled(0);
+        }
+        if (product.getQuickRedeemAdvanceBalance() == null) {
+            product.setQuickRedeemAdvanceBalance(
+                    product.getQuickRedeemAdvanceMax() != null ? product.getQuickRedeemAdvanceMax() : 0L);
         }
     }
 

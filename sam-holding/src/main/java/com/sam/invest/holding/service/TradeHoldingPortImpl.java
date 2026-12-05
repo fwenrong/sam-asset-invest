@@ -140,6 +140,12 @@ public class TradeHoldingPortImpl implements TradeHoldingPort {
         return holdingService.calcOrConsumeRedeemLots(product, customerId, amountFen, redeemShares, refDate, false);
     }
 
+    @Override
+    public BigDecimal getProductTotalShares(Long productId) {
+        BigDecimal total = holdingMapper.sumTotalSharesByProduct(productId);
+        return total == null ? BigDecimal.ZERO : total;
+    }
+
     private static BigDecimal nonNull(BigDecimal v) {
         return v == null ? BigDecimal.ZERO : v;
     }

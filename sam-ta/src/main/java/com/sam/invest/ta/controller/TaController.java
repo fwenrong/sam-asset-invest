@@ -5,18 +5,23 @@ import com.sam.invest.common.operlog.OperLog;
 import com.sam.invest.common.pojo.CommonResult;
 import com.sam.invest.common.pojo.PageParam;
 import com.sam.invest.common.pojo.PageResult;
+import com.sam.invest.ta.dal.dataobject.HugeRedeemDecisionDO;
+import com.sam.invest.ta.dal.dataobject.MoneyFundAccrualDO;
 import com.sam.invest.ta.dal.dataobject.ShareLedgerEntryDO;
 import com.sam.invest.ta.dal.dataobject.TaConfirmDO;
 import com.sam.invest.ta.service.TaService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 
@@ -96,5 +101,75 @@ public class TaController {
     @GetMapping("/today-summary")
     public CommonResult<Map<String, Object>> getTodaySummary() {
         return CommonResult.success(taService.getTodaySummary());
+    }
+
+    @Operation(summary = "募集期产品成立折算（按面值 1.0000 + 认购期利息折算全部已缴款认购单并激活产品）")
+    @SaCheckPermission("ta:confirm")
+    @OperLog(module = "份额登记", operation = "募集基金成立折算")
+    @PostMapping("/ipo/establish")
+    public CommonResult<Map<String, Object>> establishIpo(
+            @RequestParam("productId") Long productId,
+            @RequestParam(value = "establishDate", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate establishDate) {
+        return CommonResult.success(taService.establishIpo(productId, establishDate,
+                com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
+    }
+
+    @Operation(summary = "巨额赎回触发检测")
+    @SaCheckPermission("ta:query")
+    @GetMapping("/huge-redeem/check")
+    public CommonResult<Map<String, Object>> checkHugeRedeem(
+            @RequestParam("productId") Long productId,
+            @RequestParam(value = "tradeDate", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate tradeDate) {
+        return CommonResult.success(taService.checkHugeRedeem(productId, tradeDate));
+    }
+
+    @Operation(summary = "巨额赎回处置（DEFER 顺延 / PRORATA 按比例确认 / CANCEL 撤销）")
+    @SaCheckPermission("ta:confirm")
+    @OperLog(module = "份额登记", operation = "巨额赎回处置")
+    @PostMapping("/huge-redeem/process")
+    public CommonResult<HugeRedeemDecisionDO> processHugeRedeem(
+            @RequestParam("productId") Long productId,
+            @RequestParam(value = "tradeDate", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate tradeDate,
+            @RequestParam(value = "policy", required = false) String policy) {
+        return CommonResult.success(taService.processHugeRedeem(productId, tradeDate, policy,
+                com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
+    }
+
+    @Operation(summary = "巨额赎回决策记录分页")
+    @SaCheckPermission("ta:query")
+    @GetMapping("/huge-redeem/page")
+    public CommonResult<PageResult<HugeRedeemDecisionDO>> getHugeRedeemPage(
+            @RequestParam(value = "productId", required = false) Long productId,
+            @RequestParam(value = "pageNo", defaultValue = "1") int pageNo,
+            @RequestParam(value = "pageSize", defaultValue = "10") int pageSize) {
+        return CommonResult.success(taService.getHugeRedeemPage(productId, pageNo, pageSize));
+    }
+
+    @Operation(summary = "货币基金每日万份收益结转")
+    @SaCheckPermission("ta:confirm")
+    @OperLog(module = "份额登记", operation = "货币基金收益结转")
+    @PostMapping("/money-fund/settle-yield")
+    public CommonResult<Map<String, Object>> settleMoneyFundYield(
+            @RequestParam("productId") Long productId,
+            @RequestParam(value = "yieldDate", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate yieldDate,
+            @RequestParam("profit10k") BigDecimal profit10k,
+            @RequestParam(value = "annualized7d", required = false) BigDecimal annualized7d) {
+        return CommonResult.success(taService.settleMoneyFundYield(productId, yieldDate, profit10k, annualized7d,
+                com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
+    }
+
+    @Operation(summary = "货币基金每日收益结转明细分页")
+    @SaCheckPermission("ta:query")
+    @GetMapping("/money-fund/accruals")
+    public CommonResult<PageResult<MoneyFundAccrualDO>> getMoneyFundAccruals(
+            @RequestParam(value = "productId", required = false) Long productId,
+            @RequestParam(value = "customerId", required = false) Long customerId,
+            @RequestParam(value = "pageNo", defaultValue = "1") int pageNo,
+            @RequestParam(value = "pageSize", defaultValue = "10") int pageSize) {
+        return CommonResult.success(taService.getMoneyFundAccrualPage(productId, customerId, pageNo, pageSize));
     }
 }

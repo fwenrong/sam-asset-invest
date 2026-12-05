@@ -10,9 +10,12 @@ import com.sam.invest.common.sequence.SerialService;
 import com.sam.invest.common.util.MoneyUtil;
 import com.sam.invest.customer.dal.dataobject.CustomerDO;
 import com.sam.invest.customer.service.CustomerService;
+import com.sam.invest.dividend.controller.vo.DividendMethodChangeReqVO;
 import com.sam.invest.dividend.dal.dataobject.DividendDetailDO;
+import com.sam.invest.dividend.dal.dataobject.DividendMethodChangeDO;
 import com.sam.invest.dividend.dal.dataobject.DividendPlanDO;
 import com.sam.invest.dividend.dal.mysql.DividendDetailMapper;
+import com.sam.invest.dividend.dal.mysql.DividendMethodChangeMapper;
 import com.sam.invest.dividend.dal.mysql.DividendPlanMapper;
 import com.sam.invest.dividend.enums.ErrorCodeConstants;
 import com.sam.invest.holding.dal.dataobject.HoldingDO;
@@ -49,11 +52,13 @@ public class DividendServiceImpl implements DividendService {
 
     private static final int METHOD_CASH = 0;
     private static final int METHOD_REINVEST = 1;
+    private static final int METHOD_BY_CUSTOMER = 2;
     private static final int SHARES_SCALE = 2;
     private static final int CHUNK_SIZE = 500;
 
     private final DividendPlanMapper planMapper;
     private final DividendDetailMapper detailMapper;
+    private final DividendMethodChangeMapper methodChangeMapper;
     private final ProductService productService;
     private final CustomerService customerService;
     private final HoldingService holdingService;
@@ -65,6 +70,7 @@ public class DividendServiceImpl implements DividendService {
 
     public DividendServiceImpl(DividendPlanMapper planMapper,
                                DividendDetailMapper detailMapper,
+                               DividendMethodChangeMapper methodChangeMapper,
                                ProductService productService,
                                CustomerService customerService,
                                HoldingService holdingService,
@@ -75,6 +81,7 @@ public class DividendServiceImpl implements DividendService {
                                PlatformTransactionManager transactionManager) {
         this.planMapper = planMapper;
         this.detailMapper = detailMapper;
+        this.methodChangeMapper = methodChangeMapper;
         this.productService = productService;
         this.customerService = customerService;
         this.holdingService = holdingService;
@@ -130,7 +137,7 @@ public class DividendServiceImpl implements DividendService {
 
         // 优先取除息净值日（含）及之前的最新历史净值，缺失时回退产品最新净值
         BigDecimal reinvestNav = productService.getNavOnOrBefore(plan.getProductId(), plan.getExNavDate());
-        if (plan.getMethod() == METHOD_REINVEST
+        if ((plan.getMethod() == METHOD_REINVEST || plan.getMethod() == METHOD_BY_CUSTOMER)
                 && (reinvestNav == null || reinvestNav.compareTo(BigDecimal.ZERO) <= 0)) {
             throw new ServiceException(400, "缺少可用的除息再投净值");
         }
@@ -157,13 +164,17 @@ public class DividendServiceImpl implements DividendService {
                     continue;
                 }
                 CustomerDO customer = customerMap.get(holding.getCustomerId());
+                int detailMethod = plan.getMethod() == METHOD_BY_CUSTOMER
+                        ? (holding.getDividendMethod() == null ? METHOD_CASH : holding.getDividendMethod())
+                        : plan.getMethod();
                 DividendDetailDO detail = new DividendDetailDO();
                 detail.setPlanId(planId);
                 detail.setCustomerId(holding.getCustomerId());
                 detail.setCustomerName(customer != null ? customer.getName() : String.valueOf(holding.getCustomerId()));
                 detail.setHoldingShares(holding.getShares());
                 detail.setDividendAmount(amount);
-                if (plan.getMethod() == METHOD_REINVEST) {
+                detail.setMethod(detailMethod);
+                if (detailMethod == METHOD_REINVEST) {
                     detail.setReinvestNav(reinvestNav);
                     detail.setReinvestShares(MoneyUtil.toYuan(amount)
                             .divide(reinvestNav, SHARES_SCALE, RoundingMode.HALF_UP));
@@ -240,7 +251,8 @@ public class DividendServiceImpl implements DividendService {
             if (claimed == 0) {
                 return;
             }
-            if (plan.getMethod() == METHOD_CASH) {
+            int detailMethod = detail.getMethod() != null ? detail.getMethod() : plan.getMethod();
+            if (detailMethod == METHOD_CASH) {
                 settlementService.createDividendBill(detail.getId(), detail.getCustomerId(),
                         detail.getCustomerName(), plan.getProductId(), detail.getDividendAmount());
             } else {
@@ -284,5 +296,86 @@ public class DividendServiceImpl implements DividendService {
             throw ErrorCodeConstants.PLAN_NOT_EXISTS.exception();
         }
         return plan;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public DividendMethodChangeDO submitMethodChange(DividendMethodChangeReqVO reqVO) {
+        if (StringUtils.hasText(reqVO.getClientReqId())) {
+            DividendMethodChangeDO existed = methodChangeMapper.selectByClientReqId(reqVO.getClientReqId());
+            if (existed != null) {
+                return existed;
+            }
+        }
+        CustomerDO customer = customerService.getValidCustomer(reqVO.getCustomerId());
+        ProductDO product = productService.getValidProduct(reqVO.getProductId());
+        HoldingDO holding = holdingService.lockOrCreateHolding(customer.getId(), product.getId());
+        int currentMethod = holding.getDividendMethod() == null ? METHOD_CASH : holding.getDividendMethod();
+        int targetMethod = Integer.valueOf(1).equals(reqVO.getToMethod()) ? METHOD_REINVEST : METHOD_CASH;
+        if (currentMethod == targetMethod) {
+            throw new ServiceException(400, "当前分红方式已为「" + (targetMethod == 1 ? "红利再投" : "现金分红") + "」，无需变更");
+        }
+        java.time.LocalDate applyDate = tradeCalendarService.resolveApplyDate();
+        java.time.LocalDate effectiveDate = tradeCalendarService.addTradingDays(applyDate, 1);
+        String fmKey = serialService.dateKey("FM");
+        DividendMethodChangeDO chg = new DividendMethodChangeDO();
+        chg.setChangeNo(fmKey + serialService.nextFormatted(fmKey, 8));
+        chg.setCustomerId(customer.getId());
+        chg.setCustomerName(customer.getName());
+        chg.setProductId(product.getId());
+        chg.setProductCode(product.getProductCode());
+        chg.setProductName(product.getName());
+        chg.setFromMethod(currentMethod);
+        chg.setToMethod(targetMethod);
+        chg.setEffectiveDate(effectiveDate);
+        chg.setStatus("PENDING");
+        chg.setRemark(reqVO.getRemark());
+        chg.setClientReqId(StringUtils.hasText(reqVO.getClientReqId()) ? reqVO.getClientReqId() : null);
+        methodChangeMapper.insert(chg);
+        return chg;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void applyMethodChange(Long id) {
+        DividendMethodChangeDO chg = methodChangeMapper.selectById(id);
+        if (chg == null) {
+            throw new ServiceException(404, "分红方式变更单不存在");
+        }
+        int rows = methodChangeMapper.update(null, new LambdaUpdateWrapper<DividendMethodChangeDO>()
+                .eq(DividendMethodChangeDO::getId, id)
+                .eq(DividendMethodChangeDO::getStatus, "PENDING")
+                .set(DividendMethodChangeDO::getStatus, "APPLIED")
+                .set(DividendMethodChangeDO::getAppliedTime, java.time.LocalDateTime.now())
+                .set(DividendMethodChangeDO::getUpdater, getUsernameOrSystem()));
+        if (rows == 0) {
+            throw ErrorCodeConstants.PLAN_STATUS_INVALID.exception("仅待生效状态的变更单可确认生效");
+        }
+        holdingService.updateDividendMethod(chg.getCustomerId(), chg.getProductId(), chg.getToMethod());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void cancelMethodChange(Long id) {
+        int rows = methodChangeMapper.update(null, new LambdaUpdateWrapper<DividendMethodChangeDO>()
+                .eq(DividendMethodChangeDO::getId, id)
+                .eq(DividendMethodChangeDO::getStatus, "PENDING")
+                .set(DividendMethodChangeDO::getStatus, "CANCELLED")
+                .set(DividendMethodChangeDO::getUpdater, getUsernameOrSystem()));
+        if (rows == 0) {
+            throw ErrorCodeConstants.PLAN_STATUS_INVALID.exception("仅待生效状态的变更单可撤销");
+        }
+    }
+
+    @Override
+    public PageResult<DividendMethodChangeDO> getMethodChangePage(Long customerId, Long productId,
+                                                                  String status, int pageNo, int pageSize) {
+        Page<DividendMethodChangeDO> page = methodChangeMapper.selectPage(new Page<>(pageNo, pageSize),
+                new LambdaQueryWrapper<DividendMethodChangeDO>()
+                        .eq(customerId != null, DividendMethodChangeDO::getCustomerId, customerId)
+                        .eq(productId != null, DividendMethodChangeDO::getProductId, productId)
+                        .eq(StringUtils.hasText(status), DividendMethodChangeDO::getStatus, status)
+                        .orderByDesc(DividendMethodChangeDO::getId));
+        return PageResult.of(page.getTotal(), page.getRecords());
     }
 }

@@ -23,4 +23,10 @@ public class NavSaveReqVO {
     /** 累计净值，默认等于单位净值 */
     @DecimalMin(value = "0.0001", message = "累计净值必须大于 0")
     private BigDecimal navAcc;
+
+    /** 万份收益（元/万份，货币型） */
+    private BigDecimal profit10k;
+
+    /** 七日年化收益率（%，货币型） */
+    private BigDecimal annualized7d;
 }
