@@ -1,6 +1,7 @@
 package com.sam.invest.ta.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.sam.invest.common.exception.ServiceException;
 import com.sam.invest.common.lock.DistributedLock;
@@ -8,6 +9,9 @@ import com.sam.invest.common.pojo.PageParam;
 import com.sam.invest.common.pojo.PageResult;
 import com.sam.invest.common.sequence.SerialService;
 import com.sam.invest.common.util.MoneyUtil;
+import com.sam.invest.customer.dal.dataobject.CustomerDO;
+import com.sam.invest.customer.service.CustomerFundAccountService;
+import com.sam.invest.customer.service.CustomerService;
 import com.sam.invest.holding.dal.dataobject.HoldingDO;
 import com.sam.invest.holding.service.HoldingService;
 import com.sam.invest.product.dal.dataobject.ProductDO;
@@ -17,11 +21,13 @@ import com.sam.invest.settlement.service.SettlementService;
 import com.sam.invest.system.service.TradeCalendarService;
 import com.sam.invest.ta.dal.dataobject.HugeRedeemDecisionDO;
 import com.sam.invest.ta.dal.dataobject.MoneyFundAccrualDO;
+import com.sam.invest.ta.dal.dataobject.ProductFeeAccrualDO;
 import com.sam.invest.ta.dal.dataobject.ShareLedgerEntryDO;
 import com.sam.invest.ta.dal.dataobject.TaConfirmAggRow;
 import com.sam.invest.ta.dal.dataobject.TaConfirmDO;
 import com.sam.invest.ta.dal.mysql.HugeRedeemDecisionMapper;
 import com.sam.invest.ta.dal.mysql.MoneyFundAccrualMapper;
+import com.sam.invest.ta.dal.mysql.ProductFeeAccrualMapper;
 import com.sam.invest.ta.dal.mysql.ShareLedgerEntryMapper;
 import com.sam.invest.ta.dal.mysql.TaConfirmMapper;
 import com.sam.invest.ta.enums.ErrorCodeConstants;
@@ -81,16 +87,23 @@ public class TaServiceImpl implements TaService {
     private static final int LEDGER_SWITCH_IN = 5;
     private static final int LEDGER_MF_YIELD = 6;
     private static final int BIZ_TYPE_MF_YIELD = 6;
+    private static final int BIZ_TYPE_FAST_REDEEM = 7;
+    private static final int BIZ_TYPE_REVERSE = 8;
+    private static final int LEDGER_REVERSE = 8;
+    private static final BigDecimal DAYS_PER_YEAR = BigDecimal.valueOf(365);
 
     private final TaConfirmMapper confirmMapper;
     private final ShareLedgerEntryMapper ledgerMapper;
     private final HugeRedeemDecisionMapper hugeRedeemDecisionMapper;
     private final MoneyFundAccrualMapper moneyFundAccrualMapper;
+    private final ProductFeeAccrualMapper feeAccrualMapper;
     private final TradeOrderService tradeOrderService;
     private final FundSwitchService fundSwitchService;
     private final ProductService productService;
     private final HoldingService holdingService;
     private final SettlementService settlementService;
+    private final CustomerService customerService;
+    private final CustomerFundAccountService fundAccountService;
     private final FeeCalculator feeCalculator;
     private final SerialService serialService;
     private final TradeCalendarService tradeCalendarService;
@@ -100,11 +113,14 @@ public class TaServiceImpl implements TaService {
                          ShareLedgerEntryMapper ledgerMapper,
                          HugeRedeemDecisionMapper hugeRedeemDecisionMapper,
                          MoneyFundAccrualMapper moneyFundAccrualMapper,
+                         ProductFeeAccrualMapper feeAccrualMapper,
                          TradeOrderService tradeOrderService,
                          FundSwitchService fundSwitchService,
                          ProductService productService,
                          HoldingService holdingService,
                          SettlementService settlementService,
+                         CustomerService customerService,
+                         CustomerFundAccountService fundAccountService,
                          FeeCalculator feeCalculator,
                          SerialService serialService,
                          TradeCalendarService tradeCalendarService,
@@ -113,11 +129,14 @@ public class TaServiceImpl implements TaService {
         this.ledgerMapper = ledgerMapper;
         this.hugeRedeemDecisionMapper = hugeRedeemDecisionMapper;
         this.moneyFundAccrualMapper = moneyFundAccrualMapper;
+        this.feeAccrualMapper = feeAccrualMapper;
         this.tradeOrderService = tradeOrderService;
         this.fundSwitchService = fundSwitchService;
         this.productService = productService;
         this.holdingService = holdingService;
         this.settlementService = settlementService;
+        this.customerService = customerService;
+        this.fundAccountService = fundAccountService;
         this.feeCalculator = feeCalculator;
         this.serialService = serialService;
         this.tradeCalendarService = tradeCalendarService;
@@ -151,10 +170,11 @@ public class TaServiceImpl implements TaService {
                 && (order.getCoolingUntil() == null || LocalDateTime.now().isBefore(order.getCoolingUntil()))) {
             throw com.sam.invest.trade.enums.ErrorCodeConstants.COOLING_PERIOD_ACTIVE.exception();
         }
-        if (product.getNav() == null || product.getNav().compareTo(BigDecimal.ZERO) <= 0) {
+        // 严格按订单申请归属日 apply_date 从 product_nav 匹配确认净值（跨日补确认不串日）
+        BigDecimal nav = productService.getNavForApplyDate(product.getId(), order.getApplyDate());
+        if (nav == null || nav.compareTo(BigDecimal.ZERO) <= 0) {
             throw ErrorCodeConstants.PRODUCT_NAV_MISSING.exception();
         }
-        BigDecimal nav = product.getNav();
 
         TaConfirmDO confirm = new TaConfirmDO();
         confirm.setOrderId(order.getId());
@@ -165,6 +185,7 @@ public class TaServiceImpl implements TaService {
         confirm.setProductId(order.getProductId());
         confirm.setProductCode(order.getProductCode());
         confirm.setProductName(order.getProductName());
+        confirm.setApplyDate(order.getApplyDate());
         confirm.setConfirmDate(bizTradingDate());
         confirm.setNav(nav);
         confirm.setStatus(0);
@@ -284,8 +305,12 @@ public class TaServiceImpl implements TaService {
         }
 
         LocalDate confirmDate = bizTradingDate();
-        BigDecimal fromNav = fromProduct.getNav();
-        BigDecimal toNav = toProduct.getNav();
+        BigDecimal fromNav = productService.getNavForApplyDate(fromProduct.getId(), sw.getApplyDate());
+        BigDecimal toNav = productService.getNavForApplyDate(toProduct.getId(), sw.getApplyDate());
+        if (fromNav == null || fromNav.compareTo(BigDecimal.ZERO) <= 0
+                || toNav == null || toNav.compareTo(BigDecimal.ZERO) <= 0) {
+            throw ErrorCodeConstants.PRODUCT_NAV_MISSING.exception();
+        }
         long outAmount = MoneyUtil.toFen(outShares.multiply(fromNav));
         TradeHoldingPort.RedeemFeeEstimate outFeeEst = holdingService.calcOrConsumeRedeemLots(
                 fromProduct, sw.getCustomerId(), outAmount, outShares, confirmDate, true);
@@ -324,6 +349,7 @@ public class TaServiceImpl implements TaService {
         outConfirm.setProductId(fromProduct.getId());
         outConfirm.setProductCode(fromProduct.getProductCode());
         outConfirm.setProductName(fromProduct.getName());
+        outConfirm.setApplyDate(sw.getApplyDate());
         outConfirm.setConfirmDate(confirmDate);
         outConfirm.setNav(fromNav);
         outConfirm.setConfirmShares(outShares);
@@ -352,6 +378,7 @@ public class TaServiceImpl implements TaService {
         inConfirm.setProductId(toProduct.getId());
         inConfirm.setProductCode(toProduct.getProductCode());
         inConfirm.setProductName(toProduct.getName());
+        inConfirm.setApplyDate(sw.getApplyDate());
         inConfirm.setConfirmDate(confirmDate);
         inConfirm.setNav(toNav);
         inConfirm.setConfirmShares(inShares);
@@ -774,8 +801,12 @@ public class TaServiceImpl implements TaService {
                     ? quotaShares.divide(redeemApplied, 6, RoundingMode.DOWN).min(BigDecimal.ONE)
                     : BigDecimal.ZERO;
             final BigDecimal ratioUsed = confirmRatio;
-            BigDecimal nav = product.getNav() != null && product.getNav().compareTo(BigDecimal.ZERO) > 0
-                    ? product.getNav() : BigDecimal.ONE;
+            BigDecimal rawNav = productService.getNavForApplyDate(productId, targetDate);
+            if (rawNav == null || rawNav.compareTo(BigDecimal.ZERO) <= 0) {
+                rawNav = product.getNav() != null && product.getNav().compareTo(BigDecimal.ZERO) > 0
+                        ? product.getNav() : BigDecimal.ONE;
+            }
+            final BigDecimal confirmNav = rawNav;
             for (TradeOrderDO order : submitRedeems) {
                 BigDecimal origShares = nonNullDec(order.getFrozenShares() != null ? order.getFrozenShares() : order.getShares());
                 BigDecimal partShares = origShares.multiply(ratioUsed).setScale(SHARES_SCALE, RoundingMode.DOWN);
@@ -802,7 +833,7 @@ public class TaServiceImpl implements TaService {
 
                 requiresNewTx.executeWithoutResult(st -> {
                     HoldingDO locked = holdingService.lockOrCreateHolding(order.getCustomerId(), order.getProductId());
-                    long grossFen = MoneyUtil.toFen(partShares.multiply(nav));
+                    long grossFen = MoneyUtil.toFen(partShares.multiply(confirmNav));
                     TradeHoldingPort.RedeemFeeEstimate feeEst = holdingService.calcOrConsumeRedeemLots(
                             product, order.getCustomerId(), grossFen, partShares, targetDate, true);
                     tradeOrderService.advanceStatus(order.getId(), OrderActionEnum.SHARE_CONFIRM, operator,
@@ -818,8 +849,9 @@ public class TaServiceImpl implements TaService {
                     confirm.setProductId(productId);
                     confirm.setProductCode(product.getProductCode());
                     confirm.setProductName(product.getName());
+                    confirm.setApplyDate(order.getApplyDate());
                     confirm.setConfirmDate(targetDate);
-                    confirm.setNav(nav);
+                    confirm.setNav(confirmNav);
                     confirm.setConfirmShares(partShares);
                     confirm.setConfirmAmount(feeEst.payoutFen());
                     confirm.setFee(feeEst.feeFen());
@@ -830,7 +862,7 @@ public class TaServiceImpl implements TaService {
 
                     BigDecimal afterShares = locked.getShares().subtract(partShares);
                     applyLedger(order.getCustomerId(), productId, product.getProductCode(),
-                            LEDGER_REDEEM, partShares.negate(), nav, grossFen, confirmNo, afterShares);
+                            LEDGER_REDEEM, partShares.negate(), confirmNav, grossFen, confirmNo, afterShares);
                     long costDeduct = calcProportionalCostDeduct(locked, partShares);
 
                     if (remainShares.compareTo(BigDecimal.ZERO) > 0 && !cancelRemain) {
@@ -841,7 +873,7 @@ public class TaServiceImpl implements TaService {
                         // 取消未确认余下份额：全部解冻原始冻结份额
                         holdingService.applyDeltaAndUnfreeze(locked, partShares.negate(), -costDeduct, origShares);
                     }
-                    updateOrderConfirmInfo(order.getId(), partShares, nav, feeEst.feeFen(),
+                    updateOrderConfirmInfo(order.getId(), partShares, confirmNav, feeEst.feeFen(),
                             feeEst.effectiveRate(), truncate("巨额按比例确认（" + ratioUsed + "）", 120));
                     updateOrderAmountForPayout(order.getId(), feeEst.payoutFen());
                     settlementService.createRedeemBill(order.getId(), null);
@@ -996,6 +1028,273 @@ public class TaServiceImpl implements TaService {
                         .eq(customerId != null, MoneyFundAccrualDO::getCustomerId, customerId)
                         .orderByDesc(MoneyFundAccrualDO::getId));
         return PageResult.of(page.getTotal(), page.getRecords());
+    }
+
+    @Override
+    public TaConfirmDO reverseConfirm(Long confirmId, String reason, boolean refundCash, String operator) {
+        if (!StringUtils.hasText(reason)) {
+            throw new ServiceException(400, "请填写错账冲正原因");
+        }
+        return requiresNewTx.execute(status -> {
+            TaConfirmDO orig = confirmMapper.selectById(confirmId);
+            if (orig == null) {
+                throw ErrorCodeConstants.ORDER_NOT_CONFIRMABLE.exception("TA 确认记录不存在");
+            }
+            if (!Integer.valueOf(0).equals(orig.getStatus())) {
+                throw new ServiceException(400, "该确认记录已冲正或属于红冲分录，不可重复冲正");
+            }
+            LocalDateTime now = LocalDateTime.now();
+            int flipped = confirmMapper.update(null, new LambdaUpdateWrapper<TaConfirmDO>()
+                    .eq(TaConfirmDO::getId, confirmId)
+                    .eq(TaConfirmDO::getStatus, 0)
+                    .set(TaConfirmDO::getStatus, 1)
+                    .set(TaConfirmDO::getReverseReason, reason)
+                    .set(TaConfirmDO::getReverseTime, now)
+                    .set(TaConfirmDO::getReverseOperator, operator)
+                    .set(TaConfirmDO::getUpdater, operator));
+            if (flipped == 0) {
+                throw new ServiceException(400, "确认记录状态已变更，请勿并发重复冲正");
+            }
+
+            ProductDO product = productService.getValidProduct(orig.getProductId());
+            HoldingDO locked = holdingService.lockOrCreateHolding(orig.getCustomerId(), orig.getProductId());
+            BigDecimal origShares = nonNullDec(orig.getConfirmShares());
+            long origAmt = nonNullLong(orig.getConfirmAmount());
+            int origBiz = orig.getBizType() == null ? 0 : orig.getBizType();
+
+            TradeOrderDO linkedOrder = orig.getOrderId() != null
+                    && (origBiz == BIZ_TYPE_PURCHASE || origBiz == BIZ_TYPE_REDEEM || origBiz == BIZ_TYPE_FAST_REDEEM)
+                    ? tradeOrderService.getValidOrder(orig.getOrderId()) : null;
+
+            boolean addedShares = (origBiz == BIZ_TYPE_PURCHASE || origBiz == BIZ_TYPE_REINVEST
+                    || origBiz == BIZ_TYPE_SWITCH_IN || origBiz == BIZ_TYPE_MF_YIELD);
+            boolean purchaseUnregistered = origBiz == BIZ_TYPE_PURCHASE && linkedOrder != null
+                    && OrderStatusEnum.CONFIRMED.name().equals(linkedOrder.getStatus());
+
+            String reverseKey = serialService.dateKey("CZ");
+            String reverseNo = reverseKey + serialService.nextFormatted(reverseKey, 8);
+            LocalDate bizDate = bizTradingDate();
+
+            if (!purchaseUnregistered) {
+                BigDecimal available = locked.getShares()
+                        .subtract(locked.getFrozenShares() == null ? BigDecimal.ZERO : locked.getFrozenShares())
+                        .max(BigDecimal.ZERO);
+                if (addedShares) {
+                    if (available.compareTo(origShares) < 0) {
+                        throw ErrorCodeConstants.HOLDING_INSUFFICIENT.exception(
+                                "当前可用份额 " + available + " 不足以冲正扣减 " + origShares + " 份");
+                    }
+                    BigDecimal afterShares = locked.getShares().subtract(origShares);
+                    long costDelta = (origBiz == BIZ_TYPE_REINVEST || origBiz == BIZ_TYPE_MF_YIELD) ? 0L : -origAmt;
+                    applyLedger(orig.getCustomerId(), orig.getProductId(), orig.getProductCode(),
+                            LEDGER_REVERSE, origShares.negate(), orig.getNav(), origAmt, reverseNo, afterShares);
+                    holdingService.applyDelta(locked, origShares.negate(), costDelta);
+                    holdingService.deductLotForReversal(orig.getCustomerId(), orig.getProductId(), orig.getConfirmNo(), origShares);
+                } else {
+                    BigDecimal afterShares = locked.getShares().add(origShares);
+                    applyLedger(orig.getCustomerId(), orig.getProductId(), orig.getProductCode(),
+                            LEDGER_REVERSE, origShares, orig.getNav(), origAmt, reverseNo, afterShares);
+                    holdingService.applyDelta(locked, origShares, origAmt);
+                    holdingService.addLot(orig.getCustomerId(), orig.getProductId(), reverseNo, bizDate, origShares);
+                }
+            }
+
+            if (linkedOrder != null && !OrderStatusEnum.CANCELLED.name().equals(linkedOrder.getStatus())) {
+                tradeOrderService.markOrderReversed(linkedOrder.getId(), operator, "TA红冲：" + reason);
+                if (origBiz == BIZ_TYPE_PURCHASE && refundCash && linkedOrder.getFundAccountId() != null) {
+                    fundAccountService.creditInflow(linkedOrder.getCustomerId(), linkedOrder.getFundAccountId(),
+                            "REVERSE_REFUND", linkedOrder.getAmount(), linkedOrder.getOrderNo(), reverseNo,
+                            "申购红冲退回本金：" + reason);
+                } else if (origBiz == BIZ_TYPE_REDEEM) {
+                    settlementService.cancelPendingBillsByOrderId(linkedOrder.getId(), "赎回确认红冲作废：" + reason);
+                }
+            }
+
+            TaConfirmDO redFlush = new TaConfirmDO();
+            redFlush.setConfirmNo(reverseNo);
+            redFlush.setOrderId(orig.getOrderId());
+            redFlush.setOrderNo(orig.getOrderNo());
+            redFlush.setBizType(BIZ_TYPE_REVERSE);
+            redFlush.setCustomerId(orig.getCustomerId());
+            redFlush.setCustomerName(orig.getCustomerName());
+            redFlush.setProductId(product.getId());
+            redFlush.setProductCode(product.getProductCode());
+            redFlush.setProductName(product.getName());
+            redFlush.setApplyDate(orig.getApplyDate());
+            redFlush.setConfirmDate(bizDate);
+            redFlush.setNav(orig.getNav());
+            redFlush.setConfirmShares(addedShares ? origShares.negate() : origShares);
+            redFlush.setConfirmAmount(-origAmt);
+            redFlush.setFee(orig.getFee() != null ? -orig.getFee() : 0L);
+            redFlush.setAppliedFeeRate(orig.getAppliedFeeRate());
+            redFlush.setFeeRemark(truncate("红冲[" + orig.getConfirmNo() + "]：" + reason, 120));
+            redFlush.setStatus(2);
+            redFlush.setOriginConfirmNo(orig.getConfirmNo());
+            redFlush.setReverseReason(reason);
+            redFlush.setReverseTime(now);
+            redFlush.setReverseOperator(operator);
+            confirmMapper.insert(redFlush);
+            return redFlush;
+        });
+    }
+
+    @Override
+    public TaConfirmDO manualAdjustLedger(Long customerId, Long productId, BigDecimal deltaShares,
+                                          Long deltaAmountFen, BigDecimal nav, String reason, String operator) {
+        if (deltaShares == null || deltaShares.compareTo(BigDecimal.ZERO) == 0) {
+            throw new ServiceException(400, "调账份额变动不能为 0");
+        }
+        if (!StringUtils.hasText(reason)) {
+            throw new ServiceException(400, "请填写人工调账原因");
+        }
+        return requiresNewTx.execute(status -> {
+            CustomerDO customer = customerService.getValidCustomer(customerId);
+            ProductDO product = productService.getValidProduct(productId);
+            HoldingDO locked = holdingService.lockOrCreateHolding(customerId, productId);
+            LocalDate bizDate = bizTradingDate();
+            BigDecimal useNav = nav != null && nav.compareTo(BigDecimal.ZERO) > 0
+                    ? nav : productService.getNavForApplyDate(productId, bizDate);
+            if (useNav == null || useNav.compareTo(BigDecimal.ZERO) <= 0) {
+                useNav = BigDecimal.ONE;
+            }
+            BigDecimal scaledDelta = deltaShares.setScale(SHARES_SCALE, RoundingMode.HALF_UP);
+            if (scaledDelta.compareTo(BigDecimal.ZERO) < 0) {
+                BigDecimal available = locked.getShares()
+                        .subtract(locked.getFrozenShares() == null ? BigDecimal.ZERO : locked.getFrozenShares())
+                        .max(BigDecimal.ZERO);
+                if (available.compareTo(scaledDelta.abs()) < 0) {
+                    throw ErrorCodeConstants.HOLDING_INSUFFICIENT.exception(
+                            "可用份额 " + available + " 不足以调减 " + scaledDelta.abs() + " 份");
+                }
+            }
+
+            long amtFen = deltaAmountFen != null ? deltaAmountFen
+                    : MoneyUtil.toFen(scaledDelta.multiply(useNav));
+            String adjKey = serialService.dateKey("CZ");
+            String adjNo = adjKey + serialService.nextFormatted(adjKey, 8);
+            BigDecimal afterShares = locked.getShares().add(scaledDelta);
+
+            applyLedger(customerId, productId, product.getProductCode(),
+                    LEDGER_REVERSE, scaledDelta, useNav, Math.abs(amtFen), adjNo, afterShares);
+            holdingService.applyDelta(locked, scaledDelta, amtFen);
+            if (scaledDelta.compareTo(BigDecimal.ZERO) > 0) {
+                holdingService.addLot(customerId, productId, adjNo, bizDate, scaledDelta);
+            } else {
+                holdingService.deductLotForReversal(customerId, productId, null, scaledDelta.abs());
+            }
+
+            TaConfirmDO adj = new TaConfirmDO();
+            adj.setConfirmNo(adjNo);
+            adj.setBizType(BIZ_TYPE_REVERSE);
+            adj.setCustomerId(customer.getId());
+            adj.setCustomerName(customer.getName());
+            adj.setProductId(product.getId());
+            adj.setProductCode(product.getProductCode());
+            adj.setProductName(product.getName());
+            adj.setApplyDate(bizDate);
+            adj.setConfirmDate(bizDate);
+            adj.setNav(useNav);
+            adj.setConfirmShares(scaledDelta);
+            adj.setConfirmAmount(amtFen);
+            adj.setFee(0L);
+            adj.setFeeRemark(truncate("人工调账：" + reason, 120));
+            adj.setStatus(2);
+            adj.setReverseReason(reason);
+            adj.setReverseTime(LocalDateTime.now());
+            adj.setReverseOperator(operator);
+            confirmMapper.insert(adj);
+            return adj;
+        });
+    }
+
+    @Override
+    public Map<String, Object> accrueProductFees(LocalDate accrualDate, Long productId, String operator) {
+        LocalDate targetDate = accrualDate != null ? accrualDate : bizTradingDate();
+        List<ProductDO> targets = productId != null
+                ? List.of(productService.getValidProduct(productId))
+                : productService.listActiveProducts();
+
+        int accruedCount = 0;
+        int skippedCount = 0;
+        long totalMgmtFen = 0L;
+        long totalCustFen = 0L;
+
+        for (ProductDO prod : targets) {
+            if (Integer.valueOf(2).equals(prod.getStatus())) {
+                skippedCount++;
+                continue;
+            }
+            ProductFeeAccrualDO existing = feeAccrualMapper.selectByProductAndDate(prod.getId(), targetDate);
+            if (existing != null) {
+                skippedCount++;
+                continue;
+            }
+            BigDecimal totalShares = nonNullDec(holdingService.sumProductTotalShares(prod.getId()));
+            BigDecimal nav = productService.getNavForApplyDate(prod.getId(), targetDate);
+            if (nav == null || nav.compareTo(BigDecimal.ZERO) <= 0) {
+                nav = BigDecimal.ONE;
+            }
+            long aumFen = MoneyUtil.toFen(totalShares.multiply(nav));
+            BigDecimal mgmtRate = prod.getFeeManagement() != null ? prod.getFeeManagement() : BigDecimal.ZERO;
+            BigDecimal custRate = prod.getFeeCustodian() != null ? prod.getFeeCustodian() : new BigDecimal("0.0020");
+
+            long mgmtFen = calcDailyFeeFen(aumFen, mgmtRate);
+            long custFen = calcDailyFeeFen(aumFen, custRate);
+            long sumFen = mgmtFen + custFen;
+
+            ProductFeeAccrualDO record = new ProductFeeAccrualDO();
+            record.setProductId(prod.getId());
+            record.setProductCode(prod.getProductCode());
+            record.setProductName(prod.getName());
+            record.setAccrualDate(targetDate);
+            record.setTotalShares(totalShares);
+            record.setNav(nav);
+            record.setAumFen(aumFen);
+            record.setManagementFeeRate(mgmtRate);
+            record.setCustodianFeeRate(custRate);
+            record.setManagementFeeFen(mgmtFen);
+            record.setCustodianFeeFen(custFen);
+            record.setTotalFeeFen(sumFen);
+            record.setStatus("ACCRUED");
+            record.setRemark("按日持仓净值规模/365计提");
+            record.setCreator(operator);
+            record.setUpdater(operator);
+            feeAccrualMapper.insert(record);
+
+            accruedCount++;
+            totalMgmtFen += mgmtFen;
+            totalCustFen += custFen;
+        }
+
+        Map<String, Object> res = new HashMap<>();
+        res.put("accrualDate", targetDate.toString());
+        res.put("accruedCount", accruedCount);
+        res.put("skippedCount", skippedCount);
+        res.put("totalMgmtFeeFen", totalMgmtFen);
+        res.put("totalCustodianFeeFen", totalCustFen);
+        res.put("totalFeeFen", totalMgmtFen + totalCustFen);
+        return res;
+    }
+
+    @Override
+    public PageResult<ProductFeeAccrualDO> getFeeAccrualPage(Long productId, LocalDate accrualDate, int pageNo, int pageSize) {
+        Page<ProductFeeAccrualDO> page = feeAccrualMapper.selectPage(new Page<>(pageNo, pageSize),
+                new LambdaQueryWrapper<ProductFeeAccrualDO>()
+                        .eq(productId != null, ProductFeeAccrualDO::getProductId, productId)
+                        .eq(accrualDate != null, ProductFeeAccrualDO::getAccrualDate, accrualDate)
+                        .orderByDesc(ProductFeeAccrualDO::getAccrualDate)
+                        .orderByDesc(ProductFeeAccrualDO::getId));
+        return PageResult.of(page.getTotal(), page.getRecords());
+    }
+
+    private long calcDailyFeeFen(long aumFen, BigDecimal annualRate) {
+        if (aumFen <= 0 || annualRate == null || annualRate.compareTo(BigDecimal.ZERO) <= 0) {
+            return 0L;
+        }
+        return BigDecimal.valueOf(aumFen)
+                .multiply(annualRate)
+                .divide(DAYS_PER_YEAR, 0, RoundingMode.HALF_UP)
+                .longValue();
     }
 
     private static BigDecimal nonNullDec(BigDecimal v) {

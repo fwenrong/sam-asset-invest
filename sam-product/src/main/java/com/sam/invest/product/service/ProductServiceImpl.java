@@ -87,6 +87,13 @@ public class ProductServiceImpl implements ProductService {
     }
 
     @Override
+    public List<ProductDO> listActiveProducts() {
+        return productMapper.selectList(new LambdaQueryWrapper<ProductDO>()
+                .ne(ProductDO::getStatus, 2)
+                .orderByAsc(ProductDO::getId));
+    }
+
+    @Override
     public ProductDO getValidProduct(Long id) {
         ProductDO product = productMapper.selectById(id);
         if (product == null) {
@@ -137,6 +144,7 @@ public class ProductServiceImpl implements ProductService {
                 .set(ProductDO::getFeePurchase, reqVO.getFeePurchase())
                 .set(ProductDO::getFeeRedeem, reqVO.getFeeRedeem())
                 .set(ProductDO::getFeeManagement, reqVO.getFeeManagement())
+                .set(reqVO.getFeeCustodian() != null, ProductDO::getFeeCustodian, reqVO.getFeeCustodian())
                 .set(reqVO.getMinPurchaseAmount() != null, ProductDO::getMinPurchaseAmount, reqVO.getMinPurchaseAmount())
                 .set(reqVO.getMinAddPurchaseAmount() != null, ProductDO::getMinAddPurchaseAmount, reqVO.getMinAddPurchaseAmount())
                 .set(reqVO.getMaxSinglePurchaseAmount() != null, ProductDO::getMaxSinglePurchaseAmount, reqVO.getMaxSinglePurchaseAmount())
@@ -183,6 +191,21 @@ public class ProductServiceImpl implements ProductService {
             ProductNavDO point = productNavMapper.selectLatestOnOrBefore(productId, navDate);
             if (point != null && point.getNav() != null && point.getNav().compareTo(BigDecimal.ZERO) > 0) {
                 return point.getNav();
+            }
+        }
+        return getValidProduct(productId).getNav();
+    }
+
+    @Override
+    public BigDecimal getNavForApplyDate(Long productId, LocalDate applyDate) {
+        if (applyDate != null) {
+            ProductNavDO exact = productNavMapper.selectByProductAndDate(productId, applyDate.toString());
+            if (exact != null && exact.getNav() != null && exact.getNav().compareTo(BigDecimal.ZERO) > 0) {
+                return exact.getNav();
+            }
+            ProductNavDO prior = productNavMapper.selectLatestOnOrBefore(productId, applyDate);
+            if (prior != null && prior.getNav() != null && prior.getNav().compareTo(BigDecimal.ZERO) > 0) {
+                return prior.getNav();
             }
         }
         return getValidProduct(productId).getNav();
@@ -261,6 +284,7 @@ public class ProductServiceImpl implements ProductService {
         product.setFeePurchase(reqVO.getFeePurchase());
         product.setFeeRedeem(reqVO.getFeeRedeem());
         product.setFeeManagement(reqVO.getFeeManagement());
+        product.setFeeCustodian(reqVO.getFeeCustodian());
         product.setMinPurchaseAmount(reqVO.getMinPurchaseAmount());
         product.setMinAddPurchaseAmount(reqVO.getMinAddPurchaseAmount());
         product.setMaxSinglePurchaseAmount(reqVO.getMaxSinglePurchaseAmount());
@@ -312,6 +336,7 @@ public class ProductServiceImpl implements ProductService {
         vo.setFeePurchase(product.getFeePurchase());
         vo.setFeeRedeem(product.getFeeRedeem());
         vo.setFeeManagement(product.getFeeManagement());
+        vo.setFeeCustodian(product.getFeeCustodian() != null ? product.getFeeCustodian() : new BigDecimal("0.0020"));
         vo.setMinPurchaseAmount(product.getMinPurchaseAmount() == null ? 10000L : product.getMinPurchaseAmount());
         vo.setMinAddPurchaseAmount(product.getMinAddPurchaseAmount() == null ? 10000L : product.getMinAddPurchaseAmount());
         vo.setMaxSinglePurchaseAmount(product.getMaxSinglePurchaseAmount());
@@ -517,6 +542,9 @@ public class ProductServiceImpl implements ProductService {
         }
         if (product.getCoolingPeriodHours() == null) {
             product.setCoolingPeriodHours(0);
+        }
+        if (product.getFeeCustodian() == null) {
+            product.setFeeCustodian(new BigDecimal("0.0020"));
         }
         if (product.getMinPurchaseAmount() == null) {
             product.setMinPurchaseAmount(10000L);

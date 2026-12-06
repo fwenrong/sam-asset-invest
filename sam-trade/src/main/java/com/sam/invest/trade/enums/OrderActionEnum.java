@@ -32,6 +32,9 @@ public enum OrderActionEnum {
     /** 巨额赎回处理 */
     HUGE_REDEEM("huge_redeem", "巨额赎回处置"),
 
+    /** 错账红冲调账（TA 确认记录冲正） */
+    REVERSE("reverse", "冲正调账"),
+
     /** 撤单（交易岗，非终态 → CANCELLED） */
     CANCEL("cancel", "撤单");
 

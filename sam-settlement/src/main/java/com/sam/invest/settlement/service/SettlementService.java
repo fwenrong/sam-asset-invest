@@ -39,4 +39,7 @@ public interface SettlementService {
 
     /** 清算汇总 KPI：缴款/返款各状态金额与笔数 */
     Map<String, Object> getSummary();
+
+    /** 冲正撤单作废关联待处理清算单据 */
+    void cancelPendingBillsByOrderId(Long orderId, String reason);
 }

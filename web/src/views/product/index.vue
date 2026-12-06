@@ -9,12 +9,15 @@ import {
   addNav,
   createProduct,
   getFeeTiers,
+  getNavChannels,
   getProductDetail,
   getProductPage,
   saveProductRules,
   syncNav,
+  updateNavChannelConfig,
   updateProduct,
   updateProductStatus,
+  type NavChannelItem,
   type ProductFeeTier,
   type ProductRow,
   type ProductSave,
@@ -164,6 +167,7 @@ const form = reactive<ProductSave>({
   feePurchase: '0.0150',
   feeRedeem: '0.0050',
   feeManagement: '0.0120',
+  feeCustodian: '0.0020',
   estDate: '',
   remark: '',
   raiseBankName: '',
@@ -185,7 +189,7 @@ const rules = {
 }
 
 /** 费率用数字输入框，单独持有 number 类型 */
-const feeForm = reactive({ feePurchase: 0.015, feeRedeem: 0.005, feeManagement: 0.012 })
+const feeForm = reactive({ feePurchase: 0.015, feeRedeem: 0.005, feeManagement: 0.012, feeCustodian: 0.002 })
 
 function openCreate() {
   dialogTitle.value = '新增产品'
@@ -214,7 +218,7 @@ function openCreate() {
     productBankAccountName: '',
     productBankNo: '',
   })
-  Object.assign(feeForm, { feePurchase: 0.015, feeRedeem: 0.005, feeManagement: 0.012 })
+  Object.assign(feeForm, { feePurchase: 0.015, feeRedeem: 0.005, feeManagement: 0.012, feeCustodian: 0.002 })
   dialogVisible.value = true
 }
 
@@ -249,6 +253,7 @@ function openEdit(row: ProductRow) {
     feePurchase: Number(row.feePurchase),
     feeRedeem: Number(row.feeRedeem),
     feeManagement: Number(row.feeManagement),
+    feeCustodian: Number(row.feeCustodian ?? 0.002),
   })
   dialogVisible.value = true
 }
@@ -262,6 +267,7 @@ async function save() {
       feePurchase: String(feeForm.feePurchase),
       feeRedeem: String(feeForm.feeRedeem),
       feeManagement: String(feeForm.feeManagement),
+      feeCustodian: String(feeForm.feeCustodian),
     }
     if (form.id) {
       await updateProduct(payload)
@@ -467,20 +473,64 @@ async function saveRules() {
   }
 }
 
-/* ---------- 净值同步（数据源适配层） ---------- */
+/* ---------- 净值同步（多渠道行情数据源适配层） ---------- */
 const syncLoading = ref(false)
-async function onSyncNav() {
+const channelDialogVisible = ref(false)
+const channelSaving = ref(false)
+const navChannelItems = ref<NavChannelItem[]>([])
+const channelForm = reactive({
+  provider: 'composite',
+  channels: ['eastmoney', 'danjuan', 'sina'] as string[],
+  fallbackToMock: true,
+  valuationFileEnabled: false,
+  valuationFileLocation: '',
+})
+
+async function onSyncNav(channel?: string) {
   syncLoading.value = true
   try {
-    const r = await syncNav()
+    const r = await syncNav(undefined, channel)
+    const hits = r.channelHits
+      ? Object.entries(r.channelHits)
+          .map(([k, v]) => `${k}:${v}`)
+          .join(', ')
+      : r.source
     if (r.synced > 0) {
-      ElMessage.success(`净值同步完成（${r.source} 源）：更新 ${r.synced} 条，无新数据 ${r.skipped} 条`)
+      ElMessage.success(`净值同步完成（${hits}）：更新 ${r.synced} 条，跳过 ${r.skipped} 条`)
     } else {
-      ElMessage.info(`净值已是最新的（${r.source} 源）：${r.skipped} 个产品无新数据`)
+      ElMessage.info(`净值已最新（${hits}）：${r.skipped} 只产品无新数据`)
     }
     await load()
   } finally {
     syncLoading.value = false
+  }
+}
+
+async function openChannelDialog() {
+  const overview = await getNavChannels()
+  channelForm.provider = overview.provider || 'composite'
+  channelForm.channels = overview.channels || ['eastmoney', 'danjuan', 'sina']
+  channelForm.fallbackToMock = Boolean(overview.fallbackToMock)
+  channelForm.valuationFileEnabled = Boolean(overview.valuationFileEnabled)
+  channelForm.valuationFileLocation = overview.valuationFileLocation || ''
+  navChannelItems.value = overview.items || []
+  channelDialogVisible.value = true
+}
+
+async function saveChannelConfig() {
+  channelSaving.value = true
+  try {
+    const overview = await updateNavChannelConfig({
+      provider: channelForm.provider,
+      channels: channelForm.channels,
+      fallbackToMock: channelForm.fallbackToMock,
+      valuationFileEnabled: channelForm.valuationFileEnabled,
+      valuationFileLocation: channelForm.valuationFileLocation,
+    })
+    navChannelItems.value = overview.items || []
+    ElMessage.success('净值行情渠道配置已更新')
+  } finally {
+    channelSaving.value = false
   }
 }
 
@@ -514,9 +564,16 @@ onMounted(() => {
         type="success"
         plain
         :loading="syncLoading"
-        @click="onSyncNav"
+        @click="onSyncNav()"
       >
         同步净值
+      </el-button>
+      <el-button
+        v-if="userStore.hasPerm('product:query')"
+        plain
+        @click="openChannelDialog"
+      >
+        行情源配置
       </el-button>
       <el-button v-if="userStore.hasPerm('product:save')" type="primary" plain @click="openCreate">
         新增产品
@@ -648,10 +705,11 @@ onMounted(() => {
           <div id="nav-chart" style="width: 100%; height: 220px" />
 
           <div class="section-title">费率</div>
-          <el-descriptions :column="3" border size="small">
+          <el-descriptions :column="4" border size="small">
             <el-descriptions-item label="申购费率">{{ (Number(detail.feePurchase) * 100).toFixed(2) }}%</el-descriptions-item>
             <el-descriptions-item label="赎回费率">{{ (Number(detail.feeRedeem) * 100).toFixed(2) }}%</el-descriptions-item>
             <el-descriptions-item label="管理费率">{{ (Number(detail.feeManagement) * 100).toFixed(2) }}%</el-descriptions-item>
+            <el-descriptions-item label="托管费率">{{ (Number(detail.feeCustodian ?? 0.002) * 100).toFixed(2) }}%</el-descriptions-item>
           </el-descriptions>
 
           <div class="section-title">交易限额与适当性规则</div>
@@ -817,6 +875,9 @@ onMounted(() => {
         <el-form-item label="管理费率">
           <el-input-number v-model="feeForm.feeManagement" :precision="4" :step="0.001" :min="0" :max="0.1" style="width: 160px" />
         </el-form-item>
+        <el-form-item label="托管费率">
+          <el-input-number v-model="feeForm.feeCustodian" :precision="4" :step="0.0005" :min="0" :max="0.05" style="width: 160px" />
+        </el-form-item>
         <el-form-item label="成立日期">
           <el-date-picker v-model="form.estDate" type="date" value-format="YYYY-MM-DD" style="width: 180px" />
         </el-form-item>
@@ -852,6 +913,59 @@ onMounted(() => {
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="saving" @click="save">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 多渠道净值行情源配置与状态 -->
+    <el-dialog v-model="channelDialogVisible" title="净值行情数据源配置（多渠道主备与估值表接入）" width="760px">
+      <el-form label-width="126px" size="small">
+        <el-form-item label="路由模式">
+          <el-select v-model="channelForm.provider" style="width: 240px">
+            <el-option value="composite" label="composite · 多渠道按序自动主备切换" />
+            <el-option value="eastmoney" label="eastmoney · 东方财富(天天基金)" />
+            <el-option value="danjuan" label="danjuan · 蛋卷基金" />
+            <el-option value="sina" label="sina · 新浪财经 OpenAPI" />
+            <el-option value="valuation-file" label="valuation-file · 外部托管行估值表" />
+            <el-option value="mock" label="mock · 本地随机模拟源" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="主备渠道顺序">
+          <el-select v-model="channelForm.channels" multiple style="width: 460px">
+            <el-option value="eastmoney" label="eastmoney（东方财富/天天基金）" />
+            <el-option value="danjuan" label="danjuan（蛋卷基金）" />
+            <el-option value="sina" label="sina（新浪财经）" />
+            <el-option value="valuation-file" label="valuation-file（托管行估值表）" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="演示代码兜底">
+          <el-switch v-model="channelForm.fallbackToMock" active-text="公募无记录(如9xxxxx)回退mock" inactive-text="严格禁用mock" />
+        </el-form-item>
+        <el-form-item label="托管行估值表文件">
+          <el-switch v-model="channelForm.valuationFileEnabled" style="margin-right: 10px" />
+          <el-input v-model="channelForm.valuationFileLocation" placeholder="本地目录/文件路径或托管行估值表接口 URL" style="width: 420px" />
+        </el-form-item>
+      </el-form>
+      <el-table :data="navChannelItems" size="small" border style="margin-top: 8px">
+        <el-table-column prop="code" label="渠道标识" width="115" />
+        <el-table-column prop="displayName" label="渠道说明" min-width="200" show-overflow-tooltip />
+        <el-table-column label="启用" width="70" align="center">
+          <template #default="{ row }">
+            <el-tag :type="row.enabled ? 'success' : 'info'" size="small">{{ row.enabled ? '启用' : '停用' }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="endpoint" label="数据源地址" min-width="190" show-overflow-tooltip />
+        <el-table-column prop="lastStatus" label="健康" width="76" align="center" />
+        <el-table-column label="单通道实测" width="95" align="center">
+          <template #default="{ row }">
+            <el-button link type="primary" :loading="syncLoading" @click="onSyncNav(row.code)">触发同步</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <template #footer>
+        <el-button @click="channelDialogVisible = false">关闭</el-button>
+        <el-button v-if="userStore.hasPerm('product:save')" type="primary" :loading="channelSaving" @click="saveChannelConfig">
+          保存配置
+        </el-button>
       </template>
     </el-dialog>
 

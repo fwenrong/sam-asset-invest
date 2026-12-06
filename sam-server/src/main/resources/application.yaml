@@ -80,6 +80,37 @@ sam:
       base-url: https://api.ashareapi.com/v1/trade-calendar
       read-timeout-seconds: 30
       cron: "0 0 3 5-10 12 ?"
+  # 多渠道公募净值与估值表接入（composite 主备切换 | eastmoney | danjuan | sina | valuation-file | mock）
+  nav:
+    provider: ${SAM_NAV_PROVIDER:composite}
+    channels:
+      - eastmoney
+      - danjuan
+      - sina
+    # 本地演示 9xxxxx 虚构代码在公开市场无数据时允许回退 mock；prod 环境关闭
+    fallback-to-mock: ${SAM_NAV_FALLBACK_TO_MOCK:true}
+    skip-external-markets-for-demo-prefix: true
+    timeout-seconds: 8
+    auto-proxy: true
+    initial-lookback-days: 30
+    eastmoney:
+      enabled: true
+      base-url: https://api.fund.eastmoney.com/f10/lsjz
+      referer: http://fundf10.eastmoney.com/
+      page-size: 20
+    danjuan:
+      enabled: true
+      base-url: https://danjuanfunds.com/djapi/fund/nav/history
+      referer: https://danjuanfunds.com/
+      page-size: 20
+    sina:
+      enabled: true
+      base-url: https://stock.finance.sina.com.cn/fundInfo/api/openapi.php/CaihuiFundInfoService.getNav
+      referer: https://finance.sina.com.cn/
+      page-size: 20
+    valuation-file:
+      enabled: ${SAM_NAV_VALUATION_ENABLED:false}
+      location: ${SAM_NAV_VALUATION_LOCATION:}
   # 安全策略（密码复杂度/有效期、失败锁定、图片验证码）
   security:
     password:

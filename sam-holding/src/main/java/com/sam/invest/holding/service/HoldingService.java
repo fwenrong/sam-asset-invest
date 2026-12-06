@@ -39,6 +39,9 @@ public interface HoldingService {
     /** 新增持仓份额批次（申购/再投确认登记写入，用于 FIFO 持有期费率计算） */
     void addLot(Long customerId, Long productId, String confirmNo, LocalDate bizDate, BigDecimal shares);
 
+    /** 红冲调账按确认编号/后进先出扣减持仓批次 */
+    void deductLotForReversal(Long customerId, Long productId, String confirmNo, BigDecimal sharesToRemove);
+
     /** FIFO 试算或实际扣减持仓批次并计算赎回费（含持有期阶梯与惩罚性费率） */
     TradeHoldingPort.RedeemFeeEstimate calcOrConsumeRedeemLots(ProductDO product, Long customerId,
                                                                  Long amountFen, BigDecimal redeemShares,

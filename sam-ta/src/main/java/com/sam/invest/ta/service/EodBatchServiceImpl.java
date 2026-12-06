@@ -1,0 +1,249 @@
+package com.sam.invest.ta.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.sam.invest.common.exception.ServiceException;
+import com.sam.invest.common.lock.DistributedLock;
+import com.sam.invest.common.pojo.PageResult;
+import com.sam.invest.common.sequence.SerialService;
+import com.sam.invest.product.nav.NavSyncService;
+import com.sam.invest.settlement.service.BankReconcileService;
+import com.sam.invest.system.service.TradeCalendarService;
+import com.sam.invest.ta.dal.dataobject.EodBatchLogDO;
+import com.sam.invest.ta.dal.mysql.EodBatchLogMapper;
+import com.sam.invest.trade.controller.vo.OrderCancelReqVO;
+import com.sam.invest.trade.dal.dataobject.TradeOrderDO;
+import com.sam.invest.trade.service.AipPlanService;
+import com.sam.invest.trade.service.TradeOrderService;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.util.StringUtils;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 日终批处理定时调度链路实现：单单/单步隔离、可定时抢锁或人工重跑、全量记录执行摘要。
+ */
+@Slf4j
+@Service
+public class EodBatchServiceImpl implements EodBatchService {
+
+    private static final int DEFAULT_UNPAID_TIMEOUT_HOURS = 24;
+    private static final int CANCEL_SCAN_LIMIT = 500;
+
+    private final NavSyncService navSyncService;
+    private final TradeOrderService tradeOrderService;
+    private final AipPlanService aipPlanService;
+    private final TaService taService;
+    private final BankReconcileService bankReconcileService;
+    private final TradeCalendarService tradeCalendarService;
+    private final EodBatchLogMapper batchLogMapper;
+    private final SerialService serialService;
+    private final TransactionTemplate requiresNewTx;
+
+    public EodBatchServiceImpl(NavSyncService navSyncService,
+                               TradeOrderService tradeOrderService,
+                               AipPlanService aipPlanService,
+                               TaService taService,
+                               BankReconcileService bankReconcileService,
+                               TradeCalendarService tradeCalendarService,
+                               EodBatchLogMapper batchLogMapper,
+                               SerialService serialService,
+                               PlatformTransactionManager transactionManager) {
+        this.navSyncService = navSyncService;
+        this.tradeOrderService = tradeOrderService;
+        this.aipPlanService = aipPlanService;
+        this.taService = taService;
+        this.bankReconcileService = bankReconcileService;
+        this.tradeCalendarService = tradeCalendarService;
+        this.batchLogMapper = batchLogMapper;
+        this.serialService = serialService;
+        TransactionTemplate tmpl = new TransactionTemplate(transactionManager);
+        tmpl.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.requiresNewTx = tmpl;
+    }
+
+    @Override
+    public EodBatchLogDO runStep(String stepCode, LocalDate bizDate, Integer unpaidTimeoutHours,
+                                 String triggerType, String operator) {
+        if (!StringUtils.hasText(stepCode)) {
+            throw new ServiceException(400, "请指定批处理步骤编码");
+        }
+        String code = stepCode.trim().toUpperCase();
+        LocalDate targetDate = bizDate != null ? bizDate : tradeCalendarService.resolveApplyDate();
+        String trig = StringUtils.hasText(triggerType) ? triggerType : "MANUAL";
+        String op = StringUtils.hasText(operator) ? operator : "system";
+
+        long startMs = System.currentTimeMillis();
+        int processed = 0;
+        int success = 0;
+        int failed = 0;
+        String status = "SUCCESS";
+        String summary;
+
+        try {
+            switch (code) {
+                case STEP_NAV_SYNC -> {
+                    Map<String, Object> r = navSyncService.sync(null);
+                    int synced = toInt(r.get("synced"));
+                    int skipped = toInt(r.get("skipped"));
+                    failed = toInt(r.get("failed"));
+                    processed = synced + skipped + failed;
+                    success = synced + skipped;
+                    status = failed > 0 ? "PARTIAL" : "SUCCESS";
+                    summary = "数据源=" + r.get("source") + "，新增净值=" + synced + "，跳过=" + skipped + "，失败=" + failed;
+                }
+                case STEP_AUTO_CANCEL_UNPAID -> {
+                    int hours = unpaidTimeoutHours != null ? unpaidTimeoutHours : DEFAULT_UNPAID_TIMEOUT_HOURS;
+                    LocalDateTime cutoff = hours <= 0 ? LocalDateTime.now().plusMinutes(1)
+                            : LocalDateTime.now().minusHours(hours);
+                    List<TradeOrderDO> unpaidList = tradeOrderService.findTimeoutUnpaidOrders(cutoff, CANCEL_SCAN_LIMIT);
+                    processed = unpaidList.size();
+                    for (TradeOrderDO ord : unpaidList) {
+                        try {
+                            requiresNewTx.executeWithoutResult(st -> {
+                                OrderCancelReqVO cancelReq = new OrderCancelReqVO();
+                                cancelReq.setId(ord.getId());
+                                cancelReq.setReason("日终批处理：超过 " + hours + "h 未缴款自动撤单解冻");
+                                tradeOrderService.cancelOrder(cancelReq);
+                            });
+                            success++;
+                        } catch (Exception ex) {
+                            failed++;
+                            log.warn("[eodAutoCancel] orderId={} failed: {}", ord.getId(), ex.getMessage());
+                        }
+                    }
+                    status = failed > 0 ? (success > 0 ? "PARTIAL" : "FAILED") : "SUCCESS";
+                    summary = "扫描超时未缴款申购单=" + processed + "，自动撤单解冻=" + success + "，失败=" + failed;
+                }
+                case STEP_AUTO_CONFIRM -> {
+                    Map<String, Integer> aipRes = aipPlanService.runDuePlans();
+                    Map<String, Integer> taRes = taService.batchConfirm(op);
+                    int aipOk = toInt(aipRes.get("success"));
+                    int aipFail = toInt(aipRes.get("failed"));
+                    int taOk = toInt(taRes.get("confirmedPurchase")) + toInt(taRes.get("confirmedRedeem"))
+                            + toInt(taRes.get("confirmedSwitch")) + toInt(taRes.get("registeredRecovered"));
+                    int taFail = toInt(taRes.get("failed"));
+                    success = aipOk + taOk;
+                    failed = aipFail + taFail;
+                    processed = success + failed;
+                    status = failed > 0 ? (success > 0 ? "PARTIAL" : "FAILED") : "SUCCESS";
+                    summary = "定投执行=" + aipOk + "(失败" + aipFail + ")，TA确认申购="
+                            + toInt(taRes.get("confirmedPurchase")) + " 赎回=" + toInt(taRes.get("confirmedRedeem"))
+                            + " 转换=" + toInt(taRes.get("confirmedSwitch")) + " 恢复="
+                            + toInt(taRes.get("registeredRecovered")) + " 失败=" + taFail;
+                }
+                case STEP_FEE_ACCRUAL -> {
+                    Map<String, Object> feeRes = taService.accrueProductFees(targetDate, null, op);
+                    success = toInt(feeRes.get("accruedCount"));
+                    int skipped = toInt(feeRes.get("skippedCount"));
+                    processed = success + skipped;
+                    summary = "计提日=" + feeRes.get("accrualDate") + "，新增计提产品=" + success
+                            + "，跳过=" + skipped + "，管理费(分)=" + feeRes.get("totalMgmtFeeFen")
+                            + "，托管费(分)=" + feeRes.get("totalCustodianFeeFen");
+                }
+                case STEP_AUTO_RECONCILE -> {
+                    List<Map<String, Object>> ledgerDiffs = taService.dailyCheck();
+                    Map<String, Object> bankRes = bankReconcileService.runAutoReconcile(targetDate, op);
+                    int diffCnt = ledgerDiffs.size();
+                    int openBank = toInt(bankRes.get("openDiscrepancies"));
+                    processed = diffCnt + toInt(bankRes.get("newlyMatched")) + openBank;
+                    success = toInt(bankRes.get("newlyMatched"));
+                    failed = diffCnt + openBank;
+                    status = diffCnt > 0 ? "PARTIAL" : "SUCCESS";
+                    summary = "TA台账持仓差异=" + diffCnt + "，银行新勾兑=" + success
+                            + "，自动完成单据=" + toInt(bankRes.get("autoConfirmed")) + "，未平账银行差异=" + openBank;
+                }
+                default -> throw new ServiceException(400, "未知日终步骤：" + code);
+            }
+        } catch (Exception ex) {
+            status = "FAILED";
+            failed++;
+            summary = "执行失败：" + ex.getMessage();
+            log.error("[runStep] step={} failed", code, ex);
+        }
+
+        long costMs = System.currentTimeMillis() - startMs;
+        return insertLog(targetDate, code, trig, status, processed, success, failed, summary, costMs, op);
+    }
+
+    @Override
+    @DistributedLock(prefix = "sam:lock:eod:", key = "'full'", waitMs = 3000L, leaseMs = 120_000L,
+            message = "日终批处理全链路正在执行中，请勿重复启动")
+    public Map<String, Object> runFullEod(LocalDate bizDate, Integer unpaidTimeoutHours,
+                                          String triggerType, String operator) {
+        LocalDate targetDate = bizDate != null ? bizDate : tradeCalendarService.resolveApplyDate();
+        String trig = StringUtils.hasText(triggerType) ? triggerType : "MANUAL";
+        String op = StringUtils.hasText(operator) ? operator : "system";
+        long startMs = System.currentTimeMillis();
+
+        List<EodBatchLogDO> steps = new ArrayList<>();
+        steps.add(runStep(STEP_NAV_SYNC, targetDate, unpaidTimeoutHours, trig, op));
+        steps.add(runStep(STEP_AUTO_CANCEL_UNPAID, targetDate, unpaidTimeoutHours, trig, op));
+        steps.add(runStep(STEP_AUTO_CONFIRM, targetDate, unpaidTimeoutHours, trig, op));
+        steps.add(runStep(STEP_FEE_ACCRUAL, targetDate, unpaidTimeoutHours, trig, op));
+        steps.add(runStep(STEP_AUTO_RECONCILE, targetDate, unpaidTimeoutHours, trig, op));
+
+        int totalOk = steps.stream().mapToInt(s -> s.getSuccessCount() == null ? 0 : s.getSuccessCount()).sum();
+        int totalFail = steps.stream().mapToInt(s -> s.getFailedCount() == null ? 0 : s.getFailedCount()).sum();
+        boolean anyFailed = steps.stream().anyMatch(s -> "FAILED".equals(s.getStatus()));
+        boolean anyPartial = steps.stream().anyMatch(s -> "PARTIAL".equals(s.getStatus()));
+        String overallStatus = anyFailed ? "PARTIAL" : (anyPartial ? "PARTIAL" : "SUCCESS");
+
+        long costMs = System.currentTimeMillis() - startMs;
+        EodBatchLogDO overall = insertLog(targetDate, STEP_FULL_EOD, trig, overallStatus,
+                totalOk + totalFail, totalOk, totalFail,
+                "日终全链路 5 步执行完毕，状态=" + overallStatus, costMs, op);
+
+        Map<String, Object> res = new HashMap<>();
+        res.put("overall", overall);
+        res.put("steps", steps);
+        return res;
+    }
+
+    @Override
+    public PageResult<EodBatchLogDO> getLogPage(LocalDate bizDate, String stepCode, int pageNo, int pageSize) {
+        Page<EodBatchLogDO> page = batchLogMapper.selectPage(new Page<>(pageNo, pageSize),
+                new LambdaQueryWrapper<EodBatchLogDO>()
+                        .eq(bizDate != null, EodBatchLogDO::getBizDate, bizDate)
+                        .eq(StringUtils.hasText(stepCode), EodBatchLogDO::getStepCode, stepCode)
+                        .orderByDesc(EodBatchLogDO::getId));
+        return PageResult.of(page.getTotal(), page.getRecords());
+    }
+
+    private EodBatchLogDO insertLog(LocalDate bizDate, String stepCode, String triggerType, String status,
+                                    int processed, int success, int failed, String summary, long costMs, String op) {
+        String key = serialService.dateKey("EO");
+        EodBatchLogDO logDO = new EodBatchLogDO();
+        logDO.setBatchNo(key + serialService.nextFormatted(key, 8));
+        logDO.setBizDate(bizDate);
+        logDO.setStepCode(stepCode);
+        logDO.setTriggerType(triggerType);
+        logDO.setStatus(status);
+        logDO.setProcessedCount(processed);
+        logDO.setSuccessCount(success);
+        logDO.setFailedCount(failed);
+        logDO.setSummary(summary != null && summary.length() > 490 ? summary.substring(0, 490) : summary);
+        logDO.setCostMs(costMs);
+        logDO.setOperator(op);
+        logDO.setCreator(op);
+        logDO.setUpdater(op);
+        batchLogMapper.insert(logDO);
+        return logDO;
+    }
+
+    private static int toInt(Object val) {
+        if (val instanceof Number n) {
+            return n.intValue();
+        }
+        return 0;
+    }
+}

@@ -7,6 +7,10 @@ spring:
     clean-disabled: true
 
 sam:
+  nav:
+    provider: ${SAM_NAV_PROVIDER:composite}
+    # 生产环境严禁回退模拟净值源
+    fallback-to-mock: false
   security:
     login:
       # 生产环境强制每次登录校验图片验证码

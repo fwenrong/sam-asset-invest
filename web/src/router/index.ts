@@ -21,6 +21,12 @@ const router = createRouter({
           component: () => import('@/views/dashboard/index.vue'),
           meta: { title: '工作台' },
         },
+        {
+          path: 'dashboard/nav-trend',
+          name: 'DashboardNavTrend',
+          component: () => import('@/views/dashboard/nav-trend.vue'),
+          meta: { title: '净值走势查询' },
+        },
         // 业务页面：M1 主数据已实现，其余按里程碑逐个替换占位页
         {
           path: 'customer',

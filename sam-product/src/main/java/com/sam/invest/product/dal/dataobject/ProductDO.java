@@ -62,6 +62,9 @@ public class ProductDO extends BaseDO {
     /** 管理费率 */
     private BigDecimal feeManagement;
 
+    /** 托管费率（年化，默认 0.20%） */
+    private BigDecimal feeCustodian;
+
     /** 最低首次申购金额（分） */
     private Long minPurchaseAmount;
 

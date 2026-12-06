@@ -71,4 +71,13 @@ public interface TradeOrderService {
     java.math.BigDecimal sumDayRedeemShares(Long productId, java.time.LocalDate applyDate);
 
     java.lang.Long sumDayPurchaseAmountByProduct(Long productId, java.time.LocalDate applyDate);
+
+    /** 查询超时未缴款的申购订单（SUBMIT 且 create_time <= cutoff） */
+    List<TradeOrderDO> findTimeoutUnpaidOrders(java.time.LocalDateTime cutoffTime, int limit);
+
+    /** 红冲调账：将已确认/已登记/已完成的订单标记冲正（→ CANCELLED）并写入冲正日志 */
+    void markOrderReversed(Long orderId, String operator, String remark);
+
+    /** 按订单号查询订单（可能为空） */
+    TradeOrderDO getByOrderNo(String orderNo);
 }

@@ -91,6 +91,7 @@ public class FastRedeemPortImpl implements TradeFastRedeemPort {
         confirm.setProductId(product.getId());
         confirm.setProductCode(product.getProductCode());
         confirm.setProductName(product.getName());
+        confirm.setApplyDate(applyDate);
         confirm.setConfirmDate(applyDate);
         confirm.setNav(nav);
         confirm.setConfirmShares(shares);

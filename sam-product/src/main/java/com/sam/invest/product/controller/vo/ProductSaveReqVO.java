@@ -79,6 +79,10 @@ public class ProductSaveReqVO {
     @DecimalMax(value = "0.1", message = "管理费率上限 10%")
     private BigDecimal feeManagement;
 
+    @DecimalMin(value = "0", message = "托管费率不能为负")
+    @DecimalMax(value = "0.1", message = "托管费率上限 10%")
+    private BigDecimal feeCustodian;
+
     private LocalDate estDate;
     private String remark;
 

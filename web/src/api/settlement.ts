@@ -107,3 +107,68 @@ export function executeTransfer(billId: string) {
 export function confirmPayoutArrival(billId: string) {
   return request.post('/settlement/redeem/confirm-arrival', null, { params: { billId } })
 }
+
+/* ---------- 三方银行对账单导入与自动勾兑 ---------- */
+export interface BankReconcileRow {
+  id: string
+  batchNo: string
+  statementDate: string
+  bankTxnNo?: string
+  direction?: number
+  bankAmount?: string
+  ourAccountNo?: string
+  counterAccountNo?: string
+  counterAccountName?: string
+  txnTime?: string
+  summary?: string
+  billId?: string
+  billNo?: string
+  billAmount?: string
+  matchStatus: 'MATCHED' | 'AMOUNT_MISMATCH' | 'BANK_ONLY' | 'SYS_ONLY'
+  resolved: number
+  resolveRemark?: string
+  resolveOperator?: string
+  resolveTime?: string
+}
+
+export function importBankReconcile(data: {
+  statementDate?: string
+  csvContent?: string
+}) {
+  return request.post('/settlement/reconcile/import', data) as Promise<{
+    batchNo: string
+    statementDate: string
+    importedCount: number
+    matchedCount: number
+    amountMismatchCount: number
+    bankOnlyCount: number
+    sysOnlyCount: number
+    autoConfirmedCount: number
+  }>
+}
+
+export function runBankReconcile(statementDate?: string) {
+  return request.post('/settlement/reconcile/run', null, { params: { statementDate } }) as Promise<{
+    statementDate: string
+    newlyMatched: number
+    autoConfirmed: number
+    openDiscrepancies: number
+  }>
+}
+
+export function getBankReconcilePage(params: {
+  statementDate?: string
+  matchStatus?: string
+  resolved?: number
+  pageNo: number
+  pageSize: number
+}) {
+  return request.get('/settlement/reconcile/page', { params }) as Promise<{
+    total: number
+    list: BankReconcileRow[]
+  }>
+}
+
+export function resolveBankReconcile(data: { id: string; billId?: string; remark?: string }) {
+  return request.post('/settlement/reconcile/resolve', data) as Promise<BankReconcileRow>
+}

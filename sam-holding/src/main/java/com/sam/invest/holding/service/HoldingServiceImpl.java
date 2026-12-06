@@ -99,7 +99,7 @@ public class HoldingServiceImpl implements HoldingService {
         BigDecimal release = unfreezeShares == null || unfreezeShares.compareTo(BigDecimal.ZERO) <= 0
                 ? BigDecimal.ZERO : curFrozen.min(unfreezeShares);
         BigDecimal newFrozen = curFrozen.subtract(release).max(BigDecimal.ZERO);
-        long newCost = locked.getCostAmount() + deltaCost;
+        long newCost = Math.max(0L, (locked.getCostAmount() == null ? 0L : locked.getCostAmount()) + deltaCost);
         String operator = getUsernameOrSystem();
         // 定向列更新，禁止整实体回写
         holdingMapper.update(null, new LambdaUpdateWrapper<HoldingDO>()
@@ -128,6 +128,39 @@ public class HoldingServiceImpl implements HoldingService {
         lot.setInitialShares(shares);
         lot.setRemainingShares(shares);
         lotMapper.insert(lot);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void deductLotForReversal(Long customerId, Long productId, String confirmNo, BigDecimal sharesToRemove) {
+        if (sharesToRemove == null || sharesToRemove.compareTo(BigDecimal.ZERO) <= 0) {
+            return;
+        }
+        BigDecimal remainingToDeduct = sharesToRemove;
+        List<HoldingLotDO> lots = lotMapper.selectPositiveLotsFifo(customerId, productId);
+        // 优先精确匹配被冲正确认号的批次，再按 LIFO（最近批次）扣减余量
+        for (HoldingLotDO lot : lots) {
+            if (confirmNo != null && confirmNo.equals(lot.getConfirmNo())
+                    && remainingToDeduct.compareTo(BigDecimal.ZERO) > 0) {
+                BigDecimal take = lot.getRemainingShares().min(remainingToDeduct);
+                lotMapper.update(null, new LambdaUpdateWrapper<HoldingLotDO>()
+                        .eq(HoldingLotDO::getId, lot.getId())
+                        .set(HoldingLotDO::getRemainingShares, lot.getRemainingShares().subtract(take)));
+                lot.setRemainingShares(lot.getRemainingShares().subtract(take));
+                remainingToDeduct = remainingToDeduct.subtract(take);
+            }
+        }
+        for (int i = lots.size() - 1; i >= 0 && remainingToDeduct.compareTo(BigDecimal.ZERO) > 0; i--) {
+            HoldingLotDO lot = lots.get(i);
+            if (lot.getRemainingShares().compareTo(BigDecimal.ZERO) <= 0) {
+                continue;
+            }
+            BigDecimal take = lot.getRemainingShares().min(remainingToDeduct);
+            lotMapper.update(null, new LambdaUpdateWrapper<HoldingLotDO>()
+                    .eq(HoldingLotDO::getId, lot.getId())
+                    .set(HoldingLotDO::getRemainingShares, lot.getRemainingShares().subtract(take)));
+            remainingToDeduct = remainingToDeduct.subtract(take);
+        }
     }
 
     @Override

@@ -61,6 +61,8 @@ public class SerialService {
                 || key.startsWith("TA") || key.startsWith("FT")
                 || key.startsWith("ZH") || key.startsWith("DT")
                 || key.startsWith("FM") || key.startsWith("MF")
+                || key.startsWith("EO") || key.startsWith("CZ")
+                || key.startsWith("OF") || key.startsWith("DZ")
                 || key.startsWith("MOCK")) {
             return HIGH_VOLUME_SEGMENT_SIZE;
         }

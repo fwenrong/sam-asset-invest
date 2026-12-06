@@ -30,6 +30,7 @@ public class ProductRespVO {
     private BigDecimal feePurchase;
     private BigDecimal feeRedeem;
     private BigDecimal feeManagement;
+    private BigDecimal feeCustodian;
     private Long minPurchaseAmount;
     private Long minAddPurchaseAmount;
     private Long maxSinglePurchaseAmount;

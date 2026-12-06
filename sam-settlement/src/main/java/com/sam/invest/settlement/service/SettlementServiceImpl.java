@@ -349,4 +349,18 @@ public class SettlementServiceImpl implements SettlementService {
         String key = serialService.dateKey(prefix);
         return key + serialService.nextFormatted(key, 8);
     }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void cancelPendingBillsByOrderId(Long orderId, String reason) {
+        if (orderId == null) {
+            return;
+        }
+        billMapper.update(null, new LambdaUpdateWrapper<SettlementBillDO>()
+                .eq(SettlementBillDO::getOrderId, orderId)
+                .eq(SettlementBillDO::getStatus, "PENDING")
+                .set(SettlementBillDO::getStatus, "CANCELLED")
+                .set(SettlementBillDO::getRemark, reason)
+                .set(SettlementBillDO::getUpdater, getUsernameOrSystem()));
+    }
 }

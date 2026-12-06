@@ -77,4 +77,18 @@ public interface TaService {
     /** 货币基金每日收益结转明细分页 */
     PageResult<com.sam.invest.ta.dal.dataobject.MoneyFundAccrualDO> getMoneyFundAccrualPage(
             Long productId, Long customerId, int pageNo, int pageSize);
+
+    /** 错账红冲：对已确认有效记录执行红冲，原子回退/补回持仓与份额台账并生成红冲记录（保持日终0差异） */
+    TaConfirmDO reverseConfirm(Long confirmId, String reason, boolean refundCash, String operator);
+
+    /** 人工调账：针对指定客户×产品手工增减份额（如历史差错调账），同步写入份额台账与调账确认单 */
+    TaConfirmDO manualAdjustLedger(Long customerId, Long productId, BigDecimal deltaShares,
+                                   Long deltaAmountFen, BigDecimal nav, String reason, String operator);
+
+    /** 产品管理费/托管费日计提（按当日持仓总份额 × 净值 / 365 计提，按产品+日期幂等） */
+    Map<String, Object> accrueProductFees(java.time.LocalDate accrualDate, Long productId, String operator);
+
+    /** 产品费用计提台账分页 */
+    PageResult<com.sam.invest.ta.dal.dataobject.ProductFeeAccrualDO> getFeeAccrualPage(
+            Long productId, java.time.LocalDate accrualDate, int pageNo, int pageSize);
 }

@@ -47,6 +47,7 @@ import org.springframework.util.StringUtils;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -455,6 +456,36 @@ public class TradeOrderServiceImpl implements TradeOrderService {
     }
 
     @Override
+    public List<TradeOrderDO> findTimeoutUnpaidOrders(LocalDateTime cutoffTime, int limit) {
+        return orderMapper.selectList(new LambdaQueryWrapper<TradeOrderDO>()
+                .eq(TradeOrderDO::getBizType, BIZ_TYPE_PURCHASE)
+                .eq(TradeOrderDO::getStatus, OrderStatusEnum.SUBMIT.name())
+                .le(cutoffTime != null, TradeOrderDO::getCreateTime, cutoffTime)
+                .orderByAsc(TradeOrderDO::getId)
+                .last("LIMIT " + Math.max(1, limit)));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void markOrderReversed(Long orderId, String operator, String remark) {
+        TradeOrderDO order = getValidOrder(orderId);
+        OrderStatusEnum from = OrderStatusEnum.valueOf(order.getStatus());
+        if (from == OrderStatusEnum.CANCELLED) {
+            throw ErrorCodeConstants.ORDER_ALREADY_FINAL.exception("订单已撤销/冲正，不可重复冲正");
+        }
+        int updated = orderMapper.update(null, new LambdaUpdateWrapper<TradeOrderDO>()
+                .eq(TradeOrderDO::getId, orderId)
+                .eq(TradeOrderDO::getStatus, from.name())
+                .set(TradeOrderDO::getStatus, OrderStatusEnum.CANCELLED.name())
+                .set(TradeOrderDO::getCancelReason, remark)
+                .set(TradeOrderDO::getUpdater, operator));
+        if (updated == 0) {
+            throw ErrorCodeConstants.ORDER_STATUS_TRANSFER_INVALID.exception();
+        }
+        insertLog(order, from, OrderStatusEnum.CANCELLED, OrderActionEnum.REVERSE, operator, remark);
+    }
+
+    @Override
     public PageResult<OrderRespVO> getOrderPage(OrderPageReqVO pageReqVO) {
         Page<TradeOrderDO> page = orderMapper.selectPage(new Page<>(pageReqVO.getPageNo(), pageReqVO.getPageSize()),
                 new LambdaQueryWrapper<TradeOrderDO>()
@@ -514,6 +545,14 @@ public class TradeOrderServiceImpl implements TradeOrderService {
             throw ErrorCodeConstants.ORDER_NOT_EXISTS.exception();
         }
         return order;
+    }
+
+    @Override
+    public TradeOrderDO getByOrderNo(String orderNo) {
+        if (!StringUtils.hasText(orderNo)) {
+            return null;
+        }
+        return orderMapper.selectByOrderNo(orderNo.trim());
     }
 
     @Override
@@ -596,6 +635,12 @@ public class TradeOrderServiceImpl implements TradeOrderService {
                 yield OrderStatusEnum.COMPLETED;
             }
             case CALLBACK_CONFIRM, HUGE_REDEEM -> from;
+            case REVERSE -> {
+                if (from == OrderStatusEnum.CANCELLED) {
+                    throw ErrorCodeConstants.ORDER_ALREADY_FINAL.exception();
+                }
+                yield OrderStatusEnum.CANCELLED;
+            }
             case CANCEL -> {
                 if (from.isFinal()) {
                     throw ErrorCodeConstants.ORDER_ALREADY_FINAL.exception();

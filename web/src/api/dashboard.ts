@@ -20,14 +20,60 @@ export function getSummary() {
 }
 
 export interface NavTrendSeries {
+  productId: string
   productCode: string
   productName: string
+  productType?: number
+  productTypeName?: string
+  latestNav?: string
+  latestNavDate?: string
+  changePct?: string
   dates: string[]
-  navs: string[]
+  navs: Array<string | number | null>
 }
 
-export function getNavTrend() {
-  return request.get('/dashboard/nav-trend') as Promise<NavTrendSeries[]>
+export interface NavTrendResp {
+  mode: 'top10' | 'all' | 'custom' | string
+  startDate: string
+  endDate: string
+  dates: string[]
+  totalProductCount: number
+  displayedCount: number
+  series: NavTrendSeries[]
+}
+
+export function getNavTrend(params?: {
+  mode?: 'top10' | 'all' | 'custom'
+  productIds?: string[]
+  startDate?: string
+  endDate?: string
+  limit?: number
+}) {
+  const query: Record<string, string | number | undefined> = {
+    mode: params?.mode,
+    startDate: params?.startDate,
+    endDate: params?.endDate,
+    limit: params?.limit,
+  }
+  if (params?.productIds && params.productIds.length > 0) {
+    query.productIds = params.productIds.join(',')
+  }
+  return request.get('/dashboard/nav-trend', { params: query }) as Promise<NavTrendResp>
+}
+
+export interface NavProductOption {
+  id: string
+  productCode: string
+  productName: string
+  type?: number
+  typeName?: string
+  nav?: string
+  navDate?: string
+  scale?: string
+}
+
+export function getNavProducts() {
+  return request.get('/dashboard/nav-products') as Promise<NavProductOption[]>
 }
 
 export interface BarSeries {
@@ -42,9 +88,12 @@ export function getPurchaseRedeem() {
 }
 
 export interface PieItem {
+  type?: number
   name: string
   /** 产品规模（分） */
   value: string
+  productCount?: number
+  sharePct?: string
 }
 
 export function getProductDistribution() {

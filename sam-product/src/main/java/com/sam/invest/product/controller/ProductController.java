@@ -142,12 +142,35 @@ public class ProductController {
         return CommonResult.success();
     }
 
-    @Operation(summary = "净值同步（从数据源拉取最新净值，productId 为空同步全部）")
+    @Operation(summary = "净值同步（从多渠道数据源拉取最新净值，支持指定产品与指定渠道）")
     @SaCheckPermission("product:nav")
     @OperLog(module = "产品管理", operation = "同步净值")
     @PostMapping("/nav/sync")
     public CommonResult<Map<String, Object>> syncNav(
-            @RequestParam(value = "productId", required = false) Long productId) {
-        return CommonResult.success(navSyncService.sync(productId));
+            @RequestParam(value = "productId", required = false) Long productId,
+            @RequestParam(value = "channel", required = false) String channel) {
+        return CommonResult.success(navSyncService.sync(productId, channel));
+    }
+
+    @Operation(summary = "查询净值行情数据源渠道及健康状态")
+    @SaCheckPermission("product:query")
+    @GetMapping("/nav/channels")
+    public CommonResult<Map<String, Object>> getNavChannels() {
+        return CommonResult.success(navSyncService.getChannelsOverview());
+    }
+
+    @Operation(summary = "动态调整净值同步渠道优先级与兜底策略")
+    @SaCheckPermission("product:save")
+    @OperLog(module = "产品管理", operation = "配置净值同步渠道")
+    @PutMapping("/nav/channels/config")
+    public CommonResult<Map<String, Object>> updateNavChannelConfig(@RequestBody Map<String, Object> body) {
+        String provider = body.get("provider") != null ? String.valueOf(body.get("provider")) : null;
+        @SuppressWarnings("unchecked")
+        List<String> channels = body.get("channels") instanceof List<?> raw
+                ? raw.stream().map(String::valueOf).toList() : null;
+        Boolean fallbackToMock = body.get("fallbackToMock") instanceof Boolean b ? b : null;
+        Boolean vfEnabled = body.get("valuationFileEnabled") instanceof Boolean b ? b : null;
+        String vfLocation = body.get("valuationFileLocation") != null ? String.valueOf(body.get("valuationFileLocation")) : null;
+        return CommonResult.success(navSyncService.updateChannelConfig(provider, channels, fallbackToMock, vfEnabled, vfLocation));
     }
 }

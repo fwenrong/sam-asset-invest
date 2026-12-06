@@ -36,6 +36,7 @@ export interface ProductRow {
   feePurchase: string
   feeRedeem: string
   feeManagement: string
+  feeCustodian?: string
   minPurchaseAmount?: string
   minAddPurchaseAmount?: string
   maxSinglePurchaseAmount?: string | null
@@ -119,6 +120,7 @@ export interface ProductSave {
   feePurchase?: string
   feeRedeem?: string
   feeManagement?: string
+  feeCustodian?: string
   estDate?: string
   remark?: string
   /** 募集账户（缴款入金）：开户行 */
@@ -188,11 +190,47 @@ export function addNav(data: { productId: string; navDate: string; nav: string; 
   return request.post('/product/nav', data)
 }
 
-export function syncNav(productId?: string) {
-  return request.post('/product/nav/sync', null, { params: { productId } }) as Promise<{
+export function syncNav(productId?: string, channel?: string) {
+  return request.post('/product/nav/sync', null, { params: { productId, channel } }) as Promise<{
     source: string
     synced: number
     skipped: number
     failed: number
+    channelHits?: Record<string, number>
   }>
+}
+
+export interface NavChannelItem {
+  code: string
+  displayName: string
+  enabled: boolean
+  endpoint: string
+  priority?: number | null
+  lastStatus: string
+  lastDetail?: string | null
+  lastCheckTime?: string | null
+}
+
+export interface NavChannelsOverview {
+  provider: string
+  channels: string[]
+  fallbackToMock: boolean
+  timeoutSeconds: number
+  valuationFileEnabled: boolean
+  valuationFileLocation: string
+  items: NavChannelItem[]
+}
+
+export function getNavChannels() {
+  return request.get('/product/nav/channels') as Promise<NavChannelsOverview>
+}
+
+export function updateNavChannelConfig(data: {
+  provider?: string
+  channels?: string[]
+  fallbackToMock?: boolean
+  valuationFileEnabled?: boolean
+  valuationFileLocation?: string
+}) {
+  return request.put('/product/nav/channels/config', data) as Promise<NavChannelsOverview>
 }

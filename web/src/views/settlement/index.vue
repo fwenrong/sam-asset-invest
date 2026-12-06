@@ -8,10 +8,15 @@ import {
   createFlow,
   ensureBills,
   executeTransfer,
+  getBankReconcilePage,
   getBillPage,
   getFlowPage,
   getSummary,
+  importBankReconcile,
   matchFlow,
+  resolveBankReconcile,
+  runBankReconcile,
+  type BankReconcileRow,
   type FlowRow,
   type SettlementBill,
 } from '@/api/settlement'
@@ -19,7 +24,7 @@ import { fenToYuan, yuanToFen } from '@/utils/money'
 
 const userStore = useUserStore()
 
-const TAB = { PURCHASE: 0, REDEEM: 1, FLOW: 2 }
+const TAB = { PURCHASE: 0, REDEEM: 1, FLOW: 2, RECONCILE: 3 }
 const activeTab = ref<number>(TAB.PURCHASE)
 
 const BILL_STATUS_LABELS: Record<string, string> = {
@@ -102,6 +107,8 @@ function switchTab(tab: number) {
   query.status = ''
   if (tab === TAB.FLOW) {
     loadFlow()
+  } else if (tab === TAB.RECONCILE) {
+    loadReconcile()
   } else {
     load()
   }
@@ -257,6 +264,108 @@ async function confirmMatch() {
   }
 }
 
+/* ---------- 三方对账单页签 ---------- */
+const RECONCILE_STATUS_LABELS: Record<string, string> = {
+  MATCHED: '已平账',
+  AMOUNT_MISMATCH: '金额差异',
+  BANK_ONLY: '银行长款',
+  SYS_ONLY: '系统长款',
+}
+const RECONCILE_STATUS_TAG: Record<string, string> = {
+  MATCHED: 'success',
+  AMOUNT_MISMATCH: 'danger',
+  BANK_ONLY: 'warning',
+  SYS_ONLY: 'warning',
+}
+
+const reconcileLoading = ref(false)
+const reconcileRows = ref<BankReconcileRow[]>([])
+const reconcileTotal = ref(0)
+const reconcileQuery = reactive({
+  pageNo: 1,
+  pageSize: 10,
+  statementDate: new Date().toISOString().slice(0, 10),
+  matchStatus: '',
+  resolved: undefined as number | undefined,
+})
+
+async function loadReconcile() {
+  reconcileLoading.value = true
+  try {
+    const data = await getBankReconcilePage({
+      pageNo: reconcileQuery.pageNo,
+      pageSize: reconcileQuery.pageSize,
+      statementDate: reconcileQuery.statementDate || undefined,
+      matchStatus: reconcileQuery.matchStatus || undefined,
+      resolved: reconcileQuery.resolved,
+    })
+    reconcileRows.value = data.list
+    reconcileTotal.value = Number(data.total)
+  } finally {
+    reconcileLoading.value = false
+  }
+}
+
+const reconcileDialogVisible = ref(false)
+const reconcileSaving = ref(false)
+const reconcileForm = reactive({
+  statementDate: new Date().toISOString().slice(0, 10),
+  csvContent: 'txnNo,direction,amountFen,accountNo,counterAccountNo,counterAccountName,orderNo,summary\n',
+})
+
+function openReconcileImport() {
+  reconcileForm.statementDate = reconcileQuery.statementDate || new Date().toISOString().slice(0, 10)
+  reconcileDialogVisible.value = true
+}
+
+async function onImportReconcile() {
+  if (!reconcileForm.csvContent.trim()) {
+    ElMessage.warning('请粘贴银行对账单 CSV 内容')
+    return
+  }
+  reconcileSaving.value = true
+  try {
+    const res = await importBankReconcile({
+      statementDate: reconcileForm.statementDate || undefined,
+      csvContent: reconcileForm.csvContent,
+    })
+    ElMessage.success(
+      `对账完成：共导入 ${res.importedCount} 条，匹配 ${res.matchedCount} 条，异常 ${res.amountMismatchCount + res.bankOnlyCount + res.sysOnlyCount} 条`,
+    )
+    reconcileDialogVisible.value = false
+    reconcileQuery.statementDate = reconcileForm.statementDate
+    await loadReconcile()
+    await load()
+  } finally {
+    reconcileSaving.value = false
+  }
+}
+
+async function onRunReconcile() {
+  reconcileLoading.value = true
+  try {
+    const res = await runBankReconcile(reconcileQuery.statementDate || undefined)
+    ElMessage.success(
+      `勾兑完成：新匹配 ${res.newlyMatched} 条，待核销异常 ${res.openDiscrepancies} 条`,
+    )
+    await loadReconcile()
+    await load()
+  } finally {
+    reconcileLoading.value = false
+  }
+}
+
+async function onResolveReconcile(row: BankReconcileRow) {
+  const { value } = await ElMessageBox.prompt(
+    `确认对账差异「${row.batchNo} / ${row.bankTxnNo || row.billNo || ''}」已线下查明并人工核销？请输入核销说明：`,
+    '人工核销平账',
+    { inputPlaceholder: '如：银行隔日入账已人工核实' },
+  )
+  await resolveBankReconcile({ id: row.id, remark: value || '人工核销平账' })
+  ElMessage.success('已核销平账')
+  await loadReconcile()
+}
+
 onMounted(load)
 </script>
 
@@ -283,8 +392,11 @@ onMounted(load)
         <button class="type-tab flow" :class="{ active: activeTab === TAB.FLOW }" @click="switchTab(TAB.FLOW)">
           银行流水
         </button>
+        <button class="type-tab flow" :class="{ active: activeTab === TAB.RECONCILE }" @click="switchTab(TAB.RECONCILE)">
+          三方对账单
+        </button>
       </div>
-      <div v-if="activeTab !== TAB.FLOW" class="filter-row">
+      <div v-if="activeTab === TAB.PURCHASE || activeTab === TAB.REDEEM" class="filter-row">
         <el-input
           v-model="query.keyword"
           placeholder="单据号 / 客户 / 订单号"
@@ -302,7 +414,7 @@ onMounted(load)
         </el-select>
         <el-button type="primary" @click="load">查询</el-button>
       </div>
-      <div v-else class="filter-row">
+      <div v-else-if="activeTab === TAB.FLOW" class="filter-row">
         <el-input
           v-model="flowQuery.keyword"
           placeholder="流水号 / 本方账户 / 对方账户 / 户名"
@@ -323,10 +435,99 @@ onMounted(load)
           登记流水
         </el-button>
       </div>
+      <div v-else-if="activeTab === TAB.RECONCILE" class="filter-row">
+        <el-date-picker
+          v-model="reconcileQuery.statementDate"
+          type="date"
+          value-format="YYYY-MM-DD"
+          placeholder="对账日期"
+          clearable
+          style="width: 150px"
+        />
+        <el-select v-model="reconcileQuery.matchStatus" placeholder="勾兑状态" clearable style="width: 130px">
+          <el-option v-for="(label, key) in RECONCILE_STATUS_LABELS" :key="key" :label="label" :value="key" />
+        </el-select>
+        <el-select v-model="reconcileQuery.resolved" placeholder="核销状态" clearable style="width: 120px">
+          <el-option label="待处理" :value="0" />
+          <el-option label="已平账" :value="1" />
+        </el-select>
+        <el-button type="primary" @click="loadReconcile">查询</el-button>
+        <el-button v-if="userStore.hasPerm('settle:flow')" type="success" plain @click="openReconcileImport">
+          导入银行对账单(CSV)
+        </el-button>
+        <el-button v-if="userStore.hasPerm('settle:flow')" type="warning" plain @click="onRunReconcile">
+          重跑日终勾兑
+        </el-button>
+      </div>
+    </div>
+
+    <!-- 三方对账单页签 -->
+    <div v-if="activeTab === TAB.RECONCILE" class="table card">
+      <el-table v-loading="reconcileLoading" :data="reconcileRows" stripe>
+        <el-table-column prop="statementDate" label="对账日" width="108" />
+        <el-table-column prop="batchNo" label="批次号" width="145" />
+        <el-table-column prop="bankTxnNo" label="银行流水号" min-width="150" show-overflow-tooltip />
+        <el-table-column label="方向" width="70" align="center">
+          <template #default="{ row }">
+            <span class="biz-tag" :class="(row as BankReconcileRow).direction === 1 ? 'redeem' : 'purchase'">
+              {{ (row as BankReconcileRow).direction === 1 ? '出金' : '入金' }}
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column label="银行金额" width="115" align="right">
+          <template #default="{ row }">
+            <span class="num">{{ (row as BankReconcileRow).bankAmount != null ? fmtMoney((row as BankReconcileRow).bankAmount) : '—' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="系统金额" width="115" align="right">
+          <template #default="{ row }">
+            <span class="num">{{ (row as BankReconcileRow).billAmount != null ? fmtMoney((row as BankReconcileRow).billAmount) : '—' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="billNo" label="关联单据号" width="150" show-overflow-tooltip />
+        <el-table-column prop="ourAccountNo" label="本方账户" width="150" show-overflow-tooltip />
+        <el-table-column label="勾兑结果" width="100" align="center">
+          <template #default="{ row }">
+            <el-tag :type="(RECONCILE_STATUS_TAG[(row as BankReconcileRow).matchStatus] || 'info') as any" size="small">
+              {{ RECONCILE_STATUS_LABELS[(row as BankReconcileRow).matchStatus] || (row as BankReconcileRow).matchStatus }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="核销" width="84" align="center">
+          <template #default="{ row }">
+            <el-tag :type="(row as BankReconcileRow).resolved === 1 ? 'success' : 'danger'" size="small">
+              {{ (row as BankReconcileRow).resolved === 1 ? '已平账' : '待核销' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="resolveRemark" label="备注 / 核销说明" min-width="160" show-overflow-tooltip />
+        <el-table-column label="操作" width="100" fixed="right">
+          <template #default="{ row }">
+            <el-button
+              v-if="userStore.hasPerm('settle:flow') && (row as BankReconcileRow).resolved === 0"
+              link
+              type="primary"
+              @click="onResolveReconcile(row as BankReconcileRow)"
+            >
+              人工核销
+            </el-button>
+            <span v-else>—</span>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <el-pagination
+        v-model:current-page="reconcileQuery.pageNo"
+        v-model:page-size="reconcileQuery.pageSize"
+        :total="reconcileTotal"
+        layout="total, prev, pager, next, sizes"
+        style="margin-top: 14px; justify-content: flex-end"
+        @change="loadReconcile"
+      />
     </div>
 
     <!-- 银行流水页签 -->
-    <div v-if="activeTab === TAB.FLOW" class="table card">
+    <div v-else-if="activeTab === TAB.FLOW" class="table card">
       <el-table v-loading="flowLoading" :data="flowRows" stripe>
         <el-table-column prop="txnNo" label="银行流水号" width="180" />
         <el-table-column label="方向" width="80" align="center">
@@ -565,6 +766,35 @@ onMounted(load)
       <template #footer>
         <el-button @click="matchDialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="matchSaving" @click="confirmMatch">确认匹配</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 导入银行对账单（CSV） -->
+    <el-dialog v-model="reconcileDialogVisible" title="导入三方银行对账单（CSV）并自动勾兑" width="660px">
+      <el-form label-width="96px">
+        <el-form-item label="对账日期">
+          <el-date-picker
+            v-model="reconcileForm.statementDate"
+            type="date"
+            value-format="YYYY-MM-DD"
+            style="width: 180px"
+          />
+        </el-form-item>
+        <el-form-item label="CSV 内容">
+          <el-input
+            v-model="reconcileForm.csvContent"
+            type="textarea"
+            :rows="8"
+            placeholder="格式: txnNo,direction(0入金/1出金),amountFen,accountNo,counterAccountNo,counterAccountName,orderNo,summary"
+          />
+        </el-form-item>
+      </el-form>
+      <div class="flow-tip">
+        系统将按「订单号 / 银行流水号 + 方向 + 金额（分）」自动勾兑清算单据及银行流水，对已匹配且待确认的单据自动完成确认，并标记金额差异、银行长款或系统长款。
+      </div>
+      <template #footer>
+        <el-button @click="reconcileDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="reconcileSaving" @click="onImportReconcile">导入并自动勾兑</el-button>
       </template>
     </el-dialog>
   </div>

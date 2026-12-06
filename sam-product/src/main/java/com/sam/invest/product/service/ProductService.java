@@ -24,6 +24,9 @@ public interface ProductService {
     /** 供其他模块按 ID 批量取产品（下单选择等） */
     List<ProductDO> getProductListByIds(List<Long> ids);
 
+    /** 查询全部非清算状态产品（日终计提与批处理使用） */
+    List<ProductDO> listActiveProducts();
+
     ProductDO getValidProduct(Long id);
 
     Long createProduct(ProductSaveReqVO reqVO);
@@ -38,6 +41,9 @@ public interface ProductService {
 
     /** 查询指定日期（含）及之前的最新净值（缺省回退产品当前最新净值） */
     java.math.BigDecimal getNavOnOrBefore(Long productId, java.time.LocalDate navDate);
+
+    /** TA 确认专用：严格优先按申请日 apply_date 精确匹配净值，缺失则取不晚于 apply_date 的最近净值 */
+    java.math.BigDecimal getNavForApplyDate(Long productId, java.time.LocalDate applyDate);
 
     /** 查询产品阶梯费率列表 */
     List<ProductFeeTierVO> listFeeTiers(Long productId, Integer bizType);

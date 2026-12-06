@@ -17,10 +17,17 @@ import java.util.List;
 @Mapper
 public interface TaConfirmMapper extends BaseMapper<TaConfirmDO> {
 
-    /** 单日确认汇总（SQL 聚合替代全量加载，百万级/日友好） */
+    /** 单日确认汇总（SQL 聚合替代全量加载，仅计有效确认 status=0） */
     @Select("SELECT COUNT(*) AS cnt, SUM(confirm_shares) AS shares, SUM(confirm_amount) AS amount, "
-            + "SUM(fee) AS fee FROM ta_confirm WHERE deleted = 0 AND confirm_date = #{date}")
+            + "SUM(fee) AS fee FROM ta_confirm WHERE deleted = 0 AND status = 0 AND confirm_date = #{date}")
     TaConfirmAggRow aggregateByDate(@Param("date") LocalDate date);
+
+    default List<TaConfirmDO> selectByConfirmDate(LocalDate confirmDate) {
+        return selectList(new LambdaQueryWrapper<TaConfirmDO>()
+                .eq(confirmDate != null, TaConfirmDO::getConfirmDate, confirmDate)
+                .eq(TaConfirmDO::getStatus, 0)
+                .orderByAsc(TaConfirmDO::getId));
+    }
 
     default TaConfirmDO selectByOrderId(Long orderId) {
         return selectOne(new LambdaQueryWrapper<TaConfirmDO>()

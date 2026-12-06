@@ -5,10 +5,15 @@ import com.sam.invest.common.operlog.OperLog;
 import com.sam.invest.common.pojo.CommonResult;
 import com.sam.invest.common.pojo.PageParam;
 import com.sam.invest.common.pojo.PageResult;
+import com.sam.invest.ta.dal.dataobject.EodBatchLogDO;
 import com.sam.invest.ta.dal.dataobject.HugeRedeemDecisionDO;
 import com.sam.invest.ta.dal.dataobject.MoneyFundAccrualDO;
+import com.sam.invest.ta.dal.dataobject.OfdExchangeLogDO;
+import com.sam.invest.ta.dal.dataobject.ProductFeeAccrualDO;
 import com.sam.invest.ta.dal.dataobject.ShareLedgerEntryDO;
 import com.sam.invest.ta.dal.dataobject.TaConfirmDO;
+import com.sam.invest.ta.service.EodBatchService;
+import com.sam.invest.ta.service.OfdExchangeService;
 import com.sam.invest.ta.service.TaService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -16,6 +21,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -32,6 +38,8 @@ import java.util.Map;
 public class TaController {
 
     private final TaService taService;
+    private final EodBatchService eodBatchService;
+    private final OfdExchangeService ofdExchangeService;
 
     @Operation(summary = "T+1 批量确认登记")
     @SaCheckPermission("ta:confirm")
@@ -165,11 +173,142 @@ public class TaController {
     @Operation(summary = "货币基金每日收益结转明细分页")
     @SaCheckPermission("ta:query")
     @GetMapping("/money-fund/accruals")
-    public CommonResult<PageResult<MoneyFundAccrualDO>> getMoneyFundAccruals(
+    public CommonResult<PageResult<MoneyFundAccrualDO>> getMoneyFundAccrualPage(
             @RequestParam(value = "productId", required = false) Long productId,
             @RequestParam(value = "customerId", required = false) Long customerId,
             @RequestParam(value = "pageNo", defaultValue = "1") int pageNo,
             @RequestParam(value = "pageSize", defaultValue = "10") int pageSize) {
         return CommonResult.success(taService.getMoneyFundAccrualPage(productId, customerId, pageNo, pageSize));
+    }
+
+    @Operation(summary = "交易冲正/红冲调账（对已确认记录生成红冲分录并原子回退/补回持仓）")
+    @SaCheckPermission("ta:confirm")
+    @OperLog(module = "份额登记", operation = "交易红冲调账")
+    @PostMapping("/confirm/reverse")
+    public CommonResult<TaConfirmDO> reverseConfirm(
+            @RequestParam("confirmId") Long confirmId,
+            @RequestParam("reason") String reason,
+            @RequestParam(value = "refundCash", defaultValue = "true") boolean refundCash) {
+        return CommonResult.success(taService.reverseConfirm(confirmId, reason, refundCash,
+                com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
+    }
+
+    @Operation(summary = "人工错账调账（直接增减份额并保持份额台账与持仓零差量）")
+    @SaCheckPermission("ta:confirm")
+    @OperLog(module = "份额登记", operation = "人工错账调账")
+    @PostMapping("/ledger/adjust")
+    public CommonResult<TaConfirmDO> manualAdjustLedger(@RequestBody Map<String, Object> body) {
+        Long customerId = Long.valueOf(String.valueOf(body.get("customerId")));
+        Long productId = Long.valueOf(String.valueOf(body.get("productId")));
+        BigDecimal deltaShares = new BigDecimal(String.valueOf(body.get("deltaShares")));
+        Long deltaAmountFen = body.get("deltaAmountFen") != null ? Long.valueOf(String.valueOf(body.get("deltaAmountFen"))) : null;
+        BigDecimal nav = body.get("nav") != null ? new BigDecimal(String.valueOf(body.get("nav"))) : null;
+        String reason = body.get("reason") != null ? String.valueOf(body.get("reason")) : "人工调账";
+        return CommonResult.success(taService.manualAdjustLedger(customerId, productId, deltaShares,
+                deltaAmountFen, nav, reason, com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
+    }
+
+    @Operation(summary = "产品管理费/托管费日计提执行")
+    @SaCheckPermission("ta:confirm")
+    @OperLog(module = "份额登记", operation = "产品费用日计提")
+    @PostMapping("/fee-accrual/run")
+    public CommonResult<Map<String, Object>> accrueFees(
+            @RequestParam(value = "accrualDate", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate accrualDate,
+            @RequestParam(value = "productId", required = false) Long productId) {
+        return CommonResult.success(taService.accrueProductFees(accrualDate, productId,
+                com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
+    }
+
+    @Operation(summary = "产品费用日计提台账分页")
+    @SaCheckPermission("ta:query")
+    @GetMapping("/fee-accrual/page")
+    public CommonResult<PageResult<ProductFeeAccrualDO>> getFeeAccrualPage(
+            @RequestParam(value = "productId", required = false) Long productId,
+            @RequestParam(value = "accrualDate", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate accrualDate,
+            @RequestParam(value = "pageNo", defaultValue = "1") int pageNo,
+            @RequestParam(value = "pageSize", defaultValue = "10") int pageSize) {
+        return CommonResult.success(taService.getFeeAccrualPage(productId, accrualDate, pageNo, pageSize));
+    }
+
+    @Operation(summary = "日终批处理执行单步调度")
+    @SaCheckPermission("ta:confirm")
+    @OperLog(module = "日终批处理", operation = "执行单步批处理")
+    @PostMapping("/eod/run-step")
+    public CommonResult<EodBatchLogDO> runEodStep(
+            @RequestParam("stepCode") String stepCode,
+            @RequestParam(value = "bizDate", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate bizDate,
+            @RequestParam(value = "timeoutHours", required = false) Integer timeoutHours) {
+        return CommonResult.success(eodBatchService.runStep(stepCode, bizDate, timeoutHours, "MANUAL",
+                com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
+    }
+
+    @Operation(summary = "一键执行日终批处理全链路")
+    @SaCheckPermission("ta:confirm")
+    @OperLog(module = "日终批处理", operation = "一键日终批处理")
+    @PostMapping("/eod/run-full")
+    public CommonResult<Map<String, Object>> runFullEod(
+            @RequestParam(value = "bizDate", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate bizDate,
+            @RequestParam(value = "timeoutHours", required = false) Integer timeoutHours) {
+        return CommonResult.success(eodBatchService.runFullEod(bizDate, timeoutHours, "MANUAL",
+                com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
+    }
+
+    @Operation(summary = "日终批处理执行日志分页")
+    @SaCheckPermission("ta:query")
+    @GetMapping("/eod/logs")
+    public CommonResult<PageResult<EodBatchLogDO>> getEodLogs(
+            @RequestParam(value = "bizDate", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate bizDate,
+            @RequestParam(value = "stepCode", required = false) String stepCode,
+            @RequestParam(value = "pageNo", defaultValue = "1") int pageNo,
+            @RequestParam(value = "pageSize", defaultValue = "10") int pageSize) {
+        return CommonResult.success(eodBatchService.getLogPage(bizDate, stepCode, pageNo, pageSize));
+    }
+
+    @Operation(summary = "导出中登 OFD 01 申赎申请报盘文件")
+    @SaCheckPermission("ta:query")
+    @OperLog(module = "份额登记", operation = "导出OFD申请报盘")
+    @PostMapping("/ofd/export-apply")
+    public CommonResult<Map<String, Object>> exportApplyOfd(
+            @RequestParam(value = "tradeDate", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate tradeDate) {
+        return CommonResult.success(ofdExchangeService.exportApplyOfd(tradeDate,
+                com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
+    }
+
+    @Operation(summary = "导出中登 OFD 02 份额确认回盘文件")
+    @SaCheckPermission("ta:query")
+    @OperLog(module = "份额登记", operation = "导出OFD确认回盘")
+    @PostMapping("/ofd/export-confirm")
+    public CommonResult<Map<String, Object>> exportConfirmOfd(
+            @RequestParam(value = "confirmDate", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate confirmDate) {
+        return CommonResult.success(ofdExchangeService.exportConfirmOfd(confirmDate,
+                com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
+    }
+
+    @Operation(summary = "导入外接 TA 确认回盘 OFD 02 文件并完成确认与校验")
+    @SaCheckPermission("ta:confirm")
+    @OperLog(module = "份额登记", operation = "导入OFD确认回盘")
+    @PostMapping("/ofd/import-confirm")
+    public CommonResult<Map<String, Object>> importConfirmOfd(@RequestBody Map<String, String> body) {
+        return CommonResult.success(ofdExchangeService.importConfirmOfd(
+                body.get("fileName"), body.get("content"),
+                com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
+    }
+
+    @Operation(summary = "OFD 报盘交换记录分页")
+    @SaCheckPermission("ta:query")
+    @GetMapping("/ofd/logs")
+    public CommonResult<PageResult<OfdExchangeLogDO>> getOfdLogs(
+            @RequestParam(value = "fileType", required = false) String fileType,
+            @RequestParam(value = "direction", required = false) String direction,
+            @RequestParam(value = "pageNo", defaultValue = "1") int pageNo,
+            @RequestParam(value = "pageSize", defaultValue = "10") int pageSize) {
+        return CommonResult.success(ofdExchangeService.getLogPage(fileType, direction, pageNo, pageSize));
     }
 }

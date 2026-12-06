@@ -11,6 +11,7 @@ export interface TaConfirm {
   productId: string
   productCode: string
   productName: string
+  applyDate?: string
   confirmDate: string
   nav: string
   confirmShares: string
@@ -18,7 +19,11 @@ export interface TaConfirm {
   confirmAmount: string
   /** 费用（分） */
   fee?: string
-  status: number
+  status: number // 0 有效 1 已冲正 2 红冲单
+  originConfirmNo?: string
+  reverseReason?: string
+  reverseTime?: string
+  reverseOperator?: string
 }
 
 export interface LedgerEntry {
@@ -177,4 +182,138 @@ export function dailyCheck() {
   return request.post('/ta/daily-check') as Promise<
     Array<{ customerId: string; productId: string; ledgerShares: string; holdingShares: string }>
   >
+}
+
+/* ---------- 红冲调账与人工调账 ---------- */
+export function reverseConfirm(confirmId: string, reason: string, refundCash = true) {
+  return request.post('/ta/confirm/reverse', null, { params: { confirmId, reason, refundCash } }) as Promise<TaConfirm>
+}
+
+export function manualAdjustLedger(data: {
+  customerId: string
+  productId: string
+  deltaShares: number
+  deltaAmountFen?: number
+  nav?: number
+  reason: string
+}) {
+  return request.post('/ta/ledger/adjust', data) as Promise<TaConfirm>
+}
+
+/* ---------- 产品管理费/托管费日计提 ---------- */
+export interface FeeAccrualRow {
+  id: string
+  productId: string
+  productCode: string
+  productName: string
+  accrualDate: string
+  totalShares: string
+  nav: string
+  aumFen: string
+  managementFeeRate: string
+  custodianFeeRate: string
+  managementFeeFen: string
+  custodianFeeFen: string
+  totalFeeFen: string
+  status: string
+}
+
+export function runFeeAccrual(accrualDate?: string, productId?: string) {
+  return request.post('/ta/fee-accrual/run', null, { params: { accrualDate, productId } }) as Promise<{
+    accrualDate: string
+    accruedCount: number
+    skippedCount: number
+    totalMgmtFeeFen: string
+    totalCustodianFeeFen: string
+    totalFeeFen: string
+  }>
+}
+
+export function getFeeAccrualPage(params: { productId?: string; accrualDate?: string; pageNo: number; pageSize: number }) {
+  return request.get('/ta/fee-accrual/page', { params }) as Promise<{ total: number; list: FeeAccrualRow[] }>
+}
+
+/* ---------- 日终批处理定时调度链路 ---------- */
+export interface EodBatchLogRow {
+  id: string
+  batchNo: string
+  bizDate: string
+  stepCode: string
+  triggerType: string
+  status: string
+  processedCount: number
+  successCount: number
+  failedCount: number
+  summary?: string
+  costMs: number
+  operator: string
+  createTime: string
+}
+
+export function runEodStep(stepCode: string, bizDate?: string, timeoutHours?: number) {
+  return request.post('/ta/eod/run-step', null, { params: { stepCode, bizDate, timeoutHours } }) as Promise<EodBatchLogRow>
+}
+
+export function runFullEod(bizDate?: string, timeoutHours?: number) {
+  return request.post('/ta/eod/run-full', null, { params: { bizDate, timeoutHours } }) as Promise<{
+    overall: EodBatchLogRow
+    steps: EodBatchLogRow[]
+  }>
+}
+
+export function getEodLogs(params: { bizDate?: string; stepCode?: string; pageNo: number; pageSize: number }) {
+  return request.get('/ta/eod/logs', { params }) as Promise<{ total: number; list: EodBatchLogRow[] }>
+}
+
+/* ---------- 中登 OFD 报盘 ---------- */
+export interface OfdExchangeLogRow {
+  id: string
+  batchNo: string
+  fileType: string
+  direction: string
+  fileName: string
+  bizDate: string
+  recordCount: number
+  successCount: number
+  failedCount: number
+  status: string
+  contentPreview?: string
+  operator: string
+  createTime: string
+}
+
+export function exportApplyOfd(tradeDate?: string) {
+  return request.post('/ta/ofd/export-apply', null, { params: { tradeDate } }) as Promise<{
+    batchNo: string
+    fileName: string
+    bizDate: string
+    recordCount: number
+    content: string
+  }>
+}
+
+export function exportConfirmOfd(confirmDate?: string) {
+  return request.post('/ta/ofd/export-confirm', null, { params: { confirmDate } }) as Promise<{
+    batchNo: string
+    fileName: string
+    bizDate: string
+    recordCount: number
+    content: string
+  }>
+}
+
+export function importConfirmOfd(data: { fileName?: string; content: string }) {
+  return request.post('/ta/ofd/import-confirm', data) as Promise<{
+    batchNo: string
+    fileName: string
+    recordCount: number
+    successCount: number
+    failedCount: number
+    status: string
+    errors: string[]
+  }>
+}
+
+export function getOfdLogs(params: { fileType?: string; direction?: string; pageNo: number; pageSize: number }) {
+  return request.get('/ta/ofd/logs', { params }) as Promise<{ total: number; list: OfdExchangeLogRow[] }>
 }

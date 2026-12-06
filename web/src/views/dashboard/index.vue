@@ -29,6 +29,12 @@ const events = ref<RecentEvent[]>([])
 const charts: echarts.ECharts[] = []
 let eventsTimer: number | undefined
 
+const NAV_LINE_COLORS = [
+  ...INSTITUTIONAL_CHART_COLORS,
+  '#0F766E',
+  '#7C3AED',
+]
+
 async function loadEvents() {
   try {
     events.value = await getRecentEvents()
@@ -82,12 +88,16 @@ function renderNavTrend() {
   if (!el) return
   const chart = echarts.init(el)
   charts.push(chart)
-  getNavTrend().then((series) => {
+  getNavTrend({ mode: 'top10', limit: 10 }).then((resp) => {
+    const series = resp.series || []
+    const dates = resp.dates || []
     chart.setOption({
-      grid: { left: 44, right: 14, top: 48, bottom: 26 },
+      grid: { left: 48, right: 14, top: 44, bottom: 26 },
       legend: {
+        type: 'scroll',
         top: 0,
         left: 0,
+        right: 0,
         itemWidth: 10,
         itemHeight: 3,
         itemGap: 10,
@@ -95,13 +105,14 @@ function renderNavTrend() {
       },
       tooltip: {
         trigger: 'axis',
+        confine: true,
         ...CHART_TOOLTIP_STYLE,
         axisPointer: { type: 'cross', lineStyle: { color: '#94A3B8', type: 'dashed' } },
       },
       xAxis: {
         type: 'category',
         boundaryGap: false,
-        data: series[0]?.dates || [],
+        data: dates.map((d) => (d && d.length >= 10 ? d.slice(5) : d)),
         axisLine: { lineStyle: { color: CHART_GRID_LINE_COLOR } },
         axisLabel: { fontSize: 10.5, color: CHART_AXIS_COLOR },
       },
@@ -109,17 +120,22 @@ function renderNavTrend() {
         type: 'value',
         scale: true,
         splitLine: { lineStyle: { type: 'dashed', color: CHART_GRID_LINE_COLOR } },
-        axisLabel: { fontSize: 10.5, color: CHART_AXIS_COLOR },
+        axisLabel: {
+          fontSize: 10.5,
+          color: CHART_AXIS_COLOR,
+          formatter: (v: number) => v.toFixed(4),
+        },
       },
       series: series.map((s, i) => ({
         name: s.productName,
         type: 'line',
         smooth: 0.15,
+        connectNulls: true,
         symbol: 'circle',
         symbolSize: 4,
-        data: s.navs.map(Number),
-        lineStyle: { width: 2, color: INSTITUTIONAL_CHART_COLORS[i % INSTITUTIONAL_CHART_COLORS.length] },
-        itemStyle: { color: INSTITUTIONAL_CHART_COLORS[i % INSTITUTIONAL_CHART_COLORS.length] },
+        data: s.navs.map((v) => (v === null || v === undefined ? null : Number(v))),
+        lineStyle: { width: 2, color: NAV_LINE_COLORS[i % NAV_LINE_COLORS.length] },
+        itemStyle: { color: NAV_LINE_COLORS[i % NAV_LINE_COLORS.length] },
       })),
     })
   })
@@ -183,13 +199,17 @@ function renderPie() {
   const chart = echarts.init(el)
   charts.push(chart)
   getProductDistribution().then((items) => {
+    const nonZero = items.filter((it) => Number(it.value) > 0)
+    const chartData = nonZero.length > 0 ? nonZero : items
     chart.setOption({
       tooltip: {
         trigger: 'item',
         ...CHART_TOOLTIP_STYLE,
-        valueFormatter: (v: number) => `¥${fenToYuan(v)}`,
+        formatter: (p: { name?: string; value?: number; percent?: number; data?: { productCount?: number } }) =>
+          `${p.name}<br/>规模：¥${fenToYuan(p.value || 0)}<br/>占比：${(p.percent ?? 0).toFixed(2)}%（${p.data?.productCount ?? 0} 只）`,
       },
       legend: {
+        type: 'scroll',
         bottom: 0,
         itemWidth: 10,
         itemHeight: 10,
@@ -206,13 +226,14 @@ function renderPie() {
             fontSize: 10.5,
             fontWeight: 600,
             color: '#FFFFFF',
-            formatter: (p: { percent?: number }) =>
-              p.percent && p.percent >= 8 ? `${p.percent.toFixed(1)}%` : '',
+            formatter: (p: { name?: string; percent?: number }) =>
+              p.percent && p.percent >= 8 ? `${p.name}\n${p.percent.toFixed(1)}%` : '',
           },
           labelLine: { show: false },
-          data: items.map((it, i) => ({
+          data: chartData.map((it, i) => ({
             name: it.name,
             value: Number(it.value),
+            productCount: it.productCount || 0,
             itemStyle: { color: INSTITUTIONAL_CHART_COLORS[i % INSTITUTIONAL_CHART_COLORS.length] },
           })),
         },
@@ -239,7 +260,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="dashboard">
-    <!-- 顶部运营指令条：高密度专业控制台风格，告别虚浮渐变 Hero -->
+    <!-- 顶部运营指令条 -->
     <div class="ops-strip card">
       <div class="ops-left">
         <span class="ops-badge">正常交易日</span>
@@ -305,7 +326,10 @@ onBeforeUnmount(() => {
       <div class="card block">
         <div class="card-head">
           <span class="card-title">单位净值走势</span>
-          <span class="card-sub">最近 90 日窗口</span>
+          <div class="head-right">
+            <span class="card-sub">净值前 10 产品 · 近 90 日</span>
+            <button type="button" class="more-btn" @click="router.push('/dashboard/nav-trend')">更多 →</button>
+          </div>
         </div>
         <div id="chart-nav" class="chart" />
       </div>
@@ -319,7 +343,7 @@ onBeforeUnmount(() => {
       <div class="card block">
         <div class="card-head">
           <span class="card-title">产品规模分布</span>
-          <span class="card-sub">存续产品占比</span>
+          <span class="card-sub">按产品类型占比</span>
         </div>
         <div id="chart-pie" class="chart" />
       </div>
@@ -515,9 +539,29 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid var(--border);
 }
 
+.head-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .card-sub {
   font-size: 11px;
   color: var(--text-3);
+}
+
+.more-btn {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--blue-600);
+  cursor: pointer;
+}
+
+.more-btn:hover {
+  text-decoration: underline;
 }
 
 .chart {
