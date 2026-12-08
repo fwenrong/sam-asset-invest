@@ -22,12 +22,27 @@ export interface HoldingRow {
   profitRate?: string
 }
 
-export function getHoldingPage(params: {
+export interface HoldingPageQuery {
   pageNo: number
   pageSize: number
   customerId?: string
   productId?: string
-}) {
+  customerKeyword?: string
+  productCode?: string
+  productName?: string
+  minShares?: number
+  maxShares?: number
+  /** 浮动盈亏下限（分） */
+  minProfit?: number
+  /** 浮动盈亏上限（分） */
+  maxProfit?: number
+  /** 浮动盈亏比例下限（%） */
+  minProfitRate?: number
+  /** 浮动盈亏比例上限（%） */
+  maxProfitRate?: number
+}
+
+export function getHoldingPage(params: HoldingPageQuery) {
   return request.get('/holding/page', { params }) as Promise<{ total: number; list: HoldingRow[] }>
 }
 

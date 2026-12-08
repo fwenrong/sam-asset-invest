@@ -3,6 +3,7 @@ package com.sam.invest.holding.controller;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import com.sam.invest.common.pojo.CommonResult;
 import com.sam.invest.common.pojo.PageResult;
+import com.sam.invest.holding.controller.vo.HoldingPageReqVO;
 import com.sam.invest.holding.controller.vo.HoldingRespVO;
 import com.sam.invest.holding.service.HoldingService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -23,15 +24,11 @@ public class HoldingController {
 
     private final HoldingService holdingService;
 
-    @Operation(summary = "持仓分页（市值/浮盈红涨绿跌）")
+    @Operation(summary = "持仓分页（支持客户/代码/产品名称及总份额、浮动盈亏、盈亏比例区间筛选）")
     @SaCheckPermission("holding:query")
     @GetMapping("/page")
-    public CommonResult<PageResult<HoldingRespVO>> getHoldingPage(
-            @RequestParam(value = "customerId", required = false) Long customerId,
-            @RequestParam(value = "productId", required = false) Long productId,
-            @RequestParam(value = "pageNo", defaultValue = "1") int pageNo,
-            @RequestParam(value = "pageSize", defaultValue = "10") int pageSize) {
-        return CommonResult.success(holdingService.getHoldingPage(customerId, productId, pageNo, pageSize));
+    public CommonResult<PageResult<HoldingRespVO>> getHoldingPage(HoldingPageReqVO reqVO) {
+        return CommonResult.success(holdingService.getHoldingPage(reqVO));
     }
 
     @Operation(summary = "客户全部持仓（详情抽屉用）")

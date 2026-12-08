@@ -8,6 +8,7 @@ import com.sam.invest.common.pojo.PageResult;
 import com.sam.invest.common.sequence.SerialService;
 import com.sam.invest.product.nav.NavSyncService;
 import com.sam.invest.settlement.service.BankReconcileService;
+import com.sam.invest.settlement.service.gateway.BankGatewayService;
 import com.sam.invest.system.service.TradeCalendarService;
 import com.sam.invest.ta.dal.dataobject.EodBatchLogDO;
 import com.sam.invest.ta.dal.mysql.EodBatchLogMapper;
@@ -16,6 +17,7 @@ import com.sam.invest.trade.dal.dataobject.TradeOrderDO;
 import com.sam.invest.trade.service.AipPlanService;
 import com.sam.invest.trade.service.TradeOrderService;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -44,6 +46,7 @@ public class EodBatchServiceImpl implements EodBatchService {
     private final AipPlanService aipPlanService;
     private final TaService taService;
     private final BankReconcileService bankReconcileService;
+    private final ObjectProvider<BankGatewayService> bankGatewayServiceProvider;
     private final TradeCalendarService tradeCalendarService;
     private final EodBatchLogMapper batchLogMapper;
     private final SerialService serialService;
@@ -54,6 +57,7 @@ public class EodBatchServiceImpl implements EodBatchService {
                                AipPlanService aipPlanService,
                                TaService taService,
                                BankReconcileService bankReconcileService,
+                               ObjectProvider<BankGatewayService> bankGatewayServiceProvider,
                                TradeCalendarService tradeCalendarService,
                                EodBatchLogMapper batchLogMapper,
                                SerialService serialService,
@@ -63,6 +67,7 @@ public class EodBatchServiceImpl implements EodBatchService {
         this.aipPlanService = aipPlanService;
         this.taService = taService;
         this.bankReconcileService = bankReconcileService;
+        this.bankGatewayServiceProvider = bankGatewayServiceProvider;
         this.tradeCalendarService = tradeCalendarService;
         this.batchLogMapper = batchLogMapper;
         this.serialService = serialService;
@@ -151,15 +156,22 @@ public class EodBatchServiceImpl implements EodBatchService {
                             + "，托管费(分)=" + feeRes.get("totalCustodianFeeFen");
                 }
                 case STEP_AUTO_RECONCILE -> {
+                    BankGatewayService gwSvc = bankGatewayServiceProvider.getIfAvailable();
+                    int gwSettled = 0;
+                    if (gwSvc != null) {
+                        Map<String, Object> pollRes = gwSvc.pollProcessingTransactions(null, 50);
+                        gwSettled = toInt(pollRes.get("settledSuccess")) + toInt(pollRes.get("settledBounced"));
+                    }
                     List<Map<String, Object>> ledgerDiffs = taService.dailyCheck();
                     Map<String, Object> bankRes = bankReconcileService.runAutoReconcile(targetDate, op);
                     int diffCnt = ledgerDiffs.size();
                     int openBank = toInt(bankRes.get("openDiscrepancies"));
-                    processed = diffCnt + toInt(bankRes.get("newlyMatched")) + openBank;
-                    success = toInt(bankRes.get("newlyMatched"));
+                    processed = diffCnt + toInt(bankRes.get("newlyMatched")) + openBank + gwSettled;
+                    success = toInt(bankRes.get("newlyMatched")) + gwSettled;
                     failed = diffCnt + openBank;
                     status = diffCnt > 0 ? "PARTIAL" : "SUCCESS";
-                    summary = "TA台账持仓差异=" + diffCnt + "，银行新勾兑=" + success
+                    summary = "TA台账持仓差异=" + diffCnt + "，网关查证终态=" + gwSettled
+                            + "，银行新勾兑=" + toInt(bankRes.get("newlyMatched"))
                             + "，自动完成单据=" + toInt(bankRes.get("autoConfirmed")) + "，未平账银行差异=" + openBank;
                 }
                 default -> throw new ServiceException(400, "未知日终步骤：" + code);

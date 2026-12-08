@@ -2,7 +2,7 @@
 -- SAM（Smart Asset Manage / 汇盈通）金融机构基金运营系统 —— 上线初始化 DDL 脚本
 --
 -- 说明：
---   1. 由基础表结构及全部演化整理而成，已包含最终表结构、字段调整与全部索引（共 26 张表）。
+--   1. 由基础表结构及 V1 ~ V7 全部演化整理而成，已包含最终表结构、字段调整与全部索引（共 42 张表）。
 --   2. 金额字段统一使用 BIGINT 存储（单位：分），份额/净值使用 DECIMAL(26,8)，费率使用 DECIMAL(6,4)。
 --   3. 本文件仅包含表结构定义（DDL）；初始化数据见同目录 02_init_dml.sql。
 --   4. 未硬编码 USE 库名，便于按环境指定目标库执行；如需建库可参考下方示例：
@@ -234,7 +234,7 @@ CREATE TABLE `biz_serial` (
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '单号号段（SerialService 原子步进取号）';
 
 -- ============================================================================
--- 五、客户与资金账户（2 张表）
+-- 五、客户与资金账户（3 张表）
 -- ============================================================================
 
 CREATE TABLE `customer` (
@@ -274,6 +274,10 @@ CREATE TABLE `customer_fund_account` (
     `balance`           BIGINT       NOT NULL DEFAULT 0 COMMENT '账户余额（分）',
     `frozen_balance`    BIGINT       NOT NULL DEFAULT 0 COMMENT '在途冻结余额（分，待缴款申购占用）',
     `status`            TINYINT      NOT NULL DEFAULT 0 COMMENT '状态：0-正常 1-冻结',
+    `verify_status`     TINYINT      NOT NULL DEFAULT 0 COMMENT '四要素认证状态：0-未认证 1-已认证 2-认证失败',
+    `verify_mobile`     VARCHAR(20)  NULL COMMENT '银行预留手机号',
+    `verify_channel`    VARCHAR(32)  NULL COMMENT '最近认证通道编码',
+    `verify_time`       DATETIME     NULL COMMENT '最近认证时间',
     `creator`           VARCHAR(64)  NOT NULL DEFAULT '',
     `updater`           VARCHAR(64)  NOT NULL DEFAULT '',
     `create_time`       DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -310,7 +314,7 @@ CREATE TABLE `customer_fund_txn` (
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '客户资金账户变动流水';
 
 -- ============================================================================
--- 六、基金产品与净值（2 张表）
+-- 六、基金产品、净值与阶梯费率（3 张表）
 -- ============================================================================
 
 CREATE TABLE `product` (
@@ -410,7 +414,7 @@ CREATE TABLE `product_fee_tier` (
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '产品阶梯费率与惩罚性赎回费率配置';
 
 -- ============================================================================
--- 七、交易订单与流转日志（2 张表）
+-- 七、交易订单、流转日志、基金转换与定投计划（5 张表）
 -- ============================================================================
 
 CREATE TABLE `trade_order` (
@@ -589,10 +593,14 @@ CREATE TABLE `settlement_bill` (
     `channel_bank_name`    VARCHAR(50)  NULL COMMENT '产品侧开户行（缴款=募集户/返款=专户）',
     `channel_account_no`   VARCHAR(40)  NULL COMMENT '产品侧账户账号（流水匹配键）',
     `channel_account_name` VARCHAR(100) NULL COMMENT '产品侧账户户名',
-    `status`               VARCHAR(20)  NOT NULL COMMENT '状态：PENDING-待确认 ARRIVED-已到账 TRANSFERRED-已划出 COMPLETED-已完成 CANCELLED-已作废',
+    `status`               VARCHAR(20)  NOT NULL COMMENT '状态：PENDING-待确认 PROCESSING-异步受理中 ARRIVED-已到账 TRANSFERRED-已划出 COMPLETED-已完成 CANCELLED-已作废',
     `channel_name`         VARCHAR(30)  NULL COMMENT '划款通道名称',
+    `channel_code`         VARCHAR(32)  NULL COMMENT '资金网关通道编码',
     `channel_txn_no`       VARCHAR(60)  NULL COMMENT '通道流水号',
+    `async_flag`           TINYINT      NOT NULL DEFAULT 0 COMMENT '是否异步二阶段：0-同步 1-异步受理中',
     `confirm_time`         DATETIME     NULL COMMENT '确认时间（到账/划出）',
+    `fail_reason`          VARCHAR(300) NULL COMMENT '退票/失败原因',
+    `bounce_time`          DATETIME     NULL COMMENT '退票/回退时间',
     `remark`               VARCHAR(200) NULL COMMENT '备注',
     `creator`              VARCHAR(64)  NOT NULL DEFAULT '',
     `updater`              VARCHAR(64)  NOT NULL DEFAULT '',
@@ -688,7 +696,7 @@ CREATE TABLE `dividend_detail` (
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '分红明细';
 
 -- ============================================================================
--- 十、TA 份额登记与持仓（3 张表）
+-- 十、TA 份额登记与持仓批次（4 张表）
 -- ============================================================================
 
 CREATE TABLE `ta_confirm` (
@@ -796,7 +804,7 @@ CREATE TABLE `holding_lot` (
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '持仓份额批次（FIFO 先进先出持有期核算）';
 
 -- ============================================================================
--- 十一、交易合规深化（巨额赎回 / 分红方式变更 / 货币基金结转，V5）
+-- 十一、交易合规深化（巨额赎回 / 分红方式变更 / 货币基金结转，3 张表）
 -- ============================================================================
 
 CREATE TABLE `huge_redeem_decision` (
@@ -873,6 +881,10 @@ CREATE TABLE `money_fund_accrual` (
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_prod_cust_date` (`product_id`, `customer_id`, `accrual_date`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '货币基金每日收益结转（万份收益→份额）';
+
+-- ============================================================================
+-- 十二、日终批处理、产品费用计提、OFD 报盘与三方对账（4 张表）
+-- ============================================================================
 
 CREATE TABLE `eod_batch_log` (
     `id`              BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
@@ -978,3 +990,92 @@ CREATE TABLE `bank_statement_reconcile` (
     KEY `idx_reconcile_batch` (`batch_no`),
     KEY `idx_reconcile_bill` (`bill_id`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '三方银行对账单导入与自动勾兑明细';
+
+-- ============================================================================
+-- 十三、多银行资金网关与银行卡四要素实名认证（3 张表）
+-- ============================================================================
+
+CREATE TABLE `bank_gateway_channel` (
+    `id`            BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `channel_code`  VARCHAR(32)  NOT NULL COMMENT '通道编码（唯一）',
+    `channel_name`  VARCHAR(80)  NOT NULL COMMENT '通道名称',
+    `provider_type` VARCHAR(24)  NOT NULL COMMENT '适配器类型：MOCK / OFFLINE_FLOW / HTTP_REST',
+    `bank_code`     VARCHAR(20)  NULL COMMENT '适配银行编码（如 CMB/ICBC/ALIPAY，为空表示通用）',
+    `support_biz`   VARCHAR(120) NOT NULL DEFAULT 'ALL' COMMENT '支持业务：ALL/WITHHOLD/PAYOUT/RECHARGE/WITHDRAW/VERIFY4',
+    `async_mode`    TINYINT      NOT NULL DEFAULT 1 COMMENT '是否二阶段异步：0-同步即时 1-异步PROCESSING',
+    `endpoint_url`  VARCHAR(255) NULL COMMENT '外部网关基地址（可留空由配置文件注入）',
+    `merchant_id`   VARCHAR(64)  NULL COMMENT '商户号/企业客户号',
+    `sign_type`     VARCHAR(20)  NOT NULL DEFAULT 'HMAC_SHA256' COMMENT '签名方式：NONE/HMAC_SHA256/RSA2',
+    `priority`      INT          NOT NULL DEFAULT 100 COMMENT '路由优先级（数字越小越优先）',
+    `enabled`       TINYINT      NOT NULL DEFAULT 1 COMMENT '是否启用：0-停用 1-启用',
+    `remark`        VARCHAR(255) NULL COMMENT '说明',
+    `creator`       VARCHAR(64)  NOT NULL DEFAULT '',
+    `updater`       VARCHAR(64)  NOT NULL DEFAULT '',
+    `create_time`   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `update_time`   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    `deleted`       TINYINT      NOT NULL DEFAULT 0,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_gw_channel_code` (`channel_code`),
+    KEY `idx_gw_channel_priority` (`enabled`, `priority`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '多银行资金网关通道配置';
+
+CREATE TABLE `bank_gateway_txn` (
+    `id`               BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `gateway_txn_no`   VARCHAR(32)  NOT NULL COMMENT '网关流水号（GW+yyMMdd+8位流水）',
+    `client_req_id`    VARCHAR(64)  NULL COMMENT '幂等请求号',
+    `biz_type`         VARCHAR(24)  NOT NULL COMMENT '业务类型：BILL_PAYOUT/BILL_WITHHOLD/CUSTOMER_RECHARGE/CUSTOMER_WITHDRAW',
+    `ref_id`           BIGINT       NULL COMMENT '关联业务主键（bill_id 或 fund_account_id）',
+    `ref_no`           VARCHAR(40)  NULL COMMENT '关联业务单号（bill_no 或 account_no）',
+    `customer_id`      BIGINT       NOT NULL COMMENT '客户 ID',
+    `customer_name`    VARCHAR(100) NULL COMMENT '客户名称',
+    `fund_account_id`  BIGINT       NULL COMMENT '客户资金账户 ID',
+    `channel_code`     VARCHAR(32)  NOT NULL COMMENT '网关通道编码',
+    `provider_txn_no`  VARCHAR(80)  NULL COMMENT '银行/三方通道返回流水号',
+    `amount`           BIGINT       NOT NULL COMMENT '金额（分）',
+    `bank_name`        VARCHAR(50)  NULL COMMENT '客户开户行',
+    `bank_account_no`  VARCHAR(40)  NULL COMMENT '客户银行账号',
+    `our_account_no`   VARCHAR(40)  NULL COMMENT '本方银行账号',
+    `status`           VARCHAR(20)  NOT NULL COMMENT '状态：PROCESSING/SUCCESS/BOUNCED/FAILED',
+    `fail_reason`      VARCHAR(300) NULL COMMENT '失败或退票原因',
+    `request_payload`  TEXT         NULL COMMENT '请求报文摘要',
+    `callback_payload` TEXT         NULL COMMENT '异步回调或查证报文摘要',
+    `notify_count`     INT          NOT NULL DEFAULT 0 COMMENT '收到异步回调次数',
+    `submitted_time`   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '受理提交时间',
+    `settled_time`     DATETIME     NULL COMMENT '终态确认/退票时间',
+    `remark`           VARCHAR(255) NULL COMMENT '备注',
+    `creator`          VARCHAR(64)  NOT NULL DEFAULT '',
+    `updater`          VARCHAR(64)  NOT NULL DEFAULT '',
+    `create_time`      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `update_time`      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    `deleted`          TINYINT      NOT NULL DEFAULT 0,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_gw_txn_no` (`gateway_txn_no`),
+    UNIQUE KEY `uk_gw_client_req` (`client_req_id`),
+    KEY `idx_gw_ref` (`biz_type`, `ref_id`),
+    KEY `idx_gw_status` (`status`, `channel_code`),
+    KEY `idx_gw_provider_txn` (`provider_txn_no`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '资金网关交易流水与异步回调台账';
+
+CREATE TABLE `bank_card_verify_log` (
+    `id`                  BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `verify_no`           VARCHAR(32)  NOT NULL COMMENT '认证流水号（YZ+yyMMdd+8位流水）',
+    `customer_id`         BIGINT       NOT NULL COMMENT '客户 ID',
+    `fund_account_id`     BIGINT       NOT NULL COMMENT '资金账户 ID',
+    `channel_code`        VARCHAR(32)  NOT NULL COMMENT '认证通道编码',
+    `account_name`        VARCHAR(100) NOT NULL COMMENT '持卡人户名',
+    `id_no_masked`        VARCHAR(32)  NOT NULL COMMENT '脱敏证件号',
+    `bank_account_masked` VARCHAR(40)  NOT NULL COMMENT '脱敏银行卡号',
+    `mobile_masked`       VARCHAR(20)  NOT NULL COMMENT '脱敏手机号',
+    `status`              TINYINT      NOT NULL COMMENT '认证结果：1-通过 2-未通过',
+    `fail_reason`         VARCHAR(200) NULL COMMENT '失败原因',
+    `provider_trace_no`   VARCHAR(80)  NULL COMMENT '通道认证追踪号',
+    `verify_time`         DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '认证时间',
+    `creator`             VARCHAR(64)  NOT NULL DEFAULT '',
+    `updater`             VARCHAR(64)  NOT NULL DEFAULT '',
+    `create_time`         DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `update_time`         DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    `deleted`             TINYINT      NOT NULL DEFAULT 0,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_verify_no` (`verify_no`),
+    KEY `idx_verify_account` (`fund_account_id`, `verify_time`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '银行卡四要素实名认证记录';

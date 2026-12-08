@@ -2,11 +2,13 @@ package com.sam.invest.holding.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.sam.invest.common.pojo.PageResult;
 import com.sam.invest.common.util.MoneyUtil;
 import com.sam.invest.customer.dal.dataobject.CustomerDO;
 import com.sam.invest.customer.dal.mysql.CustomerMapper;
+import com.sam.invest.holding.controller.vo.HoldingPageReqVO;
 import com.sam.invest.holding.controller.vo.HoldingRespVO;
 import com.sam.invest.holding.dal.dataobject.HoldingDO;
 import com.sam.invest.holding.dal.dataobject.HoldingLotDO;
@@ -21,6 +23,7 @@ import com.sam.invest.trade.service.port.TradeHoldingPort;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -278,13 +281,39 @@ public class HoldingServiceImpl implements HoldingService {
 
     @Override
     public PageResult<HoldingRespVO> getHoldingPage(Long customerId, Long productId, int pageNo, int pageSize) {
-        // 数据库真分页，禁止全表加载内存后 subList 切片
-        Page<HoldingDO> page = holdingMapper.selectPage(new Page<>(pageNo, pageSize),
-                new LambdaQueryWrapper<HoldingDO>()
-                        .eq(customerId != null, HoldingDO::getCustomerId, customerId)
-                        .eq(productId != null, HoldingDO::getProductId, productId)
-                        .orderByAsc(HoldingDO::getCustomerId, HoldingDO::getProductCode));
+        HoldingPageReqVO req = new HoldingPageReqVO();
+        req.setCustomerId(customerId);
+        req.setProductId(productId);
+        req.setPageNo(pageNo);
+        req.setPageSize(pageSize);
+        return getHoldingPage(req);
+    }
+
+    @Override
+    public PageResult<HoldingRespVO> getHoldingPage(HoldingPageReqVO reqVO) {
+        HoldingPageReqVO normalized = new HoldingPageReqVO();
+        int pageNo = reqVO != null && reqVO.getPageNo() > 0 ? reqVO.getPageNo() : 1;
+        int pageSize = reqVO != null && reqVO.getPageSize() > 0 ? reqVO.getPageSize() : 10;
+        if (reqVO != null) {
+            normalized.setCustomerId(reqVO.getCustomerId());
+            normalized.setProductId(reqVO.getProductId());
+            normalized.setCustomerKeyword(trimToNull(reqVO.getCustomerKeyword()));
+            normalized.setProductCode(trimToNull(reqVO.getProductCode()));
+            normalized.setProductName(trimToNull(reqVO.getProductName()));
+            normalized.setMinShares(reqVO.getMinShares());
+            normalized.setMaxShares(reqVO.getMaxShares());
+            normalized.setMinProfit(reqVO.getMinProfit());
+            normalized.setMaxProfit(reqVO.getMaxProfit());
+            normalized.setMinProfitRate(reqVO.getMinProfitRate());
+            normalized.setMaxProfitRate(reqVO.getMaxProfitRate());
+        }
+        // 数据库真分页，SQL 层按最新净值联动筛选市值浮盈，禁止全表加载内存切片
+        IPage<HoldingDO> page = holdingMapper.selectHoldingPage(new Page<>(pageNo, pageSize), normalized);
         return PageResult.of(page.getTotal(), toVOs(page.getRecords()));
+    }
+
+    private static String trimToNull(String val) {
+        return StringUtils.hasText(val) ? val.trim() : null;
     }
 
     @Override

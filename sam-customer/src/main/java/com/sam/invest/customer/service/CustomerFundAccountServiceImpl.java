@@ -2,20 +2,32 @@ package com.sam.invest.customer.service;
 
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.sam.invest.common.exception.ServiceException;
 import com.sam.invest.common.pojo.PageResult;
 import com.sam.invest.common.sequence.SerialService;
 import com.sam.invest.common.util.MoneyUtil;
+import com.sam.invest.customer.controller.vo.BankCardVerifyReqVO;
+import com.sam.invest.customer.controller.vo.BankCardVerifyRespVO;
+import com.sam.invest.customer.controller.vo.FundAccountAdjustReqVO;
+import com.sam.invest.customer.dal.dataobject.CustomerDO;
 import com.sam.invest.customer.dal.dataobject.CustomerFundAccountDO;
 import com.sam.invest.customer.dal.dataobject.CustomerFundTxnDO;
 import com.sam.invest.customer.dal.mysql.CustomerFundAccountMapper;
 import com.sam.invest.customer.dal.mysql.CustomerFundTxnMapper;
+import com.sam.invest.customer.dal.mysql.CustomerMapper;
 import com.sam.invest.customer.enums.ErrorCodeConstants;
+import com.sam.invest.customer.port.BankCardVerifyPort;
+import com.sam.invest.customer.port.CustomerFundGatewayPort;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+import java.time.LocalDateTime;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import static com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem;
 
@@ -25,7 +37,10 @@ public class CustomerFundAccountServiceImpl implements CustomerFundAccountServic
 
     private final CustomerFundAccountMapper accountMapper;
     private final CustomerFundTxnMapper txnMapper;
+    private final CustomerMapper customerMapper;
     private final SerialService serialService;
+    private final ObjectProvider<BankCardVerifyPort> verifyPortProvider;
+    private final ObjectProvider<CustomerFundGatewayPort> fundGatewayPortProvider;
 
     @Override
     public CustomerFundAccountDO getPrimaryActiveAccount(Long customerId, Long preferredAccountId) {
@@ -126,19 +141,102 @@ public class CustomerFundAccountServiceImpl implements CustomerFundAccountServic
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void recharge(Long accountId, Long amountFen, String remark) {
-        CustomerFundAccountDO acc = lockAccountForManualOp(accountId);
-        long balance = nonNull(acc.getBalance());
-        long frozen = nonNull(acc.getFrozenBalance());
-        long newBalance = balance + amountFen;
-        updateAccountAmounts(acc.getId(), newBalance, frozen);
-        insertTxn(acc, "RECHARGE", amountFen, balance, newBalance, frozen, frozen,
-                null, null, StringUtils.hasText(remark) ? remark : "人工充值入账");
+        FundAccountAdjustReqVO req = new FundAccountAdjustReqVO();
+        req.setAccountId(accountId);
+        req.setAmount(amountFen);
+        req.setRemark(remark);
+        rechargeWithGateway(req);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> rechargeWithGateway(FundAccountAdjustReqVO reqVO) {
+        CustomerFundAccountDO acc = lockAccountForManualOp(reqVO.getAccountId());
+        long amountFen = reqVO.getAmount();
+        String remarkText = StringUtils.hasText(reqVO.getRemark()) ? reqVO.getRemark() : "资金账户充值";
+        CustomerFundGatewayPort gateway = fundGatewayPortProvider.getIfAvailable();
+        if (gateway != null && StringUtils.hasText(reqVO.getClientReqId())) {
+            CustomerFundGatewayPort.CapitalTransferResult replay = gateway.findByClientReqId(reqVO.getClientReqId());
+            if (replay != null) {
+                return toGatewayMap(replay);
+            }
+        }
+
+        String status = "COMPLETED";
+        String gatewayTxnNo = null;
+        String channelCode = StringUtils.hasText(reqVO.getChannelCode()) ? reqVO.getChannelCode().trim() : "mock";
+        String providerTxnNo = null;
+        String msg = "充值已即时入账";
+        boolean idempotentReplay = false;
+
+        if (gateway != null) {
+            CustomerDO customer = customerMapper.selectById(acc.getCustomerId());
+            CustomerFundGatewayPort.CapitalTransferResult gwRes = gateway.submitCustomerCapital(
+                    new CustomerFundGatewayPort.CapitalTransferRequest(
+                            "CUSTOMER_RECHARGE",
+                            acc.getId(),
+                            acc.getAccountNo(),
+                            acc.getCustomerId(),
+                            customer != null ? customer.getName() : acc.getBankAccountName(),
+                            amountFen,
+                            acc.getBankName(),
+                            acc.getBankAccountNo(),
+                            reqVO.getChannelCode(),
+                            reqVO.getClientReqId(),
+                            remarkText
+                    ));
+            channelCode = gwRes.channelCode();
+            gatewayTxnNo = gwRes.gatewayTxnNo();
+            providerTxnNo = gwRes.providerTxnNo();
+            msg = gwRes.message();
+            idempotentReplay = gwRes.idempotentReplay();
+            if (gwRes.asyncProcessing()) {
+                status = "PROCESSING";
+            }
+        }
+
+        if ("COMPLETED".equals(status) && !idempotentReplay) {
+            long balance = nonNull(acc.getBalance());
+            long frozen = nonNull(acc.getFrozenBalance());
+            long newBalance = balance + amountFen;
+            updateAccountAmounts(acc.getId(), newBalance, frozen);
+            insertTxn(acc, "RECHARGE", amountFen, balance, newBalance, frozen, frozen,
+                    null, gatewayTxnNo, remarkText + (StringUtils.hasText(channelCode) ? "（" + channelCode + "）" : ""));
+        }
+
+        Map<String, Object> result = new HashMap<>();
+        result.put("status", status);
+        result.put("channelCode", channelCode);
+        result.put("gatewayTxnNo", gatewayTxnNo);
+        result.put("providerTxnNo", providerTxnNo);
+        result.put("message", msg);
+        result.put("idempotent", idempotentReplay);
+        return result;
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void withdraw(Long accountId, Long amountFen, String remark) {
-        CustomerFundAccountDO acc = lockAccountForManualOp(accountId);
+        FundAccountAdjustReqVO req = new FundAccountAdjustReqVO();
+        req.setAccountId(accountId);
+        req.setAmount(amountFen);
+        req.setRemark(remark);
+        withdrawWithGateway(req);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> withdrawWithGateway(FundAccountAdjustReqVO reqVO) {
+        CustomerFundAccountDO acc = lockAccountForManualOp(reqVO.getAccountId());
+        CustomerFundGatewayPort gateway = fundGatewayPortProvider.getIfAvailable();
+        if (gateway != null && StringUtils.hasText(reqVO.getClientReqId())) {
+            CustomerFundGatewayPort.CapitalTransferResult replay = gateway.findByClientReqId(reqVO.getClientReqId());
+            if (replay != null) {
+                return toGatewayMap(replay);
+            }
+        }
+
+        long amountFen = reqVO.getAmount();
         long balance = nonNull(acc.getBalance());
         long frozen = nonNull(acc.getFrozenBalance());
         long available = balance - frozen;
@@ -146,10 +244,188 @@ public class CustomerFundAccountServiceImpl implements CustomerFundAccountServic
             throw ErrorCodeConstants.FUND_ACCOUNT_BALANCE_INSUFFICIENT.exception(
                     "可用余额 ¥" + MoneyUtil.toYuanPlain(available) + " 不足以提现 ¥" + MoneyUtil.toYuanPlain(amountFen));
         }
-        long newBalance = balance - amountFen;
-        updateAccountAmounts(acc.getId(), newBalance, frozen);
-        insertTxn(acc, "WITHDRAW", amountFen, balance, newBalance, frozen, frozen,
-                null, null, StringUtils.hasText(remark) ? remark : "人工提现出金");
+
+        String requestedChannel = StringUtils.hasText(reqVO.getChannelCode()) ? reqVO.getChannelCode().trim() : null;
+        if (requestedChannel != null && !"mock".equalsIgnoreCase(requestedChannel)
+                && !Integer.valueOf(1).equals(acc.getVerifyStatus())) {
+            throw new ServiceException(400, "使用外部/异步银行网关提现前，请先完成银行卡四要素实名认证");
+        }
+
+        String remarkText = StringUtils.hasText(reqVO.getRemark()) ? reqVO.getRemark() : "资金账户提现";
+
+        String status = "COMPLETED";
+        String gatewayTxnNo = null;
+        String channelCode = requestedChannel != null ? requestedChannel : "mock";
+        String providerTxnNo = null;
+        String msg = "提现已即时出金";
+        boolean idempotentReplay = false;
+
+        if (gateway != null) {
+            CustomerDO customer = customerMapper.selectById(acc.getCustomerId());
+            CustomerFundGatewayPort.CapitalTransferResult gwRes = gateway.submitCustomerCapital(
+                    new CustomerFundGatewayPort.CapitalTransferRequest(
+                            "CUSTOMER_WITHDRAW",
+                            acc.getId(),
+                            acc.getAccountNo(),
+                            acc.getCustomerId(),
+                            customer != null ? customer.getName() : acc.getBankAccountName(),
+                            amountFen,
+                            acc.getBankName(),
+                            acc.getBankAccountNo(),
+                            requestedChannel,
+                            reqVO.getClientReqId(),
+                            remarkText
+                    ));
+            channelCode = gwRes.channelCode();
+            gatewayTxnNo = gwRes.gatewayTxnNo();
+            providerTxnNo = gwRes.providerTxnNo();
+            msg = gwRes.message();
+            idempotentReplay = gwRes.idempotentReplay();
+            if (gwRes.asyncProcessing()) {
+                status = "PROCESSING";
+            }
+        }
+
+        if (!idempotentReplay) {
+            if ("PROCESSING".equals(status)) {
+                long newFrozen = frozen + amountFen;
+                updateAccountAmounts(acc.getId(), balance, newFrozen);
+                insertTxn(acc, "WITHDRAW_FREEZE", amountFen, balance, balance, frozen, newFrozen,
+                        null, gatewayTxnNo, remarkText + "（异步受理在途冻结：" + channelCode + "）");
+            } else {
+                long newBalance = balance - amountFen;
+                updateAccountAmounts(acc.getId(), newBalance, frozen);
+                insertTxn(acc, "WITHDRAW", amountFen, balance, newBalance, frozen, frozen,
+                        null, gatewayTxnNo, remarkText + (StringUtils.hasText(channelCode) ? "（" + channelCode + "）" : ""));
+            }
+        }
+
+        Map<String, Object> result = new HashMap<>();
+        result.put("status", status);
+        result.put("channelCode", channelCode);
+        result.put("gatewayTxnNo", gatewayTxnNo);
+        result.put("providerTxnNo", providerTxnNo);
+        result.put("message", msg);
+        result.put("idempotent", idempotentReplay);
+        return result;
+    }
+
+    private static Map<String, Object> toGatewayMap(CustomerFundGatewayPort.CapitalTransferResult r) {
+        Map<String, Object> result = new HashMap<>();
+        result.put("status", r.asyncProcessing() ? "PROCESSING" : "COMPLETED");
+        result.put("channelCode", r.channelCode());
+        result.put("gatewayTxnNo", r.gatewayTxnNo());
+        result.put("providerTxnNo", r.providerTxnNo());
+        result.put("message", r.message());
+        result.put("idempotent", r.idempotentReplay());
+        return result;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public BankCardVerifyRespVO verifyFourFactor(BankCardVerifyReqVO reqVO) {
+        CustomerFundAccountDO acc = lockAccountForManualOp(reqVO.getAccountId());
+        CustomerDO customer = customerMapper.selectById(acc.getCustomerId());
+        String accountName = StringUtils.hasText(reqVO.getAccountName())
+                ? reqVO.getAccountName().trim() : acc.getBankAccountName();
+        String idNo = StringUtils.hasText(reqVO.getIdNo())
+                ? reqVO.getIdNo().trim() : (customer != null ? customer.getCertNo() : null);
+        String idType = (customer == null || customer.getCertType() == null || customer.getCertType() == 0)
+                ? "ID_CARD"
+                : (customer.getCertType() == 1 ? "ORG_CODE" : "PASSPORT");
+        String bankAccountNo = StringUtils.hasText(reqVO.getBankAccountNo())
+                ? reqVO.getBankAccountNo().trim() : acc.getBankAccountNo();
+        String mobile = StringUtils.hasText(reqVO.getMobile())
+                ? reqVO.getMobile().trim()
+                : (StringUtils.hasText(acc.getVerifyMobile()) ? acc.getVerifyMobile()
+                : (customer != null ? customer.getMobile() : null));
+
+        BankCardVerifyPort.VerifyResult res;
+        BankCardVerifyPort port = verifyPortProvider.getIfAvailable();
+        if (port != null) {
+            res = port.verifyFourFactor(new BankCardVerifyPort.VerifyRequest(
+                    acc.getCustomerId(),
+                    acc.getId(),
+                    reqVO.getChannelCode(),
+                    accountName,
+                    idType,
+                    idNo,
+                    acc.getBankName(),
+                    bankAccountNo,
+                    mobile
+            ));
+        } else {
+            boolean ok = StringUtils.hasText(accountName) && StringUtils.hasText(idNo)
+                    && StringUtils.hasText(bankAccountNo) && StringUtils.hasText(mobile);
+            res = new BankCardVerifyPort.VerifyResult(ok, "local-basic", null,
+                    ok ? null : "四要素参数不完整", null);
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        int newStatus = res.passed() ? 1 : 2;
+        accountMapper.update(null, new LambdaUpdateWrapper<CustomerFundAccountDO>()
+                .eq(CustomerFundAccountDO::getId, acc.getId())
+                .set(CustomerFundAccountDO::getVerifyStatus, newStatus)
+                .set(StringUtils.hasText(mobile), CustomerFundAccountDO::getVerifyMobile, mobile)
+                .set(CustomerFundAccountDO::getVerifyChannel, res.channelCode())
+                .set(CustomerFundAccountDO::getVerifyTime, now)
+                .set(CustomerFundAccountDO::getUpdater, getUsernameOrSystem()));
+
+        BankCardVerifyRespVO resp = new BankCardVerifyRespVO();
+        resp.setAccountId(acc.getId());
+        resp.setPassed(res.passed());
+        resp.setVerifyStatus(newStatus);
+        resp.setVerifyNo(res.verifyNo());
+        resp.setChannelCode(res.channelCode());
+        resp.setTraceNo(res.traceNo());
+        resp.setFailReason(res.failReason());
+        resp.setVerifyMobile(mobile);
+        resp.setVerifyTime(now);
+        return resp;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void settleAsyncCapitalOrder(String bizType, Long fundAccountId, Long amountFen,
+                                        String gatewayTxnNo, String channelCode,
+                                        boolean success, String failReason) {
+        if (fundAccountId == null || amountFen == null || amountFen <= 0) {
+            return;
+        }
+        CustomerFundAccountDO acc = accountMapper.lockById(fundAccountId);
+        if (acc == null) {
+            throw ErrorCodeConstants.FUND_ACCOUNT_NOT_EXISTS.exception();
+        }
+        long balance = nonNull(acc.getBalance());
+        long frozen = nonNull(acc.getFrozenBalance());
+        if ("CUSTOMER_RECHARGE".equals(bizType)) {
+            if (success) {
+                long newBalance = balance + amountFen;
+                updateAccountAmounts(acc.getId(), newBalance, frozen);
+                insertTxn(acc, "RECHARGE", amountFen, balance, newBalance, frozen, frozen,
+                        null, gatewayTxnNo, "异步充值到账确认（" + channelCode + "）");
+            }
+            return;
+        }
+        if ("CUSTOMER_WITHDRAW".equals(bizType)) {
+            long release = Math.min(frozen, amountFen);
+            if (success) {
+                if (balance < amountFen) {
+                    throw ErrorCodeConstants.FUND_ACCOUNT_BALANCE_INSUFFICIENT.exception(
+                            "异步提现确认扣划时账户余额不足：¥" + MoneyUtil.toYuanPlain(balance));
+                }
+                long newBalance = balance - amountFen;
+                long newFrozen = frozen - release;
+                updateAccountAmounts(acc.getId(), newBalance, newFrozen);
+                insertTxn(acc, "WITHDRAW", amountFen, balance, newBalance, frozen, newFrozen,
+                        null, gatewayTxnNo, "异步提现银行出金成功（" + channelCode + "）");
+            } else {
+                long newFrozen = frozen - release;
+                updateAccountAmounts(acc.getId(), balance, newFrozen);
+                insertTxn(acc, "WITHDRAW_UNFREEZE", amountFen, balance, balance, frozen, newFrozen,
+                        null, gatewayTxnNo, "异步提现退票解冻：" + (StringUtils.hasText(failReason) ? failReason : channelCode));
+            }
+        }
     }
 
     @Override

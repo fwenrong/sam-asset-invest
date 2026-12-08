@@ -8,14 +8,22 @@ import {
   createFlow,
   ensureBills,
   executeTransfer,
+  executeWithhold,
   getBankReconcilePage,
   getBillPage,
   getFlowPage,
+  getGatewayTxnPage,
   getSummary,
   importBankReconcile,
+  listGatewayChannels,
+  manualGatewayCallback,
   matchFlow,
+  pollGatewayProcessing,
   resolveBankReconcile,
   runBankReconcile,
+  updateGatewayChannel,
+  type BankGatewayChannelRow,
+  type BankGatewayTxnRow,
   type BankReconcileRow,
   type FlowRow,
   type SettlementBill,
@@ -24,11 +32,12 @@ import { fenToYuan, yuanToFen } from '@/utils/money'
 
 const userStore = useUserStore()
 
-const TAB = { PURCHASE: 0, REDEEM: 1, FLOW: 2, RECONCILE: 3 }
+const TAB = { PURCHASE: 0, REDEEM: 1, FLOW: 2, RECONCILE: 3, GATEWAY: 4 }
 const activeTab = ref<number>(TAB.PURCHASE)
 
 const BILL_STATUS_LABELS: Record<string, string> = {
   PENDING: '待确认',
+  PROCESSING: '受理中',
   ARRIVED: '已到账',
   TRANSFERRED: '已划出',
   COMPLETED: '已完成',
@@ -36,6 +45,7 @@ const BILL_STATUS_LABELS: Record<string, string> = {
 }
 const BILL_STATUS_CLASS: Record<string, string> = {
   PENDING: 'info',
+  PROCESSING: 'warn',
   ARRIVED: 'ok',
   TRANSFERRED: 'warn',
   COMPLETED: 'ok',
@@ -109,9 +119,147 @@ function switchTab(tab: number) {
     loadFlow()
   } else if (tab === TAB.RECONCILE) {
     loadReconcile()
+  } else if (tab === TAB.GATEWAY) {
+    loadGateway()
   } else {
     load()
   }
+}
+
+/* ---------- 资金网关动作与二阶段调度 ---------- */
+const channels = ref<BankGatewayChannelRow[]>([])
+async function ensureChannels() {
+  if (channels.value.length) return
+  channels.value = await listGatewayChannels()
+}
+
+const billGatewayVisible = ref(false)
+const billGatewaySaving = ref(false)
+const billGatewayMode = ref<'transfer' | 'withhold'>('transfer')
+const billGatewayTarget = ref<SettlementBill | null>(null)
+const billGatewayChannelCode = ref('mock')
+
+async function openBillGatewayDialog(row: SettlementBill, mode: 'transfer' | 'withhold') {
+  await ensureChannels()
+  billGatewayMode.value = mode
+  billGatewayTarget.value = row
+  billGatewayChannelCode.value = 'mock'
+  billGatewayVisible.value = true
+}
+
+async function submitBillGatewayAction() {
+  if (!billGatewayTarget.value) return
+  billGatewaySaving.value = true
+  try {
+    const ch = billGatewayChannelCode.value || undefined
+    if (billGatewayMode.value === 'transfer') {
+      await executeTransfer(billGatewayTarget.value.id, ch)
+      ElMessage.success(ch === 'mock' ? '返款划款已执行' : '返款划款已提交网关受理')
+    } else {
+      await executeWithhold(billGatewayTarget.value.id, ch)
+      ElMessage.success(ch === 'mock' ? '银行代扣并缴款确认成功' : '申购代扣已提交网关受理中（PROCESSING）')
+    }
+    billGatewayVisible.value = false
+    await load()
+  } finally {
+    billGatewaySaving.value = false
+  }
+}
+
+const gwLoading = ref(false)
+const gwTxns = ref<BankGatewayTxnRow[]>([])
+const gwTotal = ref(0)
+const gwQuery = reactive({
+  pageNo: 1,
+  pageSize: 10,
+  bizType: '',
+  status: '',
+  channelCode: '',
+  keyword: '',
+})
+
+const GW_BIZ_LABELS: Record<string, string> = {
+  BILL_PAYOUT: '返款划款',
+  BILL_WITHHOLD: '申购代扣',
+  CUSTOMER_RECHARGE: '客户充值',
+  CUSTOMER_WITHDRAW: '客户提现',
+}
+const GW_STATUS_LABELS: Record<string, string> = {
+  PROCESSING: '受理中',
+  SUCCESS: '成功',
+  BOUNCED: '已退票',
+  FAILED: '失败',
+}
+const GW_STATUS_TAG: Record<string, string> = {
+  PROCESSING: 'warning',
+  SUCCESS: 'success',
+  BOUNCED: 'danger',
+  FAILED: 'danger',
+}
+
+async function loadGateway() {
+  gwLoading.value = true
+  try {
+    const [chList, txnPage] = await Promise.all([
+      listGatewayChannels(),
+      getGatewayTxnPage({
+        pageNo: gwQuery.pageNo,
+        pageSize: gwQuery.pageSize,
+        bizType: gwQuery.bizType || undefined,
+        status: gwQuery.status || undefined,
+        channelCode: gwQuery.channelCode || undefined,
+        keyword: gwQuery.keyword || undefined,
+      }),
+    ])
+    channels.value = chList
+    gwTxns.value = txnPage.list
+    gwTotal.value = Number(txnPage.total)
+  } finally {
+    gwLoading.value = false
+  }
+}
+
+async function onToggleChannelEnabled(ch: BankGatewayChannelRow) {
+  const nextEnabled = ch.enabled === 1 ? 0 : 1
+  await updateGatewayChannel({ channelCode: ch.channelCode, enabled: nextEnabled })
+  ElMessage.success(`通道 ${ch.channelName} 已${nextEnabled === 1 ? '启用' : '停用'}`)
+  await loadGateway()
+}
+
+async function onEditChannelEndpoint(ch: BankGatewayChannelRow) {
+  const { value } = await ElMessageBox.prompt(
+    `设置通道 ${ch.channelName}（${ch.channelCode}）外部网关基地址（例如 https://bank.example.com/api；留空则读取环境变量配置）`,
+    '配置外部银行网关端点',
+    { inputValue: ch.endpointUrl || '' },
+  )
+  await updateGatewayChannel({ channelCode: ch.channelCode, endpointUrl: value?.trim() || '' })
+  ElMessage.success('通道端点已更新')
+  await loadGateway()
+}
+
+async function onPollGateway() {
+  const res = await pollGatewayProcessing(gwQuery.channelCode || undefined)
+  ElMessage.success(
+    `主动查证完成：扫描 ${res.polled} 笔，成功 ${res.settledSuccess}，退票 ${res.settledBounced}，仍在途 ${res.stillProcessing}`,
+  )
+  await loadGateway()
+}
+
+async function onManualCallback(row: BankGatewayTxnRow, status: 'SUCCESS' | 'BOUNCED') {
+  let failReason: string | undefined
+  if (status === 'BOUNCED') {
+    const { value } = await ElMessageBox.prompt('请输入银行退票原因：', `模拟退票 · ${row.gatewayTxnNo}`, {
+      inputValue: '行内退票：收款账户户名与账号不符',
+    })
+    failReason = value || '银行退票回退'
+  } else {
+    await ElMessageBox.confirm(`确认模拟网关流水 ${row.gatewayTxnNo} 异步到账成功？`, '模拟异步到账', {
+      type: 'success',
+    })
+  }
+  await manualGatewayCallback({ gatewayTxnNo: row.gatewayTxnNo, status, failReason })
+  ElMessage.success(status === 'SUCCESS' ? '已推进为成功到账' : '已执行退票回退')
+  await loadGateway()
 }
 
 /* ---------- 确认动作 ---------- */
@@ -127,17 +275,7 @@ async function onConfirmArrival(row: SettlementBill) {
 }
 
 async function onTransfer(row: SettlementBill) {
-  const payerTip = row.channelAccountNo
-    ? `自产品专户 ${row.channelBankName || ''}（尾号 ${row.channelAccountNo.slice(-4)}）`
-    : '（产品未配置专户，划款后需人工匹配流水）'
-  await ElMessageBox.confirm(
-    `确认${payerTip}向 ${row.bankName || '客户账户'}（尾号 ${row.bankAccountNo?.slice(-4) || '****'}）划款 ¥${fmtMoney(row.amount)}？划款后银行流水将自动匹配确认到账。`,
-    '执行划款',
-    { type: 'warning' },
-  )
-  await executeTransfer(row.id)
-  ElMessage.success('划款已执行，银行流水自动匹配中；未自动匹配的可在「银行流水」页签人工匹配')
-  await load()
+  await openBillGatewayDialog(row, 'transfer')
 }
 
 async function onPayoutArrival(row: SettlementBill) {
@@ -395,6 +533,9 @@ onMounted(load)
         <button class="type-tab flow" :class="{ active: activeTab === TAB.RECONCILE }" @click="switchTab(TAB.RECONCILE)">
           三方对账单
         </button>
+        <button class="type-tab gateway" :class="{ active: activeTab === TAB.GATEWAY }" @click="switchTab(TAB.GATEWAY)">
+          资金网关
+        </button>
       </div>
       <div v-if="activeTab === TAB.PURCHASE || activeTab === TAB.REDEEM" class="filter-row">
         <el-input
@@ -459,10 +600,140 @@ onMounted(load)
           重跑日终勾兑
         </el-button>
       </div>
+      <div v-else-if="activeTab === TAB.GATEWAY" class="filter-row">
+        <el-input
+          v-model="gwQuery.keyword"
+          placeholder="网关流水号 / 单据或账户 / 外部流水号"
+          clearable
+          style="width: 250px"
+          @keyup.enter="loadGateway"
+        />
+        <el-select v-model="gwQuery.bizType" placeholder="业务类型" clearable style="width: 120px">
+          <el-option v-for="(label, k) in GW_BIZ_LABELS" :key="k" :label="label" :value="k" />
+        </el-select>
+        <el-select v-model="gwQuery.status" placeholder="状态" clearable style="width: 110px">
+          <el-option v-for="(label, k) in GW_STATUS_LABELS" :key="k" :label="label" :value="k" />
+        </el-select>
+        <el-button type="primary" @click="loadGateway">查询</el-button>
+        <el-button v-if="userStore.hasPerm('settle:confirm')" type="warning" plain @click="onPollGateway">
+          主动查证在途
+        </el-button>
+      </div>
+    </div>
+
+    <!-- 资金网关（多银行通道路由与二阶段流水）页签 -->
+    <div v-if="activeTab === TAB.GATEWAY" class="table card">
+      <div style="font-size: 13px; font-weight: 600; margin-bottom: 8px; color: var(--text-1)">
+        多银行资金网关通道（同步 / 异步二阶段 / 流水核销）
+      </div>
+      <el-table :data="channels" size="small" border style="margin-bottom: 16px">
+        <el-table-column prop="channelCode" label="通道编码" width="130" />
+        <el-table-column prop="channelName" label="通道名称" min-width="190" />
+        <el-table-column prop="providerType" label="协议适配器" width="118" />
+        <el-table-column label="模式" width="108" align="center">
+          <template #default="{ row }">
+            <el-tag :type="(row as BankGatewayChannelRow).asyncMode === 1 ? 'warning' : 'success'" size="small">
+              {{ (row as BankGatewayChannelRow).asyncMode === 1 ? '异步二阶段' : '同步即时' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="signType" label="签名" width="110" />
+        <el-table-column label="外部端点" min-width="180" show-overflow-tooltip>
+          <template #default="{ row }">
+            {{ (row as BankGatewayChannelRow).endpointUrl || '（本地适配/环境变量）' }}
+          </template>
+        </el-table-column>
+        <el-table-column label="状态" width="80" align="center">
+          <template #default="{ row }">
+            <el-tag :type="(row as BankGatewayChannelRow).enabled === 1 ? 'success' : 'info'" size="small">
+              {{ (row as BankGatewayChannelRow).enabled === 1 ? '启用' : '停用' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="140" align="center">
+          <template #default="{ row }">
+            <el-button
+              v-if="userStore.hasPerm('settle:confirm')"
+              link
+              type="primary"
+              size="small"
+              @click="onToggleChannelEnabled(row as BankGatewayChannelRow)"
+            >
+              {{ (row as BankGatewayChannelRow).enabled === 1 ? '停用' : '启用' }}
+            </el-button>
+            <el-button
+              v-if="userStore.hasPerm('settle:confirm') && (row as BankGatewayChannelRow).providerType === 'HTTP_REST'"
+              link
+              type="warning"
+              size="small"
+              @click="onEditChannelEndpoint(row as BankGatewayChannelRow)"
+            >
+              配端点
+            </el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <div style="font-size: 13px; font-weight: 600; margin-bottom: 8px; color: var(--text-1)">
+        资金网关交易流水台账
+      </div>
+      <el-table v-loading="gwLoading" :data="gwTxns" stripe>
+        <el-table-column prop="gatewayTxnNo" label="网关流水号" width="160" />
+        <el-table-column label="业务类型" width="94">
+          <template #default="{ row }">
+            {{ GW_BIZ_LABELS[(row as BankGatewayTxnRow).bizType] || (row as BankGatewayTxnRow).bizType }}
+          </template>
+        </el-table-column>
+        <el-table-column prop="refNo" label="关联单据/账户" width="150" show-overflow-tooltip />
+        <el-table-column prop="customerName" label="客户" width="110" show-overflow-tooltip />
+        <el-table-column prop="channelCode" label="通道" width="115" />
+        <el-table-column label="金额（元）" width="112" align="right">
+          <template #default="{ row }">
+            <span class="num">{{ fmtMoney((row as BankGatewayTxnRow).amount) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="状态" width="90" align="center">
+          <template #default="{ row }">
+            <el-tag :type="(GW_STATUS_TAG[(row as BankGatewayTxnRow).status] || 'info') as any" size="small">
+              {{ GW_STATUS_LABELS[(row as BankGatewayTxnRow).status] || (row as BankGatewayTxnRow).status }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="failReason" label="退票 / 失败原因" min-width="150" show-overflow-tooltip />
+        <el-table-column prop="submittedTime" label="受理时间" width="160" />
+        <el-table-column label="操作" width="165" fixed="right">
+          <template #default="{ row }">
+            <template
+              v-if="
+                userStore.hasPerm('settle:confirm') &&
+                  (row as BankGatewayTxnRow).status === 'PROCESSING' &&
+                  ['mock-async', 'offline-flow'].includes((row as BankGatewayTxnRow).channelCode)
+              "
+            >
+              <el-button link type="success" size="small" @click="onManualCallback(row as BankGatewayTxnRow, 'SUCCESS')">
+                模拟到账
+              </el-button>
+              <el-button link type="danger" size="small" @click="onManualCallback(row as BankGatewayTxnRow, 'BOUNCED')">
+                模拟退票
+              </el-button>
+            </template>
+            <span v-else>—</span>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <el-pagination
+        v-model:current-page="gwQuery.pageNo"
+        v-model:page-size="gwQuery.pageSize"
+        :total="gwTotal"
+        layout="total, prev, pager, next, sizes"
+        style="margin-top: 14px; justify-content: flex-end"
+        @change="loadGateway"
+      />
     </div>
 
     <!-- 三方对账单页签 -->
-    <div v-if="activeTab === TAB.RECONCILE" class="table card">
+    <div v-else-if="activeTab === TAB.RECONCILE" class="table card">
       <el-table v-loading="reconcileLoading" :data="reconcileRows" stripe>
         <el-table-column prop="statementDate" label="对账日" width="108" />
         <el-table-column prop="batchNo" label="批次号" width="145" />
@@ -610,11 +881,14 @@ onMounted(load)
             <span class="num">{{ fmtMoney((row as SettlementBill).amount) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="94">
+        <el-table-column label="状态" width="128">
           <template #default="{ row }">
             <span class="status-pill" :class="BILL_STATUS_CLASS[(row as SettlementBill).status]">
-              <span class="dot" />{{ BILL_STATUS_LABELS[(row as SettlementBill).status] }}
+              <span class="dot" />{{ BILL_STATUS_LABELS[(row as SettlementBill).status] || (row as SettlementBill).status }}
             </span>
+            <el-tooltip v-if="(row as SettlementBill).failReason" :content="(row as SettlementBill).failReason" placement="top">
+              <el-tag type="danger" size="small" style="margin-left: 4px">退票</el-tag>
+            </el-tooltip>
           </template>
         </el-table-column>
         <el-table-column label="收付账户" min-width="135" show-overflow-tooltip>
@@ -648,16 +922,27 @@ onMounted(load)
           </template>
         </el-table-column>
         <el-table-column prop="confirmTime" label="确认时间" width="150" />
-        <el-table-column label="操作" width="104">
+        <el-table-column label="操作" width="165">
           <template #default="{ row }">
             <template v-if="activeTab === TAB.PURCHASE">
               <el-button
-                v-if="userStore.hasPerm('settle:confirm') && (row as SettlementBill).status === 'PENDING'"
+                v-if="
+                  userStore.hasPerm('settle:confirm') &&
+                    ['PENDING', 'PROCESSING'].includes((row as SettlementBill).status)
+                "
                 link
                 type="primary"
                 @click="onConfirmArrival(row as SettlementBill)"
               >
                 确认到账
+              </el-button>
+              <el-button
+                v-if="userStore.hasPerm('settle:confirm') && (row as SettlementBill).status === 'PENDING'"
+                link
+                type="warning"
+                @click="openBillGatewayDialog(row as SettlementBill, 'withhold')"
+              >
+                网关代扣
               </el-button>
             </template>
             <template v-else>
@@ -670,7 +955,10 @@ onMounted(load)
                 执行划款
               </el-button>
               <el-button
-                v-if="userStore.hasPerm('settle:confirm') && (row as SettlementBill).status === 'TRANSFERRED'"
+                v-if="
+                  userStore.hasPerm('settle:confirm') &&
+                    ['TRANSFERRED', 'PROCESSING'].includes((row as SettlementBill).status)
+                "
                 link
                 type="success"
                 @click="onPayoutArrival(row as SettlementBill)"
@@ -797,6 +1085,37 @@ onMounted(load)
         <el-button type="primary" :loading="reconcileSaving" @click="onImportReconcile">导入并自动勾兑</el-button>
       </template>
     </el-dialog>
+
+    <!-- 选择资金网关通道发起划款 / 代扣 -->
+    <el-dialog
+      v-model="billGatewayVisible"
+      :title="`${billGatewayMode === 'transfer' ? '选择网关通道执行返款划款' : '选择网关通道发起银行代扣'} · ${billGatewayTarget?.billNo || ''}`"
+      width="480px"
+    >
+      <div class="match-txn-info">
+        客户 {{ billGatewayTarget?.customerName }} · 金额 ¥{{ fmtMoney(billGatewayTarget?.amount) }} · 收付行
+        {{ billGatewayTarget?.bankName || '—' }}（尾号 {{ billGatewayTarget?.bankAccountNo?.slice(-4) || '****' }}）
+      </div>
+      <el-form label-width="96px">
+        <el-form-item label="网关通道">
+          <el-select v-model="billGatewayChannelCode" style="width: 100%">
+            <el-option
+              v-for="ch in channels.filter((c) => c.enabled === 1)"
+              :key="ch.channelCode"
+              :label="`${ch.channelName}（${ch.asyncMode === 1 ? '异步PROCESSING' : '同步即时'}）`"
+              :value="ch.channelCode"
+            />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <div class="flow-tip">
+        异步通道受理后单据进入「受理中 PROCESSING」，待外部银行签名 Webhook、主动查证或导入银行流水/CSV 对账单后完成或退票回退 PENDING。
+      </div>
+      <template #footer>
+        <el-button @click="billGatewayVisible = false">取消</el-button>
+        <el-button type="primary" :loading="billGatewaySaving" @click="submitBillGatewayAction">确认提交</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -883,6 +1202,11 @@ onMounted(load)
 .type-tab.flow.active {
   background: var(--down);
   border-color: var(--down);
+}
+
+.type-tab.gateway.active {
+  background: #0f766e;
+  border-color: #0f766e;
 }
 
 .flow-tip {

@@ -1,8 +1,13 @@
 package com.sam.invest.customer.service;
 
 import com.sam.invest.common.pojo.PageResult;
+import com.sam.invest.customer.controller.vo.BankCardVerifyReqVO;
+import com.sam.invest.customer.controller.vo.BankCardVerifyRespVO;
+import com.sam.invest.customer.controller.vo.FundAccountAdjustReqVO;
 import com.sam.invest.customer.dal.dataobject.CustomerFundAccountDO;
 import com.sam.invest.customer.dal.dataobject.CustomerFundTxnDO;
+
+import java.util.Map;
 
 /**
  * 客户资金账户实时联动与流水服务。
@@ -28,8 +33,22 @@ public interface CustomerFundAccountService {
     /** 人工充值入账 */
     void recharge(Long accountId, Long amountFen, String remark);
 
+    /** 经多银行资金网关发起充值（支持同步入账或异步 PROCESSING 待核销） */
+    Map<String, Object> rechargeWithGateway(FundAccountAdjustReqVO reqVO);
+
     /** 人工提现出金 */
     void withdraw(Long accountId, Long amountFen, String remark);
+
+    /** 经多银行资金网关发起提现（支持同步出金或异步 PROCESSING 在途冻结+退票解冻） */
+    Map<String, Object> withdrawWithGateway(FundAccountAdjustReqVO reqVO);
+
+    /** 银行卡四要素实名认证 */
+    BankCardVerifyRespVO verifyFourFactor(BankCardVerifyReqVO reqVO);
+
+    /** 异步资金网关回调/对账终态落账：客户充值入账或异步提现确认扣划/退票解冻 */
+    void settleAsyncCapitalOrder(String bizType, Long fundAccountId, Long amountFen,
+                                 String gatewayTxnNo, String channelCode,
+                                 boolean success, String failReason);
 
     /** 分页查询资金流水 */
     PageResult<CustomerFundTxnDO> getFundTxnPage(Long customerId, Long accountId, int pageNo, int pageSize);

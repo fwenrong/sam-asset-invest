@@ -147,8 +147,8 @@ public class BankTransactionServiceImpl implements BankTransactionService {
         if (bill.getBizType() == null || bill.getBizType() != BIZ_REDEEM_BILL) {
             throw new ServiceException(400, "仅返款单可进行流水匹配");
         }
-        if (!"TRANSFERRED".equals(bill.getStatus())) {
-            throw new ServiceException(400, "返款单须为「已划出」状态才可确认到账");
+        if (!"TRANSFERRED".equals(bill.getStatus()) && !"PROCESSING".equals(bill.getStatus())) {
+            throw new ServiceException(400, "返款单须为「已划出」或「网关受理中」状态才可确认到账");
         }
         if (!Objects.equals(txn.getAmount(), bill.getAmount())) {
             throw ErrorCodeConstants.FLOW_BILL_MISMATCH.exception();
@@ -159,7 +159,7 @@ public class BankTransactionServiceImpl implements BankTransactionService {
                 txn.getTxnNo(), bill.getBillNo(), getUsernameOrSystem());
     }
 
-    /** 出金流水自动匹配：金额 + 本方账户（产品专户）一致的最早已划出返款单，命中即确认到账 */
+    /** 出金流水自动匹配：金额 + 本方账户（产品专户）一致的最早待到账返款单，命中即确认到账 */
     private Optional<Long> autoMatch(BankTransactionDO txn) {
         if (txn.getDirection() == null || txn.getDirection() != DIRECTION_OUTFLOW
                 || !StringUtils.hasText(txn.getAccountNo())) {
@@ -168,7 +168,7 @@ public class BankTransactionServiceImpl implements BankTransactionService {
         }
         SettlementBillDO bill = billMapper.selectOne(new LambdaQueryWrapper<SettlementBillDO>()
                 .eq(SettlementBillDO::getBizType, BIZ_REDEEM_BILL)
-                .eq(SettlementBillDO::getStatus, "TRANSFERRED")
+                .in(SettlementBillDO::getStatus, "TRANSFERRED", "PROCESSING")
                 .eq(SettlementBillDO::getAmount, txn.getAmount())
                 .eq(SettlementBillDO::getChannelAccountNo, txn.getAccountNo())
                 .orderByAsc(SettlementBillDO::getId)

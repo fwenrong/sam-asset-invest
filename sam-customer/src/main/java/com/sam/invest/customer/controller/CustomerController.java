@@ -4,6 +4,8 @@ import cn.dev33.satoken.annotation.SaCheckPermission;
 import com.sam.invest.common.operlog.OperLog;
 import com.sam.invest.common.pojo.CommonResult;
 import com.sam.invest.common.pojo.PageResult;
+import com.sam.invest.customer.controller.vo.BankCardVerifyReqVO;
+import com.sam.invest.customer.controller.vo.BankCardVerifyRespVO;
 import com.sam.invest.customer.controller.vo.CustomerPageReqVO;
 import com.sam.invest.customer.controller.vo.CustomerRespVO;
 import com.sam.invest.customer.controller.vo.CustomerSaveReqVO;
@@ -26,6 +28,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Map;
 
 @Tag(name = "客户管理")
 @RestController
@@ -93,22 +96,28 @@ public class CustomerController {
         return CommonResult.success();
     }
 
-    @Operation(summary = "资金账户充值入账")
+    @Operation(summary = "资金账户充值入账（支持指定网关通道）")
     @SaCheckPermission("customer:save")
     @OperLog(module = "客户管理", operation = "资金账户充值")
     @PostMapping("/fund-account/recharge")
-    public CommonResult<Void> recharge(@Valid @RequestBody FundAccountAdjustReqVO reqVO) {
-        fundAccountService.recharge(reqVO.getAccountId(), reqVO.getAmount(), reqVO.getRemark());
-        return CommonResult.success();
+    public CommonResult<Map<String, Object>> recharge(@Valid @RequestBody FundAccountAdjustReqVO reqVO) {
+        return CommonResult.success(fundAccountService.rechargeWithGateway(reqVO));
     }
 
-    @Operation(summary = "资金账户提现出金")
+    @Operation(summary = "资金账户提现出金（支持指定网关通道与异步冻结）")
     @SaCheckPermission("customer:save")
     @OperLog(module = "客户管理", operation = "资金账户提现")
     @PostMapping("/fund-account/withdraw")
-    public CommonResult<Void> withdraw(@Valid @RequestBody FundAccountAdjustReqVO reqVO) {
-        fundAccountService.withdraw(reqVO.getAccountId(), reqVO.getAmount(), reqVO.getRemark());
-        return CommonResult.success();
+    public CommonResult<Map<String, Object>> withdraw(@Valid @RequestBody FundAccountAdjustReqVO reqVO) {
+        return CommonResult.success(fundAccountService.withdrawWithGateway(reqVO));
+    }
+
+    @Operation(summary = "银行卡四要素实名认证")
+    @SaCheckPermission("customer:save")
+    @OperLog(module = "客户管理", operation = "银行卡四要素认证")
+    @PostMapping("/bank-card/verify")
+    public CommonResult<BankCardVerifyRespVO> verifyBankCard(@Valid @RequestBody BankCardVerifyReqVO reqVO) {
+        return CommonResult.success(fundAccountService.verifyFourFactor(reqVO));
     }
 
     @Operation(summary = "客户资金流水明细分页")

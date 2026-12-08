@@ -228,6 +228,10 @@ public class CustomerServiceImpl implements CustomerService {
         vo.setFrozenBalance(frz);
         vo.setAvailableBalance(bal - frz);
         vo.setStatus(account.getStatus());
+        vo.setVerifyStatus(account.getVerifyStatus() == null ? 0 : account.getVerifyStatus());
+        vo.setVerifyMobile(account.getVerifyMobile());
+        vo.setVerifyChannel(account.getVerifyChannel());
+        vo.setVerifyTime(account.getVerifyTime());
         return vo;
     }
 }

@@ -15,6 +15,11 @@ export interface FundAccount {
   /** 可用余额（分） */
   availableBalance?: string
   status: number
+  /** 四要素认证状态：0-未认证 1-已认证 2-认证失败 */
+  verifyStatus?: number
+  verifyMobile?: string
+  verifyChannel?: string
+  verifyTime?: string
 }
 
 export interface FundTxnRow {
@@ -106,12 +111,71 @@ export function updateCustomerStatus(id: string, status: number) {
   return request.put('/customer/status', { id, status })
 }
 
-export function rechargeFundAccount(data: { accountId: string; amount: number; remark?: string }) {
-  return request.post('/customer/fund-account/recharge', data)
+export function rechargeFundAccount(data: {
+  accountId: string
+  amount: number
+  remark?: string
+  channelCode?: string
+  clientReqId?: string
+}) {
+  return request.post('/customer/fund-account/recharge', data) as Promise<{
+    status: string
+    channelCode: string
+    gatewayTxnNo?: string
+    providerTxnNo?: string
+    message?: string
+  }>
 }
 
-export function withdrawFundAccount(data: { accountId: string; amount: number; remark?: string }) {
-  return request.post('/customer/fund-account/withdraw', data)
+export function withdrawFundAccount(data: {
+  accountId: string
+  amount: number
+  remark?: string
+  channelCode?: string
+  clientReqId?: string
+}) {
+  return request.post('/customer/fund-account/withdraw', data) as Promise<{
+    status: string
+    channelCode: string
+    gatewayTxnNo?: string
+    providerTxnNo?: string
+    message?: string
+  }>
+}
+
+export interface BankCardVerifyResp {
+  accountId: string
+  passed: boolean
+  verifyStatus: number
+  verifyNo: string
+  channelCode: string
+  traceNo?: string
+  failReason?: string
+  verifyMobile?: string
+  verifyTime?: string
+}
+
+export function verifyBankCardFourFactor(data: {
+  accountId: string
+  channelCode?: string
+  mobile?: string
+  idNo?: string
+  bankAccountNo?: string
+  accountName?: string
+}) {
+  return request.post('/customer/bank-card/verify', data) as Promise<BankCardVerifyResp>
+}
+
+export function listCustomerGatewayChannels() {
+  return request.get('/settlement/gateway/customer-channels') as Promise<Array<{
+    id: string
+    channelCode: string
+    channelName: string
+    providerType: string
+    asyncMode: number
+    enabled: number
+    supportBiz: string
+  }>>
 }
 
 export function getFundTxnPage(params: {

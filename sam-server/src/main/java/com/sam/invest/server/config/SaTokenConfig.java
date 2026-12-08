@@ -21,6 +21,7 @@ public class SaTokenConfig implements WebMvcConfigurer {
                         "/auth/login",
                         "/auth/captcha",
                         "/auth/mfa/verify",
+                        "/settlement/gateway/callback/**",
                         "/actuator/**",
                         "/v3/api-docs/**",
                         "/swagger-ui/**",

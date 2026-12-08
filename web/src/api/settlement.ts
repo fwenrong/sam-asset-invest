@@ -19,10 +19,14 @@ export interface SettlementBill {
   channelAccountNo?: string
   /** 产品侧账户户名 */
   channelAccountName?: string
-  status: string // PENDING/ARRIVED/TRANSFERRED/COMPLETED/CANCELLED
+  status: string // PENDING/PROCESSING/ARRIVED/TRANSFERRED/COMPLETED/CANCELLED
   channelName?: string
+  channelCode?: string
   channelTxnNo?: string
+  asyncFlag?: number
   confirmTime?: string
+  failReason?: string
+  bounceTime?: string
   remark?: string
   createTime: string
 }
@@ -100,8 +104,97 @@ export function confirmArrival(billId: string) {
   return request.post('/settlement/purchase/confirm-arrival', null, { params: { billId } })
 }
 
-export function executeTransfer(billId: string) {
-  return request.post('/settlement/redeem/transfer', null, { params: { billId } })
+export function executeTransfer(billId: string, channelCode?: string) {
+  return request.post('/settlement/redeem/transfer', null, { params: { billId, channelCode } })
+}
+
+export function executeWithhold(billId: string, channelCode?: string) {
+  return request.post(`/settlement/gateway/bill/withhold/${billId}`, null, { params: { channelCode } })
+}
+
+/* ---------- 多银行资金网关 ---------- */
+export interface BankGatewayChannelRow {
+  id: string
+  channelCode: string
+  channelName: string
+  providerType: string
+  bankCode?: string
+  supportBiz: string
+  asyncMode: number
+  endpointUrl?: string
+  merchantId?: string
+  signType: string
+  priority: number
+  enabled: number
+  remark?: string
+}
+
+export interface BankGatewayTxnRow {
+  id: string
+  gatewayTxnNo: string
+  bizType: string
+  refId?: string
+  refNo?: string
+  customerId: string
+  customerName?: string
+  channelCode: string
+  providerTxnNo?: string
+  amount: string
+  bankName?: string
+  bankAccountNo?: string
+  ourAccountNo?: string
+  status: 'PROCESSING' | 'SUCCESS' | 'BOUNCED' | 'FAILED'
+  failReason?: string
+  notifyCount: number
+  submittedTime: string
+  settledTime?: string
+  remark?: string
+}
+
+export function listGatewayChannels() {
+  return request.get('/settlement/gateway/channels') as Promise<BankGatewayChannelRow[]>
+}
+
+export function updateGatewayChannel(data: {
+  channelCode: string
+  enabled?: number
+  asyncMode?: number
+  priority?: number
+  endpointUrl?: string
+  merchantId?: string
+  remark?: string
+}) {
+  return request.put('/settlement/gateway/channels', data) as Promise<BankGatewayChannelRow>
+}
+
+export function getGatewayTxnPage(params: {
+  pageNo: number
+  pageSize: number
+  bizType?: string
+  status?: string
+  channelCode?: string
+  keyword?: string
+}) {
+  return request.get('/settlement/gateway/txns', { params }) as Promise<{ total: number; list: BankGatewayTxnRow[] }>
+}
+
+export function pollGatewayProcessing(channelCode?: string) {
+  return request.post('/settlement/gateway/poll', null, { params: { channelCode } }) as Promise<{
+    polled: number
+    settledSuccess: number
+    settledBounced: number
+    stillProcessing: number
+    failed: number
+  }>
+}
+
+export function manualGatewayCallback(data: { gatewayTxnNo: string; status: 'SUCCESS' | 'BOUNCED'; failReason?: string }) {
+  return request.post('/settlement/gateway/manual-callback', data) as Promise<{
+    gatewayTxnNo: string
+    status: string
+    bizType: string
+    refNo?: string
+  }>
 }
 
 export function confirmPayoutArrival(billId: string) {

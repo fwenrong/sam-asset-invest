@@ -21,11 +21,23 @@ public interface SettlementService {
     /** 缴款到账确认：缴款单 PENDING → ARRIVED，联动申购订单 SUBMIT → PAID */
     void confirmArrival(Long billId);
 
-    /** 返款执行划款：返款单 PENDING → TRANSFERRED */
+    /** 返款执行划款（默认路由通道） */
     void executeTransfer(Long billId);
 
-    /** 返款到账确认：返款单 TRANSFERRED → COMPLETED，联动赎回订单 CONFIRMED → COMPLETED */
+    /** 返款执行划款（指定资金网关通道：支持同步即时与异步 PROCESSING） */
+    void executeTransfer(Long billId, String channelCode);
+
+    /** 申购缴款发起银行代扣（支持同步即时与异步 PROCESSING） */
+    void executeWithhold(Long billId, String channelCode);
+
+    /** 返款到账确认：返款单 TRANSFERRED/PROCESSING → COMPLETED，联动赎回订单 CONFIRMED → COMPLETED */
     void confirmPayoutArrival(Long billId);
+
+    /** 资金网关异步回调/查证成功终态推进 */
+    void completeBillFromGateway(Long billId, String providerTxnNo, String source);
+
+    /** 资金网关异步退票/失败回退：PROCESSING/TRANSFERRED → PENDING，保留退票原因供重试 */
+    void bounceBillFromGateway(Long billId, String failReason);
 
     /** 供 TA/分红模块调用：为已确认订单生成返款单（幂等） */
     SettlementBillDO createRedeemBill(Long orderId, Long dividendDetailId);

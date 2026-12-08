@@ -1,6 +1,7 @@
 package com.sam.invest.holding.service;
 
 import com.sam.invest.common.pojo.PageResult;
+import com.sam.invest.holding.controller.vo.HoldingPageReqVO;
 import com.sam.invest.holding.controller.vo.HoldingRespVO;
 import com.sam.invest.product.dal.dataobject.ProductDO;
 import com.sam.invest.trade.service.port.TradeHoldingPort;
@@ -57,6 +58,9 @@ public interface HoldingService {
 
     /** 持仓分页（市值/浮盈按产品最新净值实时计算，红涨绿跌） */
     PageResult<HoldingRespVO> getHoldingPage(Long customerId, Long productId, int pageNo, int pageSize);
+
+    /** 多条件持仓分页（支持客户/代码/产品名称及总份额、浮动盈亏、盈亏比例区间过滤） */
+    PageResult<HoldingRespVO> getHoldingPage(HoldingPageReqVO reqVO);
 
     /** 客户全部持仓（客户详情抽屉用） */
     List<HoldingRespVO> getHoldingsByCustomer(Long customerId);

@@ -5,23 +5,69 @@ import { ArrowDown, ArrowUp } from '@element-plus/icons-vue'
 import { getHoldingPage, type HoldingRow } from '@/api/holding'
 import { submitMethodChange } from '@/api/dividend'
 import { useUserStore } from '@/stores/user'
-import { fenToYuan } from '@/utils/money'
+import { fenToYuan, yuanToFen } from '@/utils/money'
 
 const userStore = useUserStore()
 const loading = ref(false)
 const rows = ref<HoldingRow[]>([])
 const total = ref(0)
-const query = reactive({ pageNo: 1, pageSize: 10, customerId: undefined as string | undefined })
+const query = reactive({
+  pageNo: 1,
+  pageSize: 10,
+  customerId: undefined as string | undefined,
+  customerKeyword: '',
+  productCode: '',
+  productName: '',
+  minShares: undefined as number | undefined,
+  maxShares: undefined as number | undefined,
+  minProfitYuan: undefined as number | undefined,
+  maxProfitYuan: undefined as number | undefined,
+  minProfitRate: undefined as number | undefined,
+  maxProfitRate: undefined as number | undefined,
+})
 
 async function load() {
   loading.value = true
   try {
-    const data = await getHoldingPage({ ...query })
+    const data = await getHoldingPage({
+      pageNo: query.pageNo,
+      pageSize: query.pageSize,
+      customerId: query.customerId,
+      customerKeyword: query.customerKeyword.trim() || undefined,
+      productCode: query.productCode.trim() || undefined,
+      productName: query.productName.trim() || undefined,
+      minShares: query.minShares,
+      maxShares: query.maxShares,
+      minProfit: query.minProfitYuan !== undefined ? yuanToFen(query.minProfitYuan) : undefined,
+      maxProfit: query.maxProfitYuan !== undefined ? yuanToFen(query.maxProfitYuan) : undefined,
+      minProfitRate: query.minProfitRate,
+      maxProfitRate: query.maxProfitRate,
+    })
     rows.value = data.list
     total.value = Number(data.total)
   } finally {
     loading.value = false
   }
+}
+
+function onSearch() {
+  query.pageNo = 1
+  load()
+}
+
+function onReset() {
+  query.pageNo = 1
+  query.customerId = undefined
+  query.customerKeyword = ''
+  query.productCode = ''
+  query.productName = ''
+  query.minShares = undefined
+  query.maxShares = undefined
+  query.minProfitYuan = undefined
+  query.maxProfitYuan = undefined
+  query.minProfitRate = undefined
+  query.maxProfitRate = undefined
+  load()
 }
 
 function fmt(v?: string | number, digits = 2): string {
@@ -59,6 +105,52 @@ async function onToggleDividendMethod(row: HoldingRow) {
 <template>
   <div>
     <div class="tip-bar">盈亏遵循国内惯例：红涨绿跌，并以 +/− 符号与百分比双重表达</div>
+
+    <div class="card filter-card">
+      <div class="filter-row">
+        <el-input
+          v-model="query.customerKeyword"
+          placeholder="客户姓名 / 客户号"
+          clearable
+          style="width: 170px"
+          @keyup.enter="onSearch"
+        />
+        <el-input
+          v-model="query.productCode"
+          placeholder="产品代码（如 910001）"
+          clearable
+          style="width: 160px"
+          @keyup.enter="onSearch"
+        />
+        <el-input
+          v-model="query.productName"
+          placeholder="产品名称"
+          clearable
+          style="width: 180px"
+          @keyup.enter="onSearch"
+        />
+        <div class="range-group">
+          <span class="range-label">总份额</span>
+          <el-input-number v-model="query.minShares" :controls="false" :precision="2" placeholder="最小份额" style="width: 105px" />
+          <span class="range-sep">~</span>
+          <el-input-number v-model="query.maxShares" :controls="false" :precision="2" placeholder="最大份额" style="width: 105px" />
+        </div>
+        <div class="range-group">
+          <span class="range-label">浮动盈亏(元)</span>
+          <el-input-number v-model="query.minProfitYuan" :controls="false" :precision="2" placeholder="下限(元)" style="width: 105px" />
+          <span class="range-sep">~</span>
+          <el-input-number v-model="query.maxProfitYuan" :controls="false" :precision="2" placeholder="上限(元)" style="width: 105px" />
+        </div>
+        <div class="range-group">
+          <span class="range-label">盈亏比例(%)</span>
+          <el-input-number v-model="query.minProfitRate" :controls="false" :precision="2" placeholder="下限%" style="width: 90px" />
+          <span class="range-sep">~</span>
+          <el-input-number v-model="query.maxProfitRate" :controls="false" :precision="2" placeholder="上限%" style="width: 90px" />
+        </div>
+        <el-button type="primary" @click="onSearch">查询</el-button>
+        <el-button @click="onReset">重置</el-button>
+      </div>
+    </div>
 
     <div class="table card">
       <el-table v-loading="loading" :data="rows" stripe>
@@ -137,7 +229,7 @@ async function onToggleDividendMethod(row: HoldingRow) {
         v-model:current-page="query.pageNo"
         v-model:page-size="query.pageSize"
         :total="total"
-        layout="total, prev, pager, next"
+        layout="total, prev, pager, next, sizes"
         style="margin-top: 14px; justify-content: flex-end"
         @change="load"
       />
@@ -149,12 +241,41 @@ async function onToggleDividendMethod(row: HoldingRow) {
 @import '@/styles/list-page.css';
 
 .tip-bar {
-  margin-bottom: 16px;
+  margin-bottom: 12px;
   padding: 8px 14px;
   border-radius: 8px;
   background: var(--surface-2);
   border: 1px solid var(--border);
   color: var(--text-2);
   font-size: 11.5px;
+}
+
+.filter-card {
+  padding: 12px 16px;
+  margin-bottom: 14px;
+}
+
+.filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.range-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.range-label {
+  font-size: 12px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.range-sep {
+  color: var(--text-3);
+  font-size: 12px;
 }
 </style>

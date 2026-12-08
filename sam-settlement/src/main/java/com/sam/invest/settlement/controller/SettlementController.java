@@ -62,12 +62,14 @@ public class SettlementController {
         return CommonResult.success();
     }
 
-    @Operation(summary = "返款执行划款")
+    @Operation(summary = "返款执行划款（支持可选网关通道参数）")
     @SaCheckPermission("settle:confirm")
     @OperLog(module = "资金清算", operation = "返款执行划款")
     @PostMapping("/redeem/transfer")
-    public CommonResult<Void> executeTransfer(@RequestParam("billId") Long billId) {
-        settlementService.executeTransfer(billId);
+    public CommonResult<Void> executeTransfer(
+            @RequestParam("billId") Long billId,
+            @RequestParam(value = "channelCode", required = false) String channelCode) {
+        settlementService.executeTransfer(billId, channelCode);
         return CommonResult.success();
     }
 

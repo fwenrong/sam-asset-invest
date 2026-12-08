@@ -35,4 +35,16 @@ public class CustomerFundAccountDO extends BaseDO {
 
     /** 状态：0-正常 1-冻结 */
     private Integer status;
+
+    /** 银行卡四要素认证状态：0-未认证 1-已认证 2-认证失败 */
+    private Integer verifyStatus;
+
+    /** 银行预留手机号 */
+    private String verifyMobile;
+
+    /** 最近认证通道编码 */
+    private String verifyChannel;
+
+    /** 最近认证时间 */
+    private java.time.LocalDateTime verifyTime;
 }

@@ -51,5 +51,9 @@ public class CustomerRespVO {
         /** 可用余额（分） */
         private Long availableBalance;
         private Integer status;
+        private Integer verifyStatus;
+        private String verifyMobile;
+        private String verifyChannel;
+        private LocalDateTime verifyTime;
     }
 }

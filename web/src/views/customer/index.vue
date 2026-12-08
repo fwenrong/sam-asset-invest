@@ -8,9 +8,11 @@ import {
   getCustomerDetail,
   getCustomerPage,
   getFundTxnPage,
+  listCustomerGatewayChannels,
   rechargeFundAccount,
   updateCustomer,
   updateCustomerStatus,
+  verifyBankCardFourFactor,
   withdrawFundAccount,
   type CustomerRow,
   type CustomerSave,
@@ -103,6 +105,118 @@ const FUND_BIZ_LABELS: Record<string, string> = {
   DIVIDEND_INFLOW: '分红入账',
   RECHARGE: '充值入账',
   WITHDRAW: '提现出金',
+  WITHDRAW_FREEZE: '提现冻结',
+  WITHDRAW_UNFREEZE: '退票解冻',
+}
+
+const gatewayChannels = ref<Array<{ channelCode: string; channelName: string; asyncMode: number; enabled: number; supportBiz: string }>>([])
+async function ensureGatewayChannels() {
+  if (gatewayChannels.value.length) return
+  try {
+    gatewayChannels.value = (await listCustomerGatewayChannels()).filter((c) => c.enabled === 1)
+  } catch {
+    gatewayChannels.value = []
+  }
+}
+
+/* ---------- 资金账户网关充提 & 四要素实名认证 ---------- */
+const fundAdjustVisible = ref(false)
+const fundAdjustSaving = ref(false)
+const fundAdjustMode = ref<'recharge' | 'withdraw'>('recharge')
+const fundAdjustAccount = ref<FundAccount | null>(null)
+const fundAdjustForm = reactive({
+  amountYuan: 10000 as number | undefined,
+  channelCode: 'mock',
+  remark: '',
+})
+
+async function onFundAdjust(acc: FundAccount, mode: 'recharge' | 'withdraw') {
+  await ensureGatewayChannels()
+  fundAdjustMode.value = mode
+  fundAdjustAccount.value = acc
+  fundAdjustForm.amountYuan = mode === 'recharge' ? 10000 : 1000
+  fundAdjustForm.channelCode = 'mock'
+  fundAdjustForm.remark = ''
+  fundAdjustVisible.value = true
+}
+
+async function submitFundAdjust() {
+  if (!fundAdjustAccount.value || !fundAdjustForm.amountYuan || fundAdjustForm.amountYuan <= 0) {
+    ElMessage.warning('请输入大于 0 的有效金额')
+    return
+  }
+  fundAdjustSaving.value = true
+  try {
+    const payload = {
+      accountId: fundAdjustAccount.value.id,
+      amount: yuanToFen(fundAdjustForm.amountYuan),
+      channelCode: fundAdjustForm.channelCode || undefined,
+      remark: fundAdjustForm.remark || undefined,
+    }
+    const res =
+      fundAdjustMode.value === 'recharge'
+        ? await rechargeFundAccount(payload)
+        : await withdrawFundAccount(payload)
+    if (res.status === 'PROCESSING') {
+      ElMessage.warning(`已提交资金网关异步受理中（流水 ${res.gatewayTxnNo || ''}），待回调/对账单核销`)
+    } else {
+      ElMessage.success(fundAdjustMode.value === 'recharge' ? '充值已即时入账' : '提现已即时出金')
+    }
+    fundAdjustVisible.value = false
+    if (detail.value) {
+      await openDetail(detail.value)
+    }
+  } finally {
+    fundAdjustSaving.value = false
+  }
+}
+
+const verifyDialogVisible = ref(false)
+const verifySaving = ref(false)
+const verifyAccount = ref<FundAccount | null>(null)
+const verifyForm = reactive({
+  channelCode: 'mock',
+  accountName: '',
+  idNo: '',
+  bankAccountNo: '',
+  mobile: '',
+})
+
+async function openVerifyDialog(acc: FundAccount) {
+  await ensureGatewayChannels()
+  verifyAccount.value = acc
+  verifyForm.channelCode = 'mock'
+  verifyForm.accountName = acc.bankAccountName || detail.value?.name || ''
+  verifyForm.idNo = detail.value?.certNo || ''
+  verifyForm.bankAccountNo = acc.bankAccountNo || ''
+  verifyForm.mobile = acc.verifyMobile || detail.value?.mobile || ''
+  verifyDialogVisible.value = true
+}
+
+async function submitVerify() {
+  if (!verifyAccount.value) return
+  verifySaving.value = true
+  try {
+    const res = await verifyBankCardFourFactor({
+      accountId: verifyAccount.value.id,
+      channelCode: verifyForm.channelCode || undefined,
+      accountName: verifyForm.accountName || undefined,
+      idNo: verifyForm.idNo || undefined,
+      bankAccountNo: verifyForm.bankAccountNo || undefined,
+      mobile: verifyForm.mobile || undefined,
+    })
+    if (res.passed) {
+      ElMessage.success(`四要素实名认证通过（流水 ${res.verifyNo}）`)
+      verifyDialogVisible.value = false
+    } else {
+      ElMessage.error(`四要素认证未通过：${res.failReason || '银行校验拒绝'}`)
+    }
+    if (detail.value) {
+      await openDetail(detail.value)
+    }
+  } finally {
+    verifySaving.value = false
+  }
 }
 
 async function openDetail(row: CustomerRow) {
@@ -120,25 +234,6 @@ async function openDetail(row: CustomerRow) {
     fundTxns.value = tx.list
   } finally {
     detailLoading.value = false
-  }
-}
-
-async function onFundAdjust(acc: FundAccount, mode: 'recharge' | 'withdraw') {
-  const title = mode === 'recharge' ? `资金账户充值 · ${acc.accountNo}` : `资金账户提现 · ${acc.accountNo}`
-  const { value } = await ElMessageBox.prompt('请输入金额（元）', title, {
-    inputPlaceholder: '如：10000.00',
-    inputValidator: (v: string) => (Number(v) > 0 && Number.isFinite(Number(v))) || '请输入大于 0 的有效金额',
-  })
-  const fen = yuanToFen(Number(value))
-  if (mode === 'recharge') {
-    await rechargeFundAccount({ accountId: acc.id, amount: fen })
-    ElMessage.success('充值入账成功')
-  } else {
-    await withdrawFundAccount({ accountId: acc.id, amount: fen })
-    ElMessage.success('提现出金成功')
-  }
-  if (detail.value) {
-    await openDetail(detail.value)
   }
 }
 
@@ -365,9 +460,26 @@ onMounted(() => {
 
           <div class="section-title">资金账户（{{ detail.fundAccounts?.length || 0 }}）</div>
           <el-table :data="detail.fundAccounts || []" size="small" border>
-            <el-table-column prop="accountNo" label="账户编号" width="135" />
-            <el-table-column prop="bankName" label="开户行" min-width="110" show-overflow-tooltip />
-            <el-table-column label="可用/冻结/总余额(元)" min-width="180" align="right">
+            <el-table-column prop="accountNo" label="账户编号" width="128" />
+            <el-table-column label="银行与认证" min-width="145">
+              <template #default="{ row }">
+                <div>{{ (row as FundAccount).bankName || '—' }}</div>
+                <el-tag
+                  size="small"
+                  :type="(row as FundAccount).verifyStatus === 1 ? 'success' : (row as FundAccount).verifyStatus === 2 ? 'danger' : 'info'"
+                  style="margin-top: 2px"
+                >
+                  {{
+                    (row as FundAccount).verifyStatus === 1
+                      ? `四要素已认证（${(row as FundAccount).verifyChannel || 'mock'}）`
+                      : (row as FundAccount).verifyStatus === 2
+                        ? '四要素失败'
+                        : '未认证'
+                  }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="可用/冻结/总余额(元)" min-width="155" align="right">
               <template #default="{ row }">
                 <div class="num" style="font-weight: 600">{{ fenToYuan(row.availableBalance ?? row.balance) }}</div>
                 <div class="num" style="font-size: 11px; color: var(--text-3)">
@@ -375,8 +487,13 @@ onMounted(() => {
                 </div>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="96" align="center">
+            <el-table-column label="操作" width="150" align="center">
               <template #default="{ row }">
+                <el-button
+                  v-if="userStore.hasPerm('customer:save') && row.status === 0"
+                  link type="success" size="small"
+                  @click="openVerifyDialog(row as FundAccount)"
+                >四要素认证</el-button>
                 <el-button
                   v-if="userStore.hasPerm('customer:save') && row.status === 0"
                   link type="primary" size="small"
@@ -522,6 +639,75 @@ onMounted(() => {
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="saving" @click="save">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 资金账户网关充提弹窗 -->
+    <el-dialog
+      v-model="fundAdjustVisible"
+      :title="`${fundAdjustMode === 'recharge' ? '资金账户充值' : '资金账户提现'} · ${fundAdjustAccount?.accountNo || ''}`"
+      width="480px"
+    >
+      <el-form :model="fundAdjustForm" label-width="96px">
+        <el-form-item label="资金通道">
+          <el-select v-model="fundAdjustForm.channelCode" style="width: 100%">
+            <el-option
+              v-for="ch in gatewayChannels"
+              :key="ch.channelCode"
+              :label="`${ch.channelName} (${ch.asyncMode === 1 ? '异步PROCESSING' : '同步即时'})`"
+              :value="ch.channelCode"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="金额（元）">
+          <el-input-number v-model="fundAdjustForm.amountYuan" :min="0.01" :precision="2" style="width: 220px" />
+        </el-form-item>
+        <el-form-item label="摘要备注">
+          <el-input v-model="fundAdjustForm.remark" maxlength="160" placeholder="可选交易说明" />
+        </el-form-item>
+        <div style="font-size: 12px; color: var(--text-3); padding-left: 16px">
+          异步银行通道下，提现将实时冻结在途余额，待银行 Webhook 或对账单核销后扣划或退票解冻；非 mock 通道提现需先通过四要素认证。
+        </div>
+      </el-form>
+      <template #footer>
+        <el-button @click="fundAdjustVisible = false">取消</el-button>
+        <el-button type="primary" :loading="fundAdjustSaving" @click="submitFundAdjust">提交</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 银行卡四要素实名认证弹窗 -->
+    <el-dialog
+      v-model="verifyDialogVisible"
+      :title="`银行卡四要素实名认证 · ${verifyAccount?.accountNo || ''}`"
+      width="480px"
+    >
+      <el-form :model="verifyForm" label-width="96px">
+        <el-form-item label="认证通道">
+          <el-select v-model="verifyForm.channelCode" style="width: 100%">
+            <el-option
+              v-for="ch in gatewayChannels"
+              :key="ch.channelCode"
+              :label="ch.channelName"
+              :value="ch.channelCode"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="持卡人姓名">
+          <el-input v-model="verifyForm.accountName" />
+        </el-form-item>
+        <el-form-item label="证件号码">
+          <el-input v-model="verifyForm.idNo" />
+        </el-form-item>
+        <el-form-item label="银行卡号">
+          <el-input v-model="verifyForm.bankAccountNo" />
+        </el-form-item>
+        <el-form-item label="预留手机号">
+          <el-input v-model="verifyForm.mobile" placeholder="11 位银行预留手机号" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="verifyDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="verifySaving" @click="submitVerify">发起认证</el-button>
       </template>
     </el-dialog>
   </div>

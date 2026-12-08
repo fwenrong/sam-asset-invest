@@ -111,6 +111,26 @@ sam:
     valuation-file:
       enabled: ${SAM_NAV_VALUATION_ENABLED:false}
       location: ${SAM_NAV_VALUATION_LOCATION:}
+  # 多银行资金网关配置（生产商户号/接口地址/HMAC或RSA密钥通过环境变量注入，勿硬编码真实凭据）
+  gateway:
+    default-channel: ${SAM_GATEWAY_DEFAULT_CHANNEL:mock}
+    timeout-seconds: 10
+    webhook-max-skew-seconds: 300
+    channels:
+      mock-async:
+        webhook-secret: ${SAM_GATEWAY_MOCK_WEBHOOK_SECRET:}
+      cmb-direct:
+        endpoint-url: ${SAM_GATEWAY_CMB_ENDPOINT:}
+        merchant-id: ${SAM_GATEWAY_CMB_MERCHANT_ID:}
+        webhook-secret: ${SAM_GATEWAY_CMB_WEBHOOK_SECRET:}
+      icbc-direct:
+        endpoint-url: ${SAM_GATEWAY_ICBC_ENDPOINT:}
+        merchant-id: ${SAM_GATEWAY_ICBC_MERCHANT_ID:}
+        webhook-secret: ${SAM_GATEWAY_ICBC_WEBHOOK_SECRET:}
+      alipay-gateway:
+        endpoint-url: ${SAM_GATEWAY_ALIPAY_ENDPOINT:}
+        merchant-id: ${SAM_GATEWAY_ALIPAY_MERCHANT_ID:}
+        webhook-secret: ${SAM_GATEWAY_ALIPAY_WEBHOOK_SECRET:}
   # 安全策略（密码复杂度/有效期、失败锁定、图片验证码）
   security:
     password:

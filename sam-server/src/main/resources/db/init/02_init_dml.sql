@@ -2,7 +2,7 @@
 -- SAM（Smart Asset Manage / 汇盈通）金融机构基金运营系统 —— 上线初始化 DML 脚本
 --
 -- 说明：
---   1. 由 Flyway 迁移脚本 V2 ~ V7、V9 ~ V13 中的初始化数据合并整理而成。
+--   1. 由 Flyway 迁移脚本 V1 ~ V7 及系统基线初始化数据合并整理而成。
 --   2. 所有金额字段均已按 V10 迁移口径统一折算为「分」（BIGINT），不再沿用元口径。
 --   3. 需先执行同目录 01_init_ddl.sql 建表后再执行本脚本。
 --   4. 银行联行号基础数据（bank_branch）体量较大，由应用层 bank_sync 引导或人工导入维护，
@@ -124,7 +124,7 @@ WHERE `deleted` = 0
        OR `permission` IN ('customer:query', 'product:query', 'trade:query', 'holding:query', 'ta:query', 'ta:confirm'));
 
 -- ============================================================================
--- 四、数据字典（13 个字典类型 + 46 个字典项，来源：V12）
+-- 四、数据字典（13 个字典类型 + 52 个字典项，对齐 V5 + V6 + V7）
 -- ============================================================================
 
 INSERT INTO `sys_dict_type` (`name`, `code`, `remark`, `status`, `creator`, `updater`) VALUES
@@ -166,6 +166,7 @@ JOIN (
     UNION ALL SELECT 'product_status', '暂停申购', '1', 2, NULL
     UNION ALL SELECT 'product_status', '清算中', '2', 3, NULL
     UNION ALL SELECT 'product_status', '募集中', '3', 4, '募集期认购阶段'
+    UNION ALL SELECT 'product_status', '封闭期', '4', 5, '成立后封闭期内限申赎'
     UNION ALL SELECT 'trade_biz_type', '申购', '0', 1, NULL
     UNION ALL SELECT 'trade_biz_type', '赎回', '1', 2, NULL
     UNION ALL SELECT 'order_status', '待缴款', 'SUBMIT', 1, '申购链路亦称待确认（赎回）'
@@ -177,10 +178,11 @@ JOIN (
     UNION ALL SELECT 'settle_biz_type', '缴款单', '0', 1, NULL
     UNION ALL SELECT 'settle_biz_type', '返款单', '1', 2, NULL
     UNION ALL SELECT 'settle_status', '待确认', 'PENDING', 1, NULL
-    UNION ALL SELECT 'settle_status', '已到账', 'ARRIVED', 2, NULL
-    UNION ALL SELECT 'settle_status', '已划出', 'TRANSFERRED', 3, NULL
-    UNION ALL SELECT 'settle_status', '已完成', 'COMPLETED', 4, NULL
-    UNION ALL SELECT 'settle_status', '已作废', 'CANCELLED', 5, NULL
+    UNION ALL SELECT 'settle_status', '受理中', 'PROCESSING', 2, '多银行网关异步受理中（待Webhook或流水核销）'
+    UNION ALL SELECT 'settle_status', '已到账', 'ARRIVED', 3, NULL
+    UNION ALL SELECT 'settle_status', '已划出', 'TRANSFERRED', 4, NULL
+    UNION ALL SELECT 'settle_status', '已完成', 'COMPLETED', 5, NULL
+    UNION ALL SELECT 'settle_status', '已作废', 'CANCELLED', 6, NULL
     UNION ALL SELECT 'dividend_method', '现金分红', '0', 1, NULL
     UNION ALL SELECT 'dividend_method', '红利再投', '1', 2, NULL
     UNION ALL SELECT 'dividend_status', '预案', 'DRAFT', 1, NULL
@@ -191,7 +193,9 @@ JOIN (
     UNION ALL SELECT 'ledger_biz_type', '赎回', '1', 2, NULL
     UNION ALL SELECT 'ledger_biz_type', '红利再投', '2', 3, NULL
     UNION ALL SELECT 'ledger_biz_type', '初始登记', '3', 4, NULL
-    UNION ALL SELECT 'ledger_biz_type', '每日结转', '6', 5, '货币基金万份收益每日结转'
+    UNION ALL SELECT 'ledger_biz_type', '货币收益结转', '6', 5, '货币基金万份收益每日结转'
+    UNION ALL SELECT 'ledger_biz_type', 'T+0快赎', '7', 6, '货币基金T+0快速赎回'
+    UNION ALL SELECT 'ledger_biz_type', '冲正调账', '8', 7, 'TA红冲及人工调账分录'
     UNION ALL SELECT 'common_status', '启用', '0', 1, NULL
     UNION ALL SELECT 'common_status', '停用', '1', 2, NULL
 ) d ON d.`code` = t.`code`;
@@ -331,3 +335,34 @@ FROM `customer_fund_account`
 WHERE `account_no` LIKE CONCAT('FA', DATE_FORMAT(CURDATE(), '%y%m%d'), '%')
   AND RIGHT(`account_no`, 4) REGEXP '^[0-9]{4}$'
 ON DUPLICATE KEY UPDATE `current_value` = GREATEST(`current_value`, VALUES(`current_value`));
+
+INSERT INTO `biz_serial` (`serial_key`, `current_value`)
+SELECT CONCAT('GW', DATE_FORMAT(CURDATE(), '%y%m%d')),
+       COALESCE(MAX(CAST(RIGHT(`gateway_txn_no`, 8) AS UNSIGNED)), 0)
+FROM `bank_gateway_txn`
+WHERE `gateway_txn_no` LIKE CONCAT('GW', DATE_FORMAT(CURDATE(), '%y%m%d'), '%')
+  AND RIGHT(`gateway_txn_no`, 8) REGEXP '^[0-9]{8}$'
+ON DUPLICATE KEY UPDATE `current_value` = GREATEST(`current_value`, VALUES(`current_value`));
+
+INSERT INTO `biz_serial` (`serial_key`, `current_value`)
+SELECT CONCAT('YZ', DATE_FORMAT(CURDATE(), '%y%m%d')),
+       COALESCE(MAX(CAST(RIGHT(`verify_no`, 8) AS UNSIGNED)), 0)
+FROM `bank_card_verify_log`
+WHERE `verify_no` LIKE CONCAT('YZ', DATE_FORMAT(CURDATE(), '%y%m%d'), '%')
+  AND RIGHT(`verify_no`, 8) REGEXP '^[0-9]{8}$'
+ON DUPLICATE KEY UPDATE `current_value` = GREATEST(`current_value`, VALUES(`current_value`));
+
+-- ============================================================================
+-- 七、多银行资金网关默认通道配置（来源：V7）
+-- ============================================================================
+
+INSERT INTO `bank_gateway_channel`
+    (`channel_code`, `channel_name`, `provider_type`, `bank_code`, `support_biz`, `async_mode`, `endpoint_url`, `merchant_id`, `sign_type`, `priority`, `enabled`, `remark`, `creator`, `updater`)
+VALUES
+    ('mock', '模拟即时划款通道（同步沙箱）', 'MOCK', NULL, 'ALL', 0, '', '', 'NONE', 10, 1, '默认同步即时通道；验证阶段保障原有交易清算零等待闭环', 'system', 'system'),
+    ('offline-flow', '银行流水/对账单核销通道（异步）', 'OFFLINE_FLOW', NULL, 'PAYOUT,WITHHOLD,RECHARGE,WITHDRAW', 1, '', '', 'NONE', 20, 1, '受理后进入 PROCESSING，等待导入银行流水/三方CSV对账单自动核销或退票', 'system', 'system'),
+    ('mock-async', '异步仿真银行网关（二阶段Webhook/退票测试）', 'MOCK', NULL, 'ALL', 1, '', '', 'HMAC_SHA256', 30, 1, '提交即返回受理中 PROCESSING，可通过主动查证或签名Webhook模拟到账/退票', 'system', 'system'),
+    ('cmb-direct', '招商银行银企直联协议网关', 'HTTP_REST', 'CMB', 'ALL', 1, '', '', 'HMAC_SHA256', 40, 1, '支持签名的招行云直联/CBS HTTP网关，生产通过 SAM_GATEWAY_CMB_* 注入真实商户与密钥', 'system', 'system'),
+    ('icbc-direct', '工商银行银企直联（H2H协议网关）', 'HTTP_REST', 'ICBC', 'ALL', 1, '', '', 'HMAC_SHA256', 50, 1, '工行银企互联HTTP适配器，生产通过 SAM_GATEWAY_ICBC_* 注入真实商户与证书签名配置', 'system', 'system'),
+    ('alipay-gateway', '支付宝企业资金网关（沙箱/生产）', 'HTTP_REST', 'ALIPAY', 'RECHARGE,WITHDRAW,PAYOUT', 1, '', '', 'HMAC_SHA256', 60, 1, '支持企业转账与异步通知验签，生产通过 SAM_GATEWAY_ALIPAY_* 注入真实 AppId 与密钥', 'system', 'system')
+ON DUPLICATE KEY UPDATE `channel_name` = VALUES(`channel_name`), `provider_type` = VALUES(`provider_type`);

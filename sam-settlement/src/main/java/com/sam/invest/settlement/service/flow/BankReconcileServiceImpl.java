@@ -15,6 +15,7 @@ import com.sam.invest.settlement.dal.mysql.BankTransactionMapper;
 import com.sam.invest.settlement.dal.mysql.SettlementBillMapper;
 import com.sam.invest.settlement.service.BankReconcileService;
 import com.sam.invest.settlement.service.SettlementService;
+import com.sam.invest.settlement.service.gateway.BankGatewayService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
@@ -57,6 +58,7 @@ public class BankReconcileServiceImpl implements BankReconcileService {
     private final SettlementBillMapper billMapper;
     private final SerialService serialService;
     private final ObjectProvider<SettlementService> settlementServiceProvider;
+    private final ObjectProvider<BankGatewayService> gatewayServiceProvider;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -111,11 +113,24 @@ public class BankReconcileServiceImpl implements BankReconcileService {
                     }
                 }
             } else {
-                rec.setResolved(0);
-                if (AMOUNT_MISMATCH.equals(mr.status)) {
-                    mismatchCount++;
+                BankGatewayService gwSvc = gatewayServiceProvider.getIfAvailable();
+                String hint = (rec.getBankTxnNo() != null ? rec.getBankTxnNo() + " " : "")
+                        + (rec.getSummary() != null ? rec.getSummary() : "");
+                if (gwSvc != null && gwSvc.tryMatchBankStatementForGatewayTxn(hint, rec.getBankAmount(), rec.getBankTxnNo())) {
+                    rec.setMatchStatus(MATCHED);
+                    rec.setResolved(1);
+                    rec.setResolveRemark("三方对账单自动核销资金网关客户充提流水");
+                    rec.setResolveOperator(operator);
+                    rec.setResolveTime(LocalDateTime.now());
+                    matchedCount++;
+                    autoConfirmedCount++;
                 } else {
-                    bankOnlyCount++;
+                    rec.setResolved(0);
+                    if (AMOUNT_MISMATCH.equals(mr.status)) {
+                        mismatchCount++;
+                    } else {
+                        bankOnlyCount++;
+                    }
                 }
             }
             reconcileMapper.insert(rec);
@@ -315,7 +330,7 @@ public class BankReconcileServiceImpl implements BankReconcileService {
                     .eq(rec.getDirection() != null, SettlementBillDO::getBizType, rec.getDirection())
                     .eq(SettlementBillDO::getChannelAccountNo, rec.getOurAccountNo())
                     .eq(SettlementBillDO::getBankAccountNo, rec.getCounterAccountNo())
-                    .in(SettlementBillDO::getStatus, "PENDING", "TRANSFERRED", "ARRIVED")
+                    .in(SettlementBillDO::getStatus, "PENDING", "PROCESSING", "TRANSFERRED", "ARRIVED")
                     .notIn(!alreadyMatchedBillIds.isEmpty(), SettlementBillDO::getId, alreadyMatchedBillIds)
                     .orderByDesc(SettlementBillDO::getId)
                     .last("LIMIT 1"));
@@ -333,11 +348,13 @@ public class BankReconcileServiceImpl implements BankReconcileService {
             return false;
         }
         try {
-            if (Integer.valueOf(1).equals(bill.getBizType()) && "TRANSFERRED".equals(bill.getStatus())) {
+            if (Integer.valueOf(1).equals(bill.getBizType())
+                    && ("TRANSFERRED".equals(bill.getStatus()) || "PROCESSING".equals(bill.getStatus()))) {
                 svc.confirmPayoutArrival(bill.getId());
                 return true;
             }
-            if (Integer.valueOf(0).equals(bill.getBizType()) && "PENDING".equals(bill.getStatus())) {
+            if (Integer.valueOf(0).equals(bill.getBizType())
+                    && ("PENDING".equals(bill.getStatus()) || "PROCESSING".equals(bill.getStatus()))) {
                 svc.confirmArrival(bill.getId());
                 return true;
             }

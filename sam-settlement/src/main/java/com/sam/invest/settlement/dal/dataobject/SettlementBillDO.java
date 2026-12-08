@@ -53,17 +53,29 @@ public class SettlementBillDO extends BaseDO {
     /** 产品侧账户户名 */
     private String channelAccountName;
 
-    /** 状态：PENDING/ARRIVED/TRANSFERRED/COMPLETED/CANCELLED */
+    /** 状态：PENDING/PROCESSING/ARRIVED/TRANSFERRED/COMPLETED/CANCELLED */
     private String status;
 
     /** 划款通道名称（如 mock / 工行直联） */
     private String channelName;
 
+    /** 资金网关通道编码 */
+    private String channelCode;
+
     /** 通道流水号（通道受理凭证） */
     private String channelTxnNo;
 
+    /** 是否异步二阶段：0-同步 1-异步受理中 */
+    private Integer asyncFlag;
+
     /** 确认时间（到账 / 划出） */
     private LocalDateTime confirmTime;
+
+    /** 退票/失败原因 */
+    private String failReason;
+
+    /** 退票/回退时间 */
+    private LocalDateTime bounceTime;
 
     private String remark;
 }
