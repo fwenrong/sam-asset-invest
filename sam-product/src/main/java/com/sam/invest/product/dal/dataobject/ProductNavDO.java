@@ -21,6 +21,8 @@ public class ProductNavDO extends BaseDO {
 
     private LocalDate navDate;
 
+    private String sourceCode;
+
     /** 单位净值 */
     private BigDecimal nav;
 

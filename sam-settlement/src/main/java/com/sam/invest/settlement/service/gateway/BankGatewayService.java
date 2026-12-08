@@ -46,9 +46,12 @@ public interface BankGatewayService {
     /** 主动轮询查证 PROCESSING 在途网关流水并推进终态 */
     Map<String, Object> pollProcessingTransactions(String channelCode, int limit);
 
+    long countUnsettledThrough(java.time.LocalDate bizDate);
+
     /** 当银行流水或三方对账单手工/自动核销命中某清算单据时，同步关闭关联的 PROCESSING 网关流水 */
     boolean settleMatchedBillGatewayTxn(Long billId, String bankTxnNo, String source);
 
     /** 当三方银行对账单出现「GW...」前缀客户充提流水时，尝试直接驱动异步充值/提现终态 */
-    boolean tryMatchBankStatementForGatewayTxn(String summaryOrTxnNo, Long bankAmountFen, String bankTxnNo);
+    boolean tryMatchBankStatementForGatewayTxn(String summaryOrTxnNo, Long bankAmountFen, String bankTxnNo,
+                                               Integer direction, String counterAccountNo);
 }

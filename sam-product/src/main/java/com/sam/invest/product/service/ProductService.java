@@ -8,6 +8,7 @@ import com.sam.invest.product.controller.vo.ProductRespVO;
 import com.sam.invest.product.controller.vo.ProductRulesSaveReqVO;
 import com.sam.invest.product.controller.vo.ProductSaveReqVO;
 import com.sam.invest.product.dal.dataobject.ProductDO;
+import com.sam.invest.product.dal.dataobject.ProductNavDO;
 
 import java.util.List;
 
@@ -39,11 +40,15 @@ public interface ProductService {
     /** 录入净值：写 product_nav 并回写 product 最新净值 */
     void addNav(NavSaveReqVO reqVO);
 
+    void addNav(NavSaveReqVO reqVO, String sourceCode);
+
     /** 查询指定日期（含）及之前的最新净值（缺省回退产品当前最新净值） */
     java.math.BigDecimal getNavOnOrBefore(Long productId, java.time.LocalDate navDate);
 
-    /** TA 确认专用：严格优先按申请日 apply_date 精确匹配净值，缺失则取不晚于 apply_date 的最近净值 */
+    /** 估值用途，缺失时允许回退历史或当前净值。 */
     java.math.BigDecimal getNavForApplyDate(Long productId, java.time.LocalDate applyDate);
+
+    ProductNavDO findOfficialNav(Long productId, java.time.LocalDate navDate);
 
     /** 查询产品阶梯费率列表 */
     List<ProductFeeTierVO> listFeeTiers(Long productId, Integer bizType);

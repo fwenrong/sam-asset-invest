@@ -212,8 +212,28 @@ public class ProductServiceImpl implements ProductService {
     }
 
     @Override
+    public ProductNavDO findOfficialNav(Long productId, LocalDate navDate) {
+        if (navDate == null) {
+            return null;
+        }
+        ProductNavDO point = productNavMapper.selectByProductAndDate(productId, navDate.toString());
+        return point != null && isOfficialSource(point.getSourceCode()) && point.getNav() != null
+                && point.getNav().signum() > 0 ? point : null;
+    }
+
+    private static boolean isOfficialSource(String sourceCode) {
+        return "manual".equals(sourceCode) || "valuation-file".equals(sourceCode);
+    }
+
+    @Override
     @Transactional(rollbackFor = Exception.class)
     public void addNav(NavSaveReqVO reqVO) {
+        addNav(reqVO, "manual");
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void addNav(NavSaveReqVO reqVO, String sourceCode) {
         if (reqVO.getNavDate().isAfter(LocalDate.now())) {
             throw ErrorCodeConstants.PRODUCT_NAV_DATE_INVALID.exception();
         }
@@ -221,21 +241,40 @@ public class ProductServiceImpl implements ProductService {
             throw ErrorCodeConstants.PRODUCT_NAV_NOT_TRADING_DAY.exception();
         }
         getValidProduct(reqVO.getProductId());
-        if (productNavMapper.selectByProductAndDate(reqVO.getProductId(), reqVO.getNavDate().toString()) != null) {
-            throw ErrorCodeConstants.PRODUCT_NAV_DATE_EXISTS.exception();
-        }
+        ProductNavDO existing = productNavMapper.selectByProductAndDate(reqVO.getProductId(), reqVO.getNavDate().toString());
         ProductNavDO nav = new ProductNavDO();
         nav.setProductId(reqVO.getProductId());
         nav.setNavDate(reqVO.getNavDate());
+        nav.setSourceCode(sourceCode);
         nav.setNav(reqVO.getNav());
         nav.setNavAcc(reqVO.getNavAcc() != null ? reqVO.getNavAcc() : reqVO.getNav());
         nav.setProfit10k(reqVO.getProfit10k());
         nav.setAnnualized7d(reqVO.getAnnualized7d());
-        productNavMapper.insert(nav);
+        if (existing == null) {
+            productNavMapper.insert(nav);
+        } else {
+            if (!isOfficialSource(sourceCode) || isOfficialSource(existing.getSourceCode())) {
+                throw ErrorCodeConstants.PRODUCT_NAV_DATE_EXISTS.exception();
+            }
+            int updated = productNavMapper.update(null, new LambdaUpdateWrapper<ProductNavDO>()
+                    .eq(ProductNavDO::getId, existing.getId())
+                    .and(w -> w.isNull(ProductNavDO::getSourceCode)
+                            .or().notIn(ProductNavDO::getSourceCode, "manual", "valuation-file"))
+                    .set(ProductNavDO::getSourceCode, sourceCode)
+                    .set(ProductNavDO::getNav, nav.getNav())
+                    .set(ProductNavDO::getNavAcc, nav.getNavAcc())
+                    .set(ProductNavDO::getProfit10k, nav.getProfit10k())
+                    .set(ProductNavDO::getAnnualized7d, nav.getAnnualized7d())
+                    .set(ProductNavDO::getUpdater, getUsernameOrSystem()));
+            if (updated == 0) {
+                throw ErrorCodeConstants.PRODUCT_NAV_DATE_EXISTS.exception();
+            }
+        }
 
         // 定向列更新：禁止整实体回写（并发下会把读取时的旧 status 覆盖回去）
         productMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ProductDO>()
                 .eq(ProductDO::getId, reqVO.getProductId())
+                .and(w -> w.isNull(ProductDO::getNavDate).or().le(ProductDO::getNavDate, reqVO.getNavDate()))
                 .set(ProductDO::getNav, reqVO.getNav())
                 .set(ProductDO::getNavAcc, nav.getNavAcc())
                 .set(ProductDO::getNavDate, reqVO.getNavDate())

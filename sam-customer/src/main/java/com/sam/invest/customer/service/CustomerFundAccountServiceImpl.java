@@ -156,7 +156,8 @@ public class CustomerFundAccountServiceImpl implements CustomerFundAccountServic
         String remarkText = StringUtils.hasText(reqVO.getRemark()) ? reqVO.getRemark() : "资金账户充值";
         CustomerFundGatewayPort gateway = fundGatewayPortProvider.getIfAvailable();
         if (gateway != null && StringUtils.hasText(reqVO.getClientReqId())) {
-            CustomerFundGatewayPort.CapitalTransferResult replay = gateway.findByClientReqId(reqVO.getClientReqId());
+            CustomerFundGatewayPort.CapitalTransferResult replay = gateway.findByClientReqId(
+                    reqVO.getClientReqId(), "CUSTOMER_RECHARGE", acc.getId(), reqVO.getAmount());
             if (replay != null) {
                 return toGatewayMap(replay);
             }
@@ -230,7 +231,8 @@ public class CustomerFundAccountServiceImpl implements CustomerFundAccountServic
         CustomerFundAccountDO acc = lockAccountForManualOp(reqVO.getAccountId());
         CustomerFundGatewayPort gateway = fundGatewayPortProvider.getIfAvailable();
         if (gateway != null && StringUtils.hasText(reqVO.getClientReqId())) {
-            CustomerFundGatewayPort.CapitalTransferResult replay = gateway.findByClientReqId(reqVO.getClientReqId());
+            CustomerFundGatewayPort.CapitalTransferResult replay = gateway.findByClientReqId(
+                    reqVO.getClientReqId(), "CUSTOMER_WITHDRAW", acc.getId(), reqVO.getAmount());
             if (replay != null) {
                 return toGatewayMap(replay);
             }
@@ -276,6 +278,9 @@ public class CustomerFundAccountServiceImpl implements CustomerFundAccountServic
                             reqVO.getClientReqId(),
                             remarkText
                     ));
+            if (gwRes.asyncProcessing() && !Integer.valueOf(1).equals(acc.getVerifyStatus())) {
+                throw new ServiceException(400, "使用异步银行网关提现前，请先完成银行卡四要素实名认证");
+            }
             channelCode = gwRes.channelCode();
             gatewayTxnNo = gwRes.gatewayTxnNo();
             providerTxnNo = gwRes.providerTxnNo();
@@ -312,7 +317,7 @@ public class CustomerFundAccountServiceImpl implements CustomerFundAccountServic
 
     private static Map<String, Object> toGatewayMap(CustomerFundGatewayPort.CapitalTransferResult r) {
         Map<String, Object> result = new HashMap<>();
-        result.put("status", r.asyncProcessing() ? "PROCESSING" : "COMPLETED");
+        result.put("status", !r.accepted() ? "FAILED" : (r.asyncProcessing() ? "PROCESSING" : "COMPLETED"));
         result.put("channelCode", r.channelCode());
         result.put("gatewayTxnNo", r.gatewayTxnNo());
         result.put("providerTxnNo", r.providerTxnNo());

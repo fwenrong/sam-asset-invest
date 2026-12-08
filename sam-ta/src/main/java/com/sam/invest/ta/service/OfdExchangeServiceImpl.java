@@ -95,7 +95,7 @@ public class OfdExchangeServiceImpl implements OfdExchangeService {
     @Override
     public Map<String, Object> exportConfirmOfd(LocalDate confirmDate, String operator) {
         LocalDate targetDate = confirmDate != null ? confirmDate : LocalDate.now();
-        List<TaConfirmDO> confirms = confirmMapper.selectByConfirmDate(confirmDate);
+        List<TaConfirmDO> confirms = confirmMapper.selectByConfirmDate(targetDate);
         String compact = targetDate.format(COMPACT_DATE);
 
         StringBuilder sb = new StringBuilder();
@@ -184,13 +184,19 @@ public class OfdExchangeServiceImpl implements OfdExchangeService {
             String returnCode;
             BigDecimal extVol = null;
             BigDecimal extNav = null;
+            String extAmount;
+            String extFee;
             if (cols.length >= 10) {
                 extVol = parseDec(cols[4]);
                 extNav = parseDec(cols[6]);
+                extAmount = cols[5];
+                extFee = cols[7];
                 returnCode = cols[8].trim();
             } else if (cols.length >= 6) {
                 extVol = parseDec(cols[1]);
                 extNav = parseDec(cols[3]);
+                extAmount = cols[2];
+                extFee = cols[4];
                 returnCode = cols[5].trim();
             } else {
                 failedCount++;
@@ -216,31 +222,14 @@ public class OfdExchangeServiceImpl implements OfdExchangeService {
                     errors.add("订单 " + orderNo + " 外接TA返回失败码 " + returnCode);
                     continue;
                 }
-                if ((order.getBizType() == 0 && OrderStatusEnum.PAID.name().equals(order.getStatus()))
-                        || (order.getBizType() == 1 && OrderStatusEnum.SUBMIT.name().equals(order.getStatus()))) {
-                    TaConfirmDO confirmed = taService.confirmOrder(order.getId(), operator);
-                    if (order.getBizType() == 0) {
-                        taService.registerPurchase(order.getId(), operator);
-                    }
-                    if (extNav != null && confirmed.getNav() != null
-                            && extNav.compareTo(confirmed.getNav()) != 0) {
-                        errors.add("订单 " + orderNo + " 净值差异：OFD=" + extNav + ", 系统=" + confirmed.getNav());
-                    }
-                    successCount++;
-                } else if (OrderStatusEnum.CONFIRMED.name().equals(order.getStatus()) && order.getBizType() == 0) {
-                    taService.registerPurchase(order.getId(), operator);
-                    successCount++;
-                } else {
-                    // 已登记/已完成订单执行一致性复核
-                    TaConfirmDO existing = confirmMapper.selectByOrderId(order.getId());
-                    if (existing != null && extVol != null && existing.getConfirmShares() != null
-                            && extVol.subtract(existing.getConfirmShares()).abs().compareTo(new BigDecimal("0.01")) > 0) {
-                        failedCount++;
-                        errors.add("订单 " + orderNo + " 份额不一致：OFD=" + extVol + ", 系统=" + existing.getConfirmShares());
-                    } else {
-                        successCount++;
-                    }
+                if (cols.length >= 10 && !cols[2].trim().equals(order.getProductCode())) {
+                    throw new ServiceException(400, "OFD 回盘产品代码与订单不一致");
                 }
+                TaService.OfdConfirmation report = new TaService.OfdConfirmation(
+                        extNav, extVol, new BigDecimal(extAmount.trim()).longValueExact(),
+                        new BigDecimal(extFee.trim()).longValueExact());
+                taService.confirmFromOfd(order.getId(), report, operator);
+                successCount++;
             } catch (Exception ex) {
                 failedCount++;
                 errors.add("订单 " + orderNo + " 导入处理异常: " + ex.getMessage());

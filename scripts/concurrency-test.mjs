@@ -101,10 +101,17 @@ function check(name, pass, detail) {
   const failPart = batch1.data.failed >= 1 ? '超额笔被隔离计 failed' : '（无超额失败——余额充足）';
   console.log('  说明:', failPart, 'redeemShares/笔 =', (T3_REDEEM / navP2).toFixed(2));
 
-  // ---------- T5: 批量确认失败隔离（故意制造一笔超额赎回） ----------
-  console.log('\n[T5] 批量确认失败隔离（1 笔巨额赎回 + 1 笔正常申购）');
-  const huge = await api('/trade/order/create', { method: 'POST', token: admin, body: { bizType: 1, customerId: 1, productId: 2, amount: 9999999 * FEN } });
+  // ---------- T5: 批量确认失败隔离（缺少正式净值的已缴款订单） ----------
+  console.log('\n[T5] 批量确认失败隔离（1 笔缺净值申购 + 1 笔正常申购）');
+  const newProduct = await api('/product/create', { method: 'POST', token: admin, body: {
+    productCode: '999998', name: '批量确认测试基金', type: 1, riskLevel: 'R1',
+  } });
+  if (newProduct.code !== 0) throw new Error('T5 测试产品创建失败: ' + newProduct.msg);
+  const missingNav = await api('/trade/order/create', { method: 'POST', token: admin, body: {
+    bizType: 0, customerId: 3, productId: newProduct.data, amount: 5000 * FEN, clientReqId: 't5-missing-nav-' + Date.now(),
+  } });
   const normal = await api('/trade/order/create', { method: 'POST', token: admin, body: { bizType: 0, customerId: 3, productId: 3, amount: 5000 * FEN, clientReqId: 't5c-normal-' + Date.now() } });
+  if (missingNav.code !== 0 || normal.code !== 0) throw new Error('T5 测试订单创建失败');
   await api('/settlement/ensure-bills', { method: 'POST', token: admin });
   for (let i = 0; i < 5; i++) {
     const page = await api('/settlement/bill/page?bizType=0&status=PENDING&pageNo=1&pageSize=1', { token: admin });
@@ -113,7 +120,10 @@ function check(name, pass, detail) {
   }
   const batch2 = await api('/ta/batch-confirm', { method: 'POST', token: admin });
   check('T5a 整批无 500（UnexpectedRollbackException 已修复）', batch2.code === 0, 'code=' + batch2.code);
-  check('T5b 超额笔隔离为 failed，其余确认成功', batch2.data.failed >= 1,
+  const waitingOrder = await api('/trade/order/detail?id=' + missingNav.data.id, { token: admin });
+  const registeredOrder = await api('/trade/order/detail?id=' + normal.data.id, { token: admin });
+  check('T5b 缺净值订单保留待确认，正常订单已登记',
+    batch2.data?.failed >= 1 && waitingOrder.data?.status === 'PAID' && registeredOrder.data?.status === 'REGISTERED',
     JSON.stringify(batch2.data));
 
   // ---------- T4: 分红双发竞态 ----------

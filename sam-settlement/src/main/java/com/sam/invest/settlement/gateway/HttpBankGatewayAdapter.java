@@ -36,6 +36,20 @@ public class HttpBankGatewayAdapter implements BankGatewayAdapter {
     }
 
     @Override
+    public void validateSubmission(BankGatewayChannelDO channel) {
+        URI uri;
+        try {
+            uri = URI.create(resolveEndpoint(channel).baseUrl());
+        } catch (IllegalArgumentException ex) {
+            throw new ServiceException(400, "外部银行网关地址格式无效");
+        }
+        if (uri.getHost() == null || (!"http".equalsIgnoreCase(uri.getScheme())
+                && !"https".equalsIgnoreCase(uri.getScheme()))) {
+            throw new ServiceException(400, "外部银行网关地址须使用 HTTP 或 HTTPS");
+        }
+    }
+
+    @Override
     public GatewaySubmitResult submitTransfer(GatewaySubmitRequest request) {
         BankGatewayChannelDO ch = request.channel();
         BankGatewayTxnDO txn = request.txn();
@@ -147,6 +161,9 @@ public class HttpBankGatewayAdapter implements BankGatewayAdapter {
                     .header("X-Sam-Merchant", spec.merchantId());
             if (StringUtils.hasText(sig)) {
                 reqBuilder.header("X-Sam-Signature", "sha256=" + sig);
+            }
+            if ("/transfer".equals(path)) {
+                reqBuilder.header("Idempotency-Key", (String) bodyObj.get("gatewayTxnNo"));
             }
             HttpResponse<String> response = client.send(
                     reqBuilder.POST(HttpRequest.BodyPublishers.ofString(rawBody)).build(),

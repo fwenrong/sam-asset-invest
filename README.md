@@ -5,7 +5,7 @@
 ![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.1.2-green.svg)
 ![MySQL](https://img.shields.io/badge/MySQL-8.4-blue.svg)
 
-面向金融机构基金运营（交易录入 / 清算 / TA 登记）的实时投资交易管理系统。
+面向金融机构基金运营的投资交易管理系统，覆盖委托受理、资金清算和 TA 份额登记。委托提交后可立即查询受理结果，资金状态按银行结果推进，份额按产品交易日、有效净值和 TA 确认规则登记。
 
 技术栈：**JDK 25（LTS）· Spring Boot 4.1.2 · MyBatis-Plus 3.5.18.1（boot4 starter）· MySQL 8.4 · Vue 3 + TypeScript + Element Plus · Maven 多模块**。
 
@@ -22,18 +22,36 @@
 | 工作台 | 管理/申购/赎回 KPI、净值走势、近 7 日申赎对比、产品规模分布、待办、实时动态（30s 轮询） |
 | 客户管理 | 个人/机构客户 CRUD、资金账户、冻结（联动冻结资金账户）、详情抽屉联动持仓与近期交易 |
 | 产品管理 | 产品 CRUD、费率维护、净值录入 / 数据源同步、暂停申购、详情抽屉（净值走势图 + 分红历史） |
-| 交易管理 | 申购/赎回下单（幂等键防重）、订单状态机、撤单、状态时间线、类型页签 + 状态筛选 + 保存视图、批量份额确认 |
-| 资金清算 | 缴款单/返款单双页签、到账确认与划款执行（联动订单状态）、划款通道 + 通道流水、清算 KPI |
-| 份额登记（TA） | T+1 批量确认登记、单笔确认/登记、份额台账（期初→变动→期末）、日终核对（台账重算 vs 持仓表）、今日汇总 |
+| 交易管理 | 申购、赎回、基金转换、定投，含幂等下单、撤单、交易日历与截点、适当性检查和产品交易限额。订单可查看状态时间线、筛选和保存视图 |
+| 资金清算 | 缴款、返款、代扣、银行网关回调与查单、通道流水、银行流水匹配、对账单导入和人工差异处理 |
+| 份额登记（TA） | 单笔和批量确认登记、份额台账、OFD 申请与确认文件交换、巨额赎回处理、冲正、日终核对 |
 | 持仓查询 | 客户×产品持仓、市值/浮盈实时计算（红涨绿跌 + 符号/百分比双重表达） |
 | 分红管理 | 方案状态链（预案→公告→生成明细→发放）、现金分红（联动返款单）、红利再投（联动 TA 确认与台账） |
-| 系统管理 | 用户/角色/菜单（RBAC）、按钮级权限、岗位分离（交易岗/清算岗/TA 岗） |
+| 系统管理 | 用户、角色、菜单和按钮级权限，交易岗、清算岗与 TA 岗分离，支持 MFA 和操作审计 |
+
+## 生产上线待完善
+
+首个上线范围按场外基金运营规划。建议先选定一家银行或托管机构、一个 TA 和一类基金，跑通申购与赎回两条链路。P0 项用于判断能否接入真实资金，P1 项用于扩大运营规模。
+
+| 优先级 | 领域 | 待完善及验收目标 |
+|---|---|---|
+| P0 | 资金指令与恢复 | HTTP 资金指令随本地清算单或账户冻结一起提交，后台持原网关流水号发送和查证。真实上线前需联调银行幂等、查证与回调约定，并通过 `sam.gateway.allow-mock=false` 关闭模拟通道。仅在通道明确支持同键重发且查证返回 `NOT_FOUND` 时启用通道配置 `idempotent-submit`。 |
+| P0 | 正式净值与份额确认 | 普通申赎、基金转换及巨额赎回比例确认使用申请日的正式净值，确认记录保留净值引用。正式来源为有权限的人工发布和估值文件。没有来源的历史净值需核验后重新发布。OFD 回盘须核对净值、份额、金额和费用，真实 TA 报文及正式净值更正流程仍待联调与完善。 |
+| P0 | 对账、日终和账务完整性 | 银行对账单支持按流水身份防重，日终检查银行凭证覆盖、清算单和网关流水与客户资金台账的一致性。按业务日重跑可查看当日和前期未平账差异、在途清算单与查证失败。仍需联调托管总账、跨日退款和退票。历史份额余额核对需要持仓快照。 |
+| P0 | 关键操作复核 | 在现有岗位权限和操作日志基础上，为真实出款、人工到账或核销、净值更正、份额冲正及收付账户变更加经办与复核。按机构或业务范围约束操作对象，留存审批决定、原因和前后值。 |
+| P0 | 可部署与可恢复 | 建立全新库初始化及存量升级的 CI 验证，演练银行和 TA 不可用、Redis 或进程重启、MySQL 备份恢复。关键指标至少覆盖在途单龄、未平账金额、净值缺失和日终失败，并定义可用性、恢复时间和可接受数据丢失范围。 |
+| P1 | 盘中运营 | 当前工作台每 30 秒轮询近期动态。为委托、资金在途、待确认与异常积压定义更新时效，提供增量订阅或按需刷新、断线补拉和异常待办，并按渠道、产品和业务日期查看。 |
+| P1 | 可运营的风控 | 在现有适当性、余额与产品限额基础上，完善规则版本和交易证据、预警与例外审批。根据首个机构和产品的规则确认客户身份校验、黑名单、集中度及留存口径。 |
+
+现状可从 [清算服务](sam-settlement/src/main/java/com/sam/invest/settlement/service/SettlementServiceImpl.java)、[网关服务](sam-settlement/src/main/java/com/sam/invest/settlement/service/gateway/BankGatewayServiceImpl.java)、[产品净值服务](sam-product/src/main/java/com/sam/invest/product/service/ProductServiceImpl.java)、[TA 文件交换](sam-ta/src/main/java/com/sam/invest/ta/service/OfdExchangeServiceImpl.java)及[日终服务](sam-ta/src/main/java/com/sam/invest/ta/service/EodBatchServiceImpl.java)核对。开发和验收场景见 [AGENTS.md](AGENTS.md#交易链路验收场景)。
+
+若业务范围包含交易所证券，再定义证券主数据与行情、券商报单与撤单、部分成交回报、盘中风险和组合头寸管理。
 
 ## 技术栈与关键组件
 
-- **后端**：Spring Boot 4.1.2（Jackson 3 / Flyway 独立模块）、MyBatis-Plus `mybatis-plus-spring-boot4-starter`、Sa-Token 1.46（boot4 starter，内存会话，多实例部署时切 Redisson）、Flyway 12、springdoc-openapi
+- **后端**：Spring Boot 4.1.2（Jackson 3 / Flyway 独立模块）、MyBatis-Plus `mybatis-plus-spring-boot4-starter`、Sa-Token 1.46（boot4 starter 与 `sa-token-redis-template`）、Flyway 12、springdoc-openapi
 - **前端**：Vue 3.5 + TS + Vite + Pinia + Element Plus + ECharts，视觉 Token 见 `web/src/styles/tokens.css`
-- **数据库**：MySQL 8.4，`utf8mb4`，Flyway 管理迁移（`sam-server/src/main/resources/db/migration`）
+- **数据存储**：MySQL 8.4（`utf8mb4`）保存业务数据，Flyway 管理增量迁移，Redis 为交易和日终等流程提供分布式锁
 
 ## 架构
 
@@ -70,32 +88,31 @@ web/                   Vue3 前端（/api 代理到后端 48080）
 7. **禁止整实体回写**：并发下会把读取时的旧状态覆盖回去；更新必须定向列（LambdaUpdateWrapper set）。
 8. **聚合优先**：跨行统计（日终核对、清算 KPI）用 SQL `GROUP BY`，禁止全表加载进内存。
 9. **审计与删除**：逻辑删除 `deleted` + 审计四字段由 MyBatis-Plus 自动填充（无会话上下文记为 `system`）。
-10. **适配层**：外部依赖全部接口化——银行划款 `BankChannel`（内置 mock）、净值源 `NavSource`（内置 mock）、费率 `FeeCalculator`（外扣法）。
+10. **适配层**：银行网关由 `BankGatewayAdapter` 适配 HTTP、离线对账和模拟通道，净值源由 `NavSource` 适配多数据源与估值文件，交易费率由 `FeeCalculator` 计算。
 
 ## 快速开始
 
-环境要求：JDK 25、Maven 3.9+、MySQL 8.4、Node 20.19+（或直接用 Docker，见下）。
+本地运行需要 JDK 25、Maven 3.9+、MySQL 8.4、Redis 和 Node 20.19+。
+
+先在 MySQL 创建 `sam_invest`，在该库依次执行 [建表脚本](sam-server/src/main/resources/db/init/01_init_ddl.sql)和[初始化数据脚本](sam-server/src/main/resources/db/init/02_init_dml.sql)。初始化数据包含演示账号与虚构主数据。后端启动时，Flyway 对已初始化的库建立基线，并执行 `db/migration/` 下后续发布的增量脚本。连接参数见 [application.yaml](sam-server/src/main/resources/application.yaml)。
 
 ```bash
-# 1. 数据库：应用首次启动自动建库建表
-#    数据源在 sam-server/src/main/resources/application.yaml
-#    （URL 含 createDatabaseIfNotExist=true，Flyway 自动执行 V1..V9 迁移；
-#     凭据默认 root/空，生产用环境变量 SAM_DB_URL / SAM_DB_USERNAME / SAM_DB_PASSWORD 覆盖）
-
-# 2. 后端
+# 后端
 mvn -s mvn-settings.xml -DskipTests clean install
 java -jar sam-server/target/sam-server.jar          # 端口 48080
 #    接口文档：http://127.0.0.1:48080/swagger-ui/index.html
 
-# 3. 前端
+# 前端
 cd web && npm install
 npm run dev -- --port 5175                          # http://localhost:5175（/api 代理到 48080）
 ```
 
-**Docker 一键启动**（MySQL + 后端，含自动建库与迁移）：
+Docker Compose 提供 MySQL 和后端。启动 MySQL 后，在容器数据库执行同样的初始化脚本。通过 Compose 的 `backend.environment` 注入容器可访问的 `SAM_REDIS_HOST` 和 `SAM_REDIS_PORT`，再启动后端。
 
 ```bash
-docker compose up -d
+docker compose up -d mysql
+# 初始化数据库，并配置容器可访问的 Redis 后执行下一条命令
+docker compose up -d backend
 # 后端: http://127.0.0.1:48080/swagger-ui/index.html
 # 前端: cd web && npm install && npm run dev -- --port 5175
 ```
@@ -118,7 +135,10 @@ docker compose up -d
 ```bash
 node scripts/concurrency-test.mjs   # 11 项并发断言：单号唯一/幂等/超额赎回竞态/分红双发/批量失败隔离/日终核对
 node scripts/load-test.mjs          # 50 并发下单 + 150 单确认登记吞吐
+node scripts/p0-settlement-test.mjs  # HTTP 受理后断开、正式净值与 OFD 回盘、对账防重和日终差异
 ```
+
+脚本会写入业务数据，请在隔离演示库运行。并发与负载脚本需要先发布测试产品申请日的正式净值，并在交易日截点前执行。P0 脚本使用尚未发布测试产品当日净值的新演示库，并启动本地模拟银行服务。
 
 ## 参与贡献
 

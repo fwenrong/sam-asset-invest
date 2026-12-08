@@ -31,7 +31,7 @@ public interface CustomerFundGatewayPort {
     ) {
     }
 
-    default CapitalTransferResult findByClientReqId(String clientReqId) {
+    default CapitalTransferResult findByClientReqId(String clientReqId, String bizType, Long accountId, Long amountFen) {
         return null;
     }
 

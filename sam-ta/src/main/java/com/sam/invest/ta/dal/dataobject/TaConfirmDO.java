@@ -43,6 +43,8 @@ public class TaConfirmDO extends BaseDO {
     /** 确认净值 */
     private BigDecimal nav;
 
+    private Long productNavId;
+
     /** 确认份额（赎回为减少份额） */
     private BigDecimal confirmShares;
 

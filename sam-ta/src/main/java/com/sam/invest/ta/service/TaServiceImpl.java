@@ -15,6 +15,7 @@ import com.sam.invest.customer.service.CustomerService;
 import com.sam.invest.holding.dal.dataobject.HoldingDO;
 import com.sam.invest.holding.service.HoldingService;
 import com.sam.invest.product.dal.dataobject.ProductDO;
+import com.sam.invest.product.dal.dataobject.ProductNavDO;
 import com.sam.invest.product.service.FeeRateMatch;
 import com.sam.invest.product.service.ProductService;
 import com.sam.invest.settlement.service.SettlementService;
@@ -150,6 +151,41 @@ public class TaServiceImpl implements TaService {
         return requiresNewTx.execute(status -> confirmOrderInTx(orderId, operator));
     }
 
+    @Override
+    public void confirmFromOfd(Long orderId, OfdConfirmation report, String operator) {
+        requiresNewTx.executeWithoutResult(status -> {
+            TradeOrderDO order = tradeOrderService.getValidOrder(orderId);
+            boolean purchase = order.getBizType() == BIZ_TYPE_PURCHASE;
+            boolean canConfirm = (purchase ? OrderStatusEnum.PAID : OrderStatusEnum.SUBMIT).name().equals(order.getStatus());
+            boolean needsRegistration = purchase && (canConfirm || OrderStatusEnum.CONFIRMED.name().equals(order.getStatus()));
+            if (needsRegistration) {
+                holdingService.lockOrCreateHolding(order.getCustomerId(), order.getProductId());
+            }
+            TaConfirmDO result = canConfirm ? confirmOrderInTx(orderId, operator) : confirmMapper.selectByOrderId(orderId);
+            if (result == null || !Integer.valueOf(0).equals(result.getStatus())) {
+                throw ErrorCodeConstants.ORDER_NOT_CONFIRMABLE.exception();
+            }
+            if (report.nav() == null || result.getNav() == null || report.nav().compareTo(result.getNav()) != 0
+                    || report.shares() == null || result.getConfirmShares() == null
+                    || report.shares().compareTo(result.getConfirmShares()) != 0
+                    || result.getConfirmAmount() == null || report.amount() != result.getConfirmAmount()
+                    || report.fee() != (result.getFee() == null ? 0L : result.getFee())) {
+                throw new ServiceException(400, "OFD 回盘净值、份额、金额或费用与本地正式确认结果不一致");
+            }
+            if (needsRegistration) {
+                registerPurchaseInTx(orderId, operator);
+            }
+        });
+    }
+
+    private ProductNavDO requireOfficialNav(Long productId, LocalDate navDate) {
+        ProductNavDO point = productService.findOfficialNav(productId, navDate);
+        if (point == null) {
+            throw ErrorCodeConstants.PRODUCT_NAV_MISSING.exception("缺少申请日 " + navDate + " 的正式净值");
+        }
+        return point;
+    }
+
     private TaConfirmDO confirmOrderInTx(Long orderId, String operator) {
         TradeOrderDO order = tradeOrderService.getValidOrder(orderId);
         boolean purchase = order.getBizType() == BIZ_TYPE_PURCHASE;
@@ -170,11 +206,8 @@ public class TaServiceImpl implements TaService {
                 && (order.getCoolingUntil() == null || LocalDateTime.now().isBefore(order.getCoolingUntil()))) {
             throw com.sam.invest.trade.enums.ErrorCodeConstants.COOLING_PERIOD_ACTIVE.exception();
         }
-        // 严格按订单申请归属日 apply_date 从 product_nav 匹配确认净值（跨日补确认不串日）
-        BigDecimal nav = productService.getNavForApplyDate(product.getId(), order.getApplyDate());
-        if (nav == null || nav.compareTo(BigDecimal.ZERO) <= 0) {
-            throw ErrorCodeConstants.PRODUCT_NAV_MISSING.exception();
-        }
+        ProductNavDO officialNav = requireOfficialNav(product.getId(), order.getApplyDate());
+        BigDecimal nav = officialNav.getNav();
 
         TaConfirmDO confirm = new TaConfirmDO();
         confirm.setOrderId(order.getId());
@@ -188,6 +221,7 @@ public class TaServiceImpl implements TaService {
         confirm.setApplyDate(order.getApplyDate());
         confirm.setConfirmDate(bizTradingDate());
         confirm.setNav(nav);
+        confirm.setProductNavId(officialNav.getId());
         confirm.setStatus(0);
 
         if (purchase) {
@@ -305,12 +339,10 @@ public class TaServiceImpl implements TaService {
         }
 
         LocalDate confirmDate = bizTradingDate();
-        BigDecimal fromNav = productService.getNavForApplyDate(fromProduct.getId(), sw.getApplyDate());
-        BigDecimal toNav = productService.getNavForApplyDate(toProduct.getId(), sw.getApplyDate());
-        if (fromNav == null || fromNav.compareTo(BigDecimal.ZERO) <= 0
-                || toNav == null || toNav.compareTo(BigDecimal.ZERO) <= 0) {
-            throw ErrorCodeConstants.PRODUCT_NAV_MISSING.exception();
-        }
+        ProductNavDO fromPoint = requireOfficialNav(fromProduct.getId(), sw.getApplyDate());
+        ProductNavDO toPoint = requireOfficialNav(toProduct.getId(), sw.getApplyDate());
+        BigDecimal fromNav = fromPoint.getNav();
+        BigDecimal toNav = toPoint.getNav();
         long outAmount = MoneyUtil.toFen(outShares.multiply(fromNav));
         TradeHoldingPort.RedeemFeeEstimate outFeeEst = holdingService.calcOrConsumeRedeemLots(
                 fromProduct, sw.getCustomerId(), outAmount, outShares, confirmDate, true);
@@ -352,6 +384,7 @@ public class TaServiceImpl implements TaService {
         outConfirm.setApplyDate(sw.getApplyDate());
         outConfirm.setConfirmDate(confirmDate);
         outConfirm.setNav(fromNav);
+        outConfirm.setProductNavId(fromPoint.getId());
         outConfirm.setConfirmShares(outShares);
         outConfirm.setConfirmAmount(outAmount);
         outConfirm.setFee(outFeeEst.feeFen());
@@ -381,6 +414,7 @@ public class TaServiceImpl implements TaService {
         inConfirm.setApplyDate(sw.getApplyDate());
         inConfirm.setConfirmDate(confirmDate);
         inConfirm.setNav(toNav);
+        inConfirm.setProductNavId(toPoint.getId());
         inConfirm.setConfirmShares(inShares);
         inConfirm.setConfirmAmount(inBd.netAmount());
         inConfirm.setFee(inBd.fee());
@@ -801,12 +835,8 @@ public class TaServiceImpl implements TaService {
                     ? quotaShares.divide(redeemApplied, 6, RoundingMode.DOWN).min(BigDecimal.ONE)
                     : BigDecimal.ZERO;
             final BigDecimal ratioUsed = confirmRatio;
-            BigDecimal rawNav = productService.getNavForApplyDate(productId, targetDate);
-            if (rawNav == null || rawNav.compareTo(BigDecimal.ZERO) <= 0) {
-                rawNav = product.getNav() != null && product.getNav().compareTo(BigDecimal.ZERO) > 0
-                        ? product.getNav() : BigDecimal.ONE;
-            }
-            final BigDecimal confirmNav = rawNav;
+            ProductNavDO officialNav = requireOfficialNav(productId, targetDate);
+            final BigDecimal confirmNav = officialNav.getNav();
             for (TradeOrderDO order : submitRedeems) {
                 BigDecimal origShares = nonNullDec(order.getFrozenShares() != null ? order.getFrozenShares() : order.getShares());
                 BigDecimal partShares = origShares.multiply(ratioUsed).setScale(SHARES_SCALE, RoundingMode.DOWN);
@@ -852,6 +882,7 @@ public class TaServiceImpl implements TaService {
                     confirm.setApplyDate(order.getApplyDate());
                     confirm.setConfirmDate(targetDate);
                     confirm.setNav(confirmNav);
+                    confirm.setProductNavId(officialNav.getId());
                     confirm.setConfirmShares(partShares);
                     confirm.setConfirmAmount(feeEst.payoutFen());
                     confirm.setFee(feeEst.feeFen());
@@ -1123,6 +1154,7 @@ public class TaServiceImpl implements TaService {
             redFlush.setApplyDate(orig.getApplyDate());
             redFlush.setConfirmDate(bizDate);
             redFlush.setNav(orig.getNav());
+            redFlush.setProductNavId(orig.getProductNavId());
             redFlush.setConfirmShares(addedShares ? origShares.negate() : origShares);
             redFlush.setConfirmAmount(-origAmt);
             redFlush.setFee(orig.getFee() != null ? -orig.getFee() : 0L);

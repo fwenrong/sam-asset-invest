@@ -54,8 +54,10 @@ public class NavSyncService {
 
         for (ProductDO product : products) {
             try {
+                String requestedSource = StringUtils.hasText(channel) ? channel : navProperties.getProvider();
                 CompositeNavSource.TraceResult trace =
-                        compositeNavSource.fetchWithTrace(product, product.getNavDate(), channel);
+                        compositeNavSource.fetchWithTrace(product, "valuation-file".equalsIgnoreCase(requestedSource)
+                                ? null : product.getNavDate(), channel);
                 channelHits.merge(trace.usedChannel(), 1, Integer::sum);
 
                 if (trace.points().isEmpty()) {
@@ -89,7 +91,7 @@ public class NavSyncService {
                     reqVO.setProfit10k(point.profit10k());
                     reqVO.setAnnualized7d(point.annualized7d());
                     try {
-                        productService.addNav(reqVO);
+                        productService.addNav(reqVO, trace.usedChannel());
                         synced++;
                         productSynced++;
                     } catch (ServiceException dupOrCalendar) {

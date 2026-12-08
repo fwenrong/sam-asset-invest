@@ -16,10 +16,14 @@ public interface TaService {
 
     /**
      * 份额确认（单笔）：
-     * 申购 PAID → CONFIRMED（确认份额、费用，按产品最新净值）；
+     * 申购 PAID → CONFIRMED（按申请日的正式净值确认份额和费用）；
      * 赎回 SUBMIT → CONFIRMED（扣减份额、写台账分录、生成返款单）。
      */
     TaConfirmDO confirmOrder(Long orderId, String operator);
+
+    record OfdConfirmation(BigDecimal nav, BigDecimal shares, long amount, long fee) {}
+
+    void confirmFromOfd(Long orderId, OfdConfirmation report, String operator);
 
     /** 份额登记：申购 CONFIRMED → REGISTERED，写台账分录并加持仓 */
     TaConfirmDO registerPurchase(Long orderId, String operator);

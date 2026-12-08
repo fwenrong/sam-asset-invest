@@ -16,6 +16,7 @@ import java.util.Map;
 public class SamGatewayProperties {
 
     private String defaultChannel = "mock";
+    private boolean allowMock = true;
 
     private int timeoutSeconds = 10;
 
@@ -28,6 +29,7 @@ public class SamGatewayProperties {
         private String endpointUrl;
         private String merchantId;
         private String webhookSecret;
+        private boolean idempotentSubmit;
     }
 
     public ChannelSecretConfig getChannelConfig(String channelCode) {

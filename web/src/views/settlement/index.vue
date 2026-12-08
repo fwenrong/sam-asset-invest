@@ -185,12 +185,14 @@ const GW_BIZ_LABELS: Record<string, string> = {
   CUSTOMER_WITHDRAW: '客户提现',
 }
 const GW_STATUS_LABELS: Record<string, string> = {
+  PREPARED: '待发送',
   PROCESSING: '受理中',
   SUCCESS: '成功',
   BOUNCED: '已退票',
   FAILED: '失败',
 }
 const GW_STATUS_TAG: Record<string, string> = {
+  PREPARED: 'info',
   PROCESSING: 'warning',
   SUCCESS: 'success',
   BOUNCED: 'danger',

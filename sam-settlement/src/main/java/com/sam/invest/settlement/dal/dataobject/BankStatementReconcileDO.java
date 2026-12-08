@@ -17,6 +17,7 @@ import java.time.LocalDateTime;
 public class BankStatementReconcileDO extends BaseDO {
 
     private String batchNo;
+    private String replayKey;
     private LocalDate statementDate;
     private String bankTxnNo;
     private Integer direction;

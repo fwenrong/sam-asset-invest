@@ -12,6 +12,8 @@ public interface BankGatewayAdapter {
     /** 该适配器支持的 providerType（如 MOCK / OFFLINE_FLOW / HTTP_REST） */
     String providerType();
 
+    default void validateSubmission(BankGatewayChannelDO channel) {}
+
     record GatewaySubmitRequest(
             BankGatewayChannelDO channel,
             BankGatewayTxnDO txn,
@@ -30,7 +32,7 @@ public interface BankGatewayAdapter {
     }
 
     record GatewayQueryResult(
-            /** PROCESSING / SUCCESS / BOUNCED / FAILED / UNKNOWN */
+            /** PROCESSING / SUCCESS / BOUNCED / FAILED / UNKNOWN / NOT_FOUND */
             String status,
             String providerTxnNo,
             String rawPayload,

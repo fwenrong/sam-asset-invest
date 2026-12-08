@@ -158,21 +158,31 @@ public class EodBatchServiceImpl implements EodBatchService {
                 case STEP_AUTO_RECONCILE -> {
                     BankGatewayService gwSvc = bankGatewayServiceProvider.getIfAvailable();
                     int gwSettled = 0;
+                    int gwFailed = 0;
+                    long gwOpen = 0;
                     if (gwSvc != null) {
                         Map<String, Object> pollRes = gwSvc.pollProcessingTransactions(null, 50);
                         gwSettled = toInt(pollRes.get("settledSuccess")) + toInt(pollRes.get("settledBounced"));
+                        gwFailed = toInt(pollRes.get("failed"));
+                        gwOpen = gwSvc.countUnsettledThrough(targetDate);
                     }
                     List<Map<String, Object>> ledgerDiffs = taService.dailyCheck();
                     Map<String, Object> bankRes = bankReconcileService.runAutoReconcile(targetDate, op);
                     int diffCnt = ledgerDiffs.size();
                     int openBank = toInt(bankRes.get("openDiscrepancies"));
-                    processed = diffCnt + toInt(bankRes.get("newlyMatched")) + openBank + gwSettled;
+                    int carriedBank = toInt(bankRes.get("carriedDiscrepancies"));
+                    int fundDiffs = toInt(bankRes.get("fundLedgerDifferences"));
                     success = toInt(bankRes.get("newlyMatched")) + gwSettled;
-                    failed = diffCnt + openBank;
-                    status = diffCnt > 0 ? "PARTIAL" : "SUCCESS";
+                    failed = diffCnt + fundDiffs + openBank + carriedBank + gwFailed;
+                    processed = success + failed;
+                    status = failed > 0 || gwOpen > 0 || toInt(bankRes.get("processingBills")) > 0 ? "PARTIAL" : "SUCCESS";
                     summary = "TA台账持仓差异=" + diffCnt + "，网关查证终态=" + gwSettled
+                            + "，客户资金台账差异=" + fundDiffs
+                            + "，网关查证失败=" + gwFailed + "，网关在途=" + gwOpen
                             + "，银行新勾兑=" + toInt(bankRes.get("newlyMatched"))
-                            + "，自动完成单据=" + toInt(bankRes.get("autoConfirmed")) + "，未平账银行差异=" + openBank;
+                            + "，自动完成单据=" + toInt(bankRes.get("autoConfirmed"))
+                            + "，未平账银行差异=" + openBank + "，前期未平账差异=" + carriedBank
+                            + "，在途清算单=" + toInt(bankRes.get("processingBills"));
                 }
                 default -> throw new ServiceException(400, "未知日终步骤：" + code);
             }

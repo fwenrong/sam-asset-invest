@@ -95,6 +95,11 @@ public class SettlementServiceImpl implements SettlementService {
     /** 监听订单撤单事件：同事务内作废关联的未决（PENDING）清算单据 */
     @EventListener
     public void onOrderCancelled(OrderCancelledEvent event) {
+        if (billMapper.selectList(new LambdaQueryWrapper<SettlementBillDO>()
+                .eq(SettlementBillDO::getOrderId, event.orderId())
+                .last("FOR UPDATE")).stream().anyMatch(bill -> "PROCESSING".equals(bill.getStatus()))) {
+            throw new ServiceException(409, "清算指令在途，需查证资金结果后再撤单");
+        }
         int cancelled = billMapper.update(null, new LambdaUpdateWrapper<SettlementBillDO>()
                 .eq(SettlementBillDO::getOrderId, event.orderId())
                 .eq(SettlementBillDO::getStatus, "PENDING")
@@ -153,6 +158,9 @@ public class SettlementServiceImpl implements SettlementService {
         if (bill.getBizType() == null || bill.getBizType() != BIZ_REDEEM_BILL) {
             throw new ServiceException(400, "仅返款单可发起划款");
         }
+        if (!claimGatewayBill(billId, bill.getStatus())) {
+            return;
+        }
         String operator = getUsernameOrSystem();
         BankGatewayService gateway = bankGatewayServiceProvider.getIfAvailable();
         if (gateway == null) {
@@ -166,7 +174,7 @@ public class SettlementServiceImpl implements SettlementService {
             }
             int updated = billMapper.update(null, new LambdaUpdateWrapper<SettlementBillDO>()
                     .eq(SettlementBillDO::getId, billId)
-                    .eq(SettlementBillDO::getStatus, "PENDING")
+                    .eq(SettlementBillDO::getStatus, "PROCESSING")
                     .set(SettlementBillDO::getStatus, "TRANSFERRED")
                     .set(SettlementBillDO::getChannelName, bankChannel.name())
                     .set(SettlementBillDO::getChannelCode, "mock")
@@ -186,7 +194,7 @@ public class SettlementServiceImpl implements SettlementService {
         String nextStatus = outcome.asyncProcessing() ? "PROCESSING" : "TRANSFERRED";
         int updated = billMapper.update(null, new LambdaUpdateWrapper<SettlementBillDO>()
                 .eq(SettlementBillDO::getId, billId)
-                .eq(SettlementBillDO::getStatus, "PENDING")
+                .eq(SettlementBillDO::getStatus, "PROCESSING")
                 .set(SettlementBillDO::getStatus, nextStatus)
                 .set(SettlementBillDO::getChannelCode, outcome.channelCode())
                 .set(SettlementBillDO::getChannelName, outcome.channelName())
@@ -210,8 +218,8 @@ public class SettlementServiceImpl implements SettlementService {
         if (bill.getBizType() == null || bill.getBizType() != BIZ_PURCHASE_BILL) {
             throw new ServiceException(400, "仅缴款单可发起银行代扣");
         }
-        if (!"PENDING".equals(bill.getStatus())) {
-            throw ErrorCodeConstants.BILL_STATUS_TRANSFER_INVALID.exception();
+        if (!claimGatewayBill(billId, bill.getStatus())) {
+            return;
         }
         String operator = getUsernameOrSystem();
         BankGatewayService gateway = bankGatewayServiceProvider.getIfAvailable();
@@ -224,7 +232,7 @@ public class SettlementServiceImpl implements SettlementService {
         String nextStatus = outcome.asyncProcessing() ? "PROCESSING" : "PENDING";
         int updated = billMapper.update(null, new LambdaUpdateWrapper<SettlementBillDO>()
                 .eq(SettlementBillDO::getId, billId)
-                .eq(SettlementBillDO::getStatus, "PENDING")
+                .eq(SettlementBillDO::getStatus, "PROCESSING")
                 .set(SettlementBillDO::getStatus, nextStatus)
                 .set(SettlementBillDO::getChannelCode, outcome.channelCode())
                 .set(SettlementBillDO::getChannelName, outcome.channelName())
@@ -238,6 +246,20 @@ public class SettlementServiceImpl implements SettlementService {
         if (!outcome.asyncProcessing()) {
             confirmArrival(billId);
         }
+    }
+
+    private boolean claimGatewayBill(Long billId, String status) {
+        if ("PROCESSING".equals(status) || "TRANSFERRED".equals(status)
+                || "ARRIVED".equals(status) || "COMPLETED".equals(status)) {
+            return false;
+        }
+        if (!"PENDING".equals(status)) {
+            throw ErrorCodeConstants.BILL_STATUS_TRANSFER_INVALID.exception();
+        }
+        return billMapper.update(null, new LambdaUpdateWrapper<SettlementBillDO>()
+                .eq(SettlementBillDO::getId, billId)
+                .eq(SettlementBillDO::getStatus, "PENDING")
+                .set(SettlementBillDO::getStatus, "PROCESSING")) > 0;
     }
 
     @Override
@@ -294,12 +316,8 @@ public class SettlementServiceImpl implements SettlementService {
             if (StringUtils.hasText(providerTxnNo) && StringUtils.hasText(bill.getChannelAccountNo())) {
                 // 自动记一笔已匹配的银行出金流水用于三方勾兑台账闭环
                 String txnNo = providerTxnNo.trim();
-                try {
-                    bankTransactionService.recordOutflow(bill, txnNo,
-                            StringUtils.hasText(bill.getChannelName()) ? bill.getChannelName() : source);
-                } catch (Exception ex) {
-                    log.debug("[completeBillFromGateway] skip duplicate/unmatched outflow: {}", ex.getMessage());
-                }
+                bankTransactionService.recordOutflow(bill, txnNo,
+                        StringUtils.hasText(bill.getChannelName()) ? bill.getChannelName() : source);
             }
             SettlementBillDO refreshed = billMapper.selectById(billId);
             if (refreshed != null && ("PROCESSING".equals(refreshed.getStatus()) || "TRANSFERRED".equals(refreshed.getStatus()))) {
