@@ -50,5 +50,11 @@ public class CustomerDO extends BaseDO {
     /** 状态：0-正常 1-冻结 */
     private Integer status;
 
+    /** 所属机构编码 */
+    private String orgCode;
+
+    /** 归属客户经理/经办人 ID */
+    private Long ownerUserId;
+
     private String remark;
 }

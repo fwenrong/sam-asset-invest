@@ -49,3 +49,48 @@ export function getHoldingPage(params: HoldingPageQuery) {
 export function getHoldingsByCustomer(customerId: string) {
   return request.get('/holding/list-by-customer', { params: { customerId } }) as Promise<HoldingRow[]>
 }
+
+export interface HoldingSnapshotRow {
+  id: string
+  snapshotDate: string
+  customerId: string
+  customerName: string
+  productId: string
+  productCode: string
+  productName: string
+  orgCode: string
+  shares: string
+  frozenShares: string
+  availableShares: string
+  costAmount: string
+  nav: string
+  marketValue: string
+  unrealizedProfit: string
+  profitRate: string
+  dividendMethod: number
+}
+
+export function generateHoldingSnapshots(snapshotDate?: string) {
+  return request.post('/holding/snapshot/generate', null, { params: { snapshotDate } }) as Promise<{
+    snapshotDate: string
+    rowCount: number
+    totalMarketValueFen: number
+    totalCostAmountFen: number
+    totalUnrealizedProfitFen: number
+  }>
+}
+
+export function getHoldingSnapshotPage(params: {
+  snapshotDate?: string
+  customerId?: string
+  productId?: string
+  keyword?: string
+  pageNo: number
+  pageSize: number
+}) {
+  return request.get('/holding/snapshot/page', { params }) as Promise<{ total: number; list: HoldingSnapshotRow[] }>
+}
+
+export function getHoldingSnapshotSummary(snapshotDate?: string) {
+  return request.get('/holding/snapshot/summary', { params: { snapshotDate } }) as Promise<Record<string, any>>
+}

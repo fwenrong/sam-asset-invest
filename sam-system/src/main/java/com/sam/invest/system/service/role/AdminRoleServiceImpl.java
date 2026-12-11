@@ -166,6 +166,13 @@ public class AdminRoleServiceImpl implements AdminRoleService {
         role.setName(reqVO.getName());
         role.setCode(reqVO.getCode());
         role.setSort(reqVO.getSort() == null ? 0 : reqVO.getSort());
+        String scope = StringUtils.hasText(reqVO.getDataScope()) ? reqVO.getDataScope().trim().toUpperCase() : "ALL";
+        if (!Set.of("ALL", "ORG", "SELF").contains(scope)) {
+            throw ErrorCodeConstants.ROLE_DATA_SCOPE_INVALID.exception();
+        }
+        role.setDataScope(scope);
+        role.setScopeProductTypes(StringUtils.hasText(reqVO.getScopeProductTypes())
+                ? reqVO.getScopeProductTypes().trim() : null);
         role.setRemark(reqVO.getRemark());
     }
 
@@ -199,6 +206,8 @@ public class AdminRoleServiceImpl implements AdminRoleService {
         vo.setCode(role.getCode());
         vo.setSort(role.getSort());
         vo.setStatus(role.getStatus());
+        vo.setDataScope(StringUtils.hasText(role.getDataScope()) ? role.getDataScope() : "ALL");
+        vo.setScopeProductTypes(role.getScopeProductTypes());
         vo.setRemark(role.getRemark());
         vo.setCreateTime(role.getCreateTime());
         return vo;

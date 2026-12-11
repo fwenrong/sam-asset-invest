@@ -5,7 +5,14 @@ import org.springframework.util.StringUtils;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
+import java.security.KeyFactory;
 import java.security.MessageDigest;
+import java.security.PrivateKey;
+import java.security.PublicKey;
+import java.security.Signature;
+import java.security.spec.PKCS8EncodedKeySpec;
+import java.security.spec.X509EncodedKeySpec;
+import java.util.Base64;
 import java.util.HexFormat;
 import java.util.regex.Pattern;
 
@@ -48,6 +55,52 @@ public final class GatewayCryptoUtil {
         return MessageDigest.isEqual(
                 expected.getBytes(StandardCharsets.UTF_8),
                 sigClean.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** RSA-SHA256 私钥加签（PKCS#8 Base64/PEM → Base64 签名） */
+    public static String signRsaSha256(String privateKeyPem, String payload) {
+        try {
+            byte[] der = decodePemOrBase64(privateKeyPem);
+            PrivateKey key = KeyFactory.getInstance("RSA").generatePrivate(new PKCS8EncodedKeySpec(der));
+            Signature sig = Signature.getInstance("SHA256withRSA");
+            sig.initSign(key);
+            sig.update(payload.getBytes(StandardCharsets.UTF_8));
+            return Base64.getEncoder().encodeToString(sig.sign());
+        } catch (Exception ex) {
+            throw new IllegalStateException("RSA-SHA256 sign error: " + ex.getMessage(), ex);
+        }
+    }
+
+    /** RSA-SHA256 公钥验签（X.509 Base64/PEM） */
+    public static boolean verifyRsaSha256(String publicKeyPem, String timestamp, String rawBody, String providedSig) {
+        if (!StringUtils.hasText(publicKeyPem) || !StringUtils.hasText(providedSig)) {
+            return false;
+        }
+        try {
+            String sigClean = providedSig.trim();
+            if (sigClean.regionMatches(true, 0, "rsa2=", 0, 5)) {
+                sigClean = sigClean.substring(5);
+            } else if (sigClean.regionMatches(true, 0, "rsa=", 0, 4)) {
+                sigClean = sigClean.substring(4);
+            }
+            byte[] der = decodePemOrBase64(publicKeyPem);
+            PublicKey key = KeyFactory.getInstance("RSA").generatePublic(new X509EncodedKeySpec(der));
+            Signature verifier = Signature.getInstance("SHA256withRSA");
+            verifier.initVerify(key);
+            String canonical = (timestamp == null ? "" : timestamp.trim()) + "\n" + (rawBody == null ? "" : rawBody);
+            verifier.update(canonical.getBytes(StandardCharsets.UTF_8));
+            return verifier.verify(Base64.getDecoder().decode(sigClean));
+        } catch (Exception ex) {
+            return false;
+        }
+    }
+
+    private static byte[] decodePemOrBase64(String pem) {
+        String clean = pem
+                .replaceAll("-----BEGIN [^-]+-----", "")
+                .replaceAll("-----END [^-]+-----", "")
+                .replaceAll("\\s+", "");
+        return Base64.getDecoder().decode(clean);
     }
 
     /** 银行卡号 Luhn 算法校验（支持 12~19 位数字，对演示 6222 等固定前缀按规则容错或严格校验） */

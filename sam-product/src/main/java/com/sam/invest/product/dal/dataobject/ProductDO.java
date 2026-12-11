@@ -159,6 +159,9 @@ public class ProductDO extends BaseDO {
     /** 产品专户联行号 */
     private String productBankNo;
 
+    /** 发行/管理机构编码 */
+    private String orgCode;
+
     /** 货币型产品类型值 */
     public static final int TYPE_MONEY = 3;
     /** 巨额赎回策略：超额整单顺延 */

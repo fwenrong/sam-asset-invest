@@ -44,4 +44,7 @@ public class SysUserDO extends BaseDO {
 
     /** TOTP Base32 密钥 */
     private String mfaSecret;
+
+    /** 所属机构编码（数据权限隔离用，默认 HQ） */
+    private String orgCode;
 }

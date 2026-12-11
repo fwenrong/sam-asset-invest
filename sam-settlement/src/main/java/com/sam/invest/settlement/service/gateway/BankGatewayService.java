@@ -37,8 +37,19 @@ public interface BankGatewayService {
     /** 为清算单据（代扣/划款）路由并发起资金网关指令 */
     GatewaySubmitOutcome submitBillOrder(SettlementBillDO bill, String bizType, String channelCode, String remark);
 
-    /** 接收并验签外部银行/支付通道异步 Webhook 回调（HMAC-SHA256 + 时间戳防重放） */
-    Map<String, Object> handleWebhookCallback(String channelCode, String timestamp, String signature, String rawBody);
+    /** 接收并验签外部银行/支付通道异步 Webhook 回调（HMAC-SHA256 / RSA2 + 时间戳与Nonce防重放） */
+    default Map<String, Object> handleWebhookCallback(String channelCode, String timestamp, String signature, String rawBody) {
+        return handleWebhookCallback(channelCode, timestamp, signature, null, rawBody);
+    }
+
+    Map<String, Object> handleWebhookCallback(String channelCode, String timestamp, String signature,
+                                              String nonce, String rawBody);
+
+    /** 从外部直联网关主动拉取对账单并自动触发三方勾兑 */
+    Map<String, Object> pullChannelStatements(String channelCode, java.time.LocalDate statementDate, String operator);
+
+    /** 校验通道签名配置与直联参数就绪状态（不暴露密钥原文） */
+    Map<String, Object> inspectChannelReadiness(String channelCode);
 
     /** 运营端受控触发仿真异步通道回调（到账 / 退票），仅限 MOCK / OFFLINE_FLOW */
     Map<String, Object> manualTriggerCallback(String gatewayTxnNo, String targetStatus, String failReason);

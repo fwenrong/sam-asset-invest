@@ -36,4 +36,13 @@ public class ProductNavDO extends BaseDO {
     /** 七日年化收益率（%，货币型） */
     @TableField("annualized_7d")
     private BigDecimal annualized7d;
+
+    /** 净值版本号（默认 1，正式净值更正每次 +1） */
+    private Integer version;
+
+    /** 是否经历过正式净值更正：0-否 1-是 */
+    private Integer correctedFlag;
+
+    /** 最近一次更正原因 */
+    private String correctionReason;
 }

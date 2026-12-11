@@ -22,6 +22,9 @@ public class UserSaveReqVO {
     private String mobile;
     private String email;
 
+    /** 所属机构编码（默认 HQ） */
+    private String orgCode;
+
     /** 角色集合 */
     private List<Long> roleIds;
 }

@@ -28,7 +28,11 @@ public class SamGatewayProperties {
     public static class ChannelSecretConfig {
         private String endpointUrl;
         private String merchantId;
+        private String signType;
         private String webhookSecret;
+        private String privateKeyPem;
+        private String publicKeyPem;
+        private String statementPath;
         private boolean idempotentSubmit;
     }
 

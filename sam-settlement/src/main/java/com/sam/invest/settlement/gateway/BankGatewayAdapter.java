@@ -68,4 +68,17 @@ public interface BankGatewayAdapter {
 
     /** 银行卡四要素实名认证 */
     FourFactorResult verifyFourFactor(FourFactorRequest request);
+
+    record StatementFetchResult(
+            boolean supported,
+            String format,
+            String rawContent,
+            String message
+    ) {
+    }
+
+    /** 主动拉取指定渠道指定对账日期的银行外部对账单明细（CSV/JSON内容），供自动勾兑流水线消费 */
+    default StatementFetchResult fetchStatements(BankGatewayChannelDO channel, java.time.LocalDate statementDate) {
+        return new StatementFetchResult(false, "NONE", "", "该通道未实现在线拉取对账单，请使用本地上传对账单导入");
+    }
 }

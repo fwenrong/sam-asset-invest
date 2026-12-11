@@ -22,11 +22,14 @@ import com.sam.invest.settlement.dal.mysql.BankGatewayTxnMapper;
 import com.sam.invest.settlement.gateway.BankGatewayAdapter;
 import com.sam.invest.settlement.gateway.GatewayCryptoUtil;
 import com.sam.invest.settlement.gateway.SamGatewayProperties;
+import com.sam.invest.settlement.service.BankReconcileService;
 import com.sam.invest.settlement.service.SettlementService;
+import com.sam.invest.settlement.controller.flow.vo.BankReconcileImportReqVO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -70,6 +73,8 @@ public class BankGatewayServiceImpl implements BankGatewayService, BankCardVerif
     private final JsonMapper jsonMapper;
     private final ObjectProvider<SettlementService> settlementServiceProvider;
     private final ObjectProvider<CustomerFundAccountService> fundAccountServiceProvider;
+    private final ObjectProvider<BankReconcileService> reconcileServiceProvider;
+    private final ObjectProvider<StringRedisTemplate> redisTemplateProvider;
     private final PlatformTransactionManager transactionManager;
 
     @Override
@@ -92,6 +97,8 @@ public class BankGatewayServiceImpl implements BankGatewayService, BankCardVerif
                 .set(reqVO.getPriority() != null, BankGatewayChannelDO::getPriority, reqVO.getPriority())
                 .set(reqVO.getEndpointUrl() != null, BankGatewayChannelDO::getEndpointUrl, Objects.toString(reqVO.getEndpointUrl(), "").trim())
                 .set(reqVO.getMerchantId() != null, BankGatewayChannelDO::getMerchantId, Objects.toString(reqVO.getMerchantId(), "").trim())
+                .set(StringUtils.hasText(reqVO.getSignType()), BankGatewayChannelDO::getSignType, reqVO.getSignType() != null ? reqVO.getSignType().trim().toUpperCase() : null)
+                .set(StringUtils.hasText(reqVO.getStatementPath()), BankGatewayChannelDO::getStatementPath, reqVO.getStatementPath() != null ? reqVO.getStatementPath().trim() : null)
                 .set(reqVO.getRemark() != null, BankGatewayChannelDO::getRemark, Objects.toString(reqVO.getRemark(), "").trim())
                 .set(BankGatewayChannelDO::getUpdater, op));
         return channelMapper.selectById(exists.getId());
@@ -373,12 +380,13 @@ public class BankGatewayServiceImpl implements BankGatewayService, BankCardVerif
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public Map<String, Object> handleWebhookCallback(String channelCode, String timestamp, String signature, String rawBody) {
+    public Map<String, Object> handleWebhookCallback(String channelCode, String timestamp, String signature,
+                                                     String nonce, String rawBody) {
         BankGatewayChannelDO channel = channelMapper.selectByChannelCode(channelCode);
         if (channel == null || !Integer.valueOf(1).equals(channel.getEnabled())) {
             throw new ServiceException(404, "未找到已启用的网关通道：" + channelCode);
         }
-        verifyWebhookSecurity(channel, timestamp, signature, rawBody);
+        verifyWebhookSecurity(channel, timestamp, signature, nonce, rawBody);
 
         JsonNode root;
         try {
@@ -391,6 +399,57 @@ public class BankGatewayServiceImpl implements BankGatewayService, BankCardVerif
         String status = root.path("status").asString("");
         String failReason = root.path("failReason").asString("");
         return applyTerminalOutcome(gatewayTxnNo, providerTxnNo, status, failReason, rawBody, "WEBHOOK:" + channelCode);
+    }
+
+    @Override
+    public Map<String, Object> pullChannelStatements(String channelCode, java.time.LocalDate statementDate, String operator) {
+        BankGatewayChannelDO channel = channelMapper.selectByChannelCode(channelCode);
+        if (channel == null || !Integer.valueOf(1).equals(channel.getEnabled())) {
+            throw new ServiceException(404, "未找到已启用的网关通道：" + channelCode);
+        }
+        java.time.LocalDate targetDate = statementDate != null ? statementDate : java.time.LocalDate.now();
+        BankGatewayAdapter adapter = resolveAdapter(channel.getProviderType());
+        adapter.validateSubmission(channel);
+        BankGatewayAdapter.StatementFetchResult fetched = adapter.fetchStatements(channel, targetDate);
+        if (!fetched.supported()) {
+            throw new ServiceException(400, fetched.message());
+        }
+        if (!StringUtils.hasText(fetched.rawContent())) {
+            return Map.of("channelCode", channelCode, "statementDate", targetDate.toString(),
+                    "importedRows", 0, "message", "外部通道当日无新增对账明细");
+        }
+        BankReconcileImportReqVO importReq = new BankReconcileImportReqVO();
+        importReq.setStatementDate(targetDate);
+        importReq.setCsvContent(fetched.rawContent());
+        BankReconcileService reconcileService = reconcileServiceProvider.getObject();
+        Map<String, Object> res = new HashMap<>(reconcileService.importAndReconcile(importReq, operator));
+        res.put("channelCode", channelCode);
+        res.put("source", "GATEWAY_PULL");
+        return res;
+    }
+
+    @Override
+    public Map<String, Object> inspectChannelReadiness(String channelCode) {
+        BankGatewayChannelDO channel = channelMapper.selectByChannelCode(channelCode);
+        if (channel == null) {
+            throw new ServiceException(404, "网关通道不存在：" + channelCode);
+        }
+        SamGatewayProperties.ChannelSecretConfig cfg = properties.getChannelConfig(channelCode);
+        String endpoint = StringUtils.hasText(channel.getEndpointUrl()) ? channel.getEndpointUrl()
+                : (cfg != null ? cfg.getEndpointUrl() : null);
+        String signType = cfg != null && StringUtils.hasText(cfg.getSignType()) ? cfg.getSignType()
+                : (StringUtils.hasText(channel.getSignType()) ? channel.getSignType() : "HMAC_SHA256");
+        Map<String, Object> res = new HashMap<>();
+        res.put("channelCode", channel.getChannelCode());
+        res.put("providerType", channel.getProviderType());
+        res.put("enabled", Integer.valueOf(1).equals(channel.getEnabled()));
+        res.put("allowMock", properties.isAllowMock());
+        res.put("signType", signType);
+        res.put("endpointConfigured", StringUtils.hasText(endpoint));
+        res.put("hmacSecretConfigured", cfg != null && StringUtils.hasText(cfg.getWebhookSecret()));
+        res.put("rsaPrivateKeyConfigured", cfg != null && StringUtils.hasText(cfg.getPrivateKeyPem()));
+        res.put("rsaPublicKeyConfigured", cfg != null && StringUtils.hasText(cfg.getPublicKeyPem()));
+        return res;
     }
 
     @Override
@@ -614,7 +673,8 @@ public class BankGatewayServiceImpl implements BankGatewayService, BankCardVerif
                 "status", txn.getStatus(), "bizType", txn.getBizType());
     }
 
-    private void verifyWebhookSecurity(BankGatewayChannelDO channel, String timestamp, String signature, String rawBody) {
+    private void verifyWebhookSecurity(BankGatewayChannelDO channel, String timestamp, String signature,
+                                       String nonce, String rawBody) {
         long maxSkew = Math.max(30L, properties.getWebhookMaxSkewSeconds());
         long tsEpoch;
         try {
@@ -627,7 +687,33 @@ public class BankGatewayServiceImpl implements BankGatewayService, BankCardVerif
             throw new ServiceException(401, "Webhook 时间戳超出防重放窗口");
         }
 
+        if (StringUtils.hasText(nonce)) {
+            StringRedisTemplate redis = redisTemplateProvider.getIfAvailable();
+            if (redis != null) {
+                String nonceKey = "sam:gw:webhook:nonce:" + channel.getChannelCode() + ":" + nonce.trim();
+                Boolean accepted = redis.opsForValue().setIfAbsent(nonceKey, "1", java.time.Duration.ofSeconds(maxSkew));
+                if (!Boolean.TRUE.equals(accepted)) {
+                    throw new ServiceException(401, "Webhook Nonce 重复，拒绝重放回调");
+                }
+            }
+        }
+
         SamGatewayProperties.ChannelSecretConfig cfg = properties.getChannelConfig(channel.getChannelCode());
+        String signType = cfg != null && StringUtils.hasText(cfg.getSignType())
+                ? cfg.getSignType().trim().toUpperCase()
+                : (StringUtils.hasText(channel.getSignType()) ? channel.getSignType().trim().toUpperCase() : "HMAC_SHA256");
+
+        if ("RSA_SHA256".equals(signType) || "RSA2".equals(signType)) {
+            String pubKey = cfg != null && StringUtils.hasText(cfg.getPublicKeyPem()) ? cfg.getPublicKeyPem().trim() : null;
+            if (!StringUtils.hasText(pubKey)) {
+                throw new ServiceException(401, "外部网关通道未配置 RSA 公钥，禁止未授权回调");
+            }
+            if (!GatewayCryptoUtil.verifyRsaSha256(pubKey, timestamp, rawBody, signature)) {
+                throw new ServiceException(401, "Webhook RSA-SHA256 签名校验失败");
+            }
+            return;
+        }
+
         String secret = cfg != null && StringUtils.hasText(cfg.getWebhookSecret()) ? cfg.getWebhookSecret().trim() : null;
         if (!StringUtils.hasText(secret)) {
             if ("MOCK".equals(channel.getProviderType()) || "OFFLINE_FLOW".equals(channel.getProviderType())) {

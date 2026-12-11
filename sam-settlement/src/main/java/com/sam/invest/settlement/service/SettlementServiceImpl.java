@@ -14,12 +14,18 @@ import com.sam.invest.product.service.ProductService;
 import com.sam.invest.settlement.channel.BankChannel;
 import com.sam.invest.settlement.channel.TransferInstruction;
 import com.sam.invest.settlement.channel.TransferResult;
+import com.sam.invest.settlement.gateway.SamGatewayProperties;
 import com.sam.invest.settlement.dal.dataobject.BillAggRow;
 import com.sam.invest.settlement.dal.dataobject.SettlementBillDO;
 import com.sam.invest.settlement.dal.mysql.SettlementBillMapper;
 import com.sam.invest.settlement.enums.ErrorCodeConstants;
 import com.sam.invest.settlement.service.BankTransactionService;
 import com.sam.invest.settlement.service.gateway.BankGatewayService;
+import com.sam.invest.system.enums.ApprovalActionType;
+import com.sam.invest.system.service.DataScopeService;
+import com.sam.invest.system.service.approval.ApprovalPolicyChecker;
+import com.sam.invest.system.service.scope.DataScopeInfo;
+import com.sam.invest.system.service.scope.DataScopeServiceImpl;
 import com.sam.invest.trade.dal.dataobject.TradeOrderDO;
 import com.sam.invest.trade.enums.OrderActionEnum;
 import com.sam.invest.trade.enums.OrderStatusEnum;
@@ -39,6 +45,7 @@ import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 import static com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem;
 
@@ -68,8 +75,11 @@ public class SettlementServiceImpl implements SettlementService {
     private final ProductService productService;
     private final BankTransactionService bankTransactionService;
     private final BankChannel bankChannel;
+    private final SamGatewayProperties gatewayProperties;
     private final SerialService serialService;
     private final ObjectProvider<BankGatewayService> bankGatewayServiceProvider;
+    private final DataScopeService dataScopeService;
+    private final ApprovalPolicyChecker approvalPolicyChecker;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -158,12 +168,17 @@ public class SettlementServiceImpl implements SettlementService {
         if (bill.getBizType() == null || bill.getBizType() != BIZ_REDEEM_BILL) {
             throw new ServiceException(400, "仅返款单可发起划款");
         }
+        approvalPolicyChecker.checkDirectAllowed(ApprovalActionType.PAYOUT_RELEASE, bill.getAmount(),
+                "该返款单金额触发或策略开启双人复核，请先提交复核工单并在复核中心审批后放行");
         if (!claimGatewayBill(billId, bill.getStatus())) {
             return;
         }
         String operator = getUsernameOrSystem();
         BankGatewayService gateway = bankGatewayServiceProvider.getIfAvailable();
         if (gateway == null) {
+            if (!gatewayProperties.isAllowMock()) {
+                throw new ServiceException(503, "生产环境严禁使用 MockBankChannel 模拟划款");
+            }
             // 兜底旧同步模拟通道
             TransferResult result = bankChannel.transfer(new TransferInstruction(
                     bill.getBillNo(), bill.getCustomerId(), bill.getCustomerName(),
@@ -374,6 +389,7 @@ public class SettlementServiceImpl implements SettlementService {
         bill.setCustomerId(order.getCustomerId());
         bill.setCustomerName(order.getCustomerName());
         bill.setAmount(order.getAmount());
+        bill.setOrgCode(DataScopeServiceImpl.normalizeOrg(order.getOrgCode()));
         fillBankInfo(bill, order.getCustomerId());
         fillChannelAccount(bill, order.getProductId());
         bill.setStatus("PENDING");
@@ -416,15 +432,23 @@ public class SettlementServiceImpl implements SettlementService {
 
     @Override
     public PageResult<SettlementBillDO> getBillPage(Integer bizType, String status, String keyword, int pageNo, int pageSize) {
-        Page<SettlementBillDO> page = billMapper.selectPage(new Page<>(pageNo, pageSize),
-                new LambdaQueryWrapper<SettlementBillDO>()
-                        .eq(bizType != null, SettlementBillDO::getBizType, bizType)
-                        .eq(StringUtils.hasText(status), SettlementBillDO::getStatus, status)
-                        .and(StringUtils.hasText(keyword), w -> w
-                                .like(SettlementBillDO::getCustomerName, keyword)
-                                .or().like(SettlementBillDO::getBillNo, keyword)
-                                .or().like(SettlementBillDO::getOrderNo, keyword))
-                        .orderByDesc(SettlementBillDO::getId));
+        DataScopeInfo scope = dataScopeService.getCurrentUserScope();
+        LambdaQueryWrapper<SettlementBillDO> qw = new LambdaQueryWrapper<SettlementBillDO>()
+                .eq(!scope.isAllOrg(), SettlementBillDO::getOrgCode, scope.getOrgCode())
+                .eq(bizType != null, SettlementBillDO::getBizType, bizType)
+                .eq(StringUtils.hasText(status), SettlementBillDO::getStatus, status)
+                .and(StringUtils.hasText(keyword), w -> w
+                        .like(SettlementBillDO::getCustomerName, keyword)
+                        .or().like(SettlementBillDO::getBillNo, keyword)
+                        .or().like(SettlementBillDO::getOrderNo, keyword))
+                .orderByDesc(SettlementBillDO::getId);
+        if (scope.isProductTypeRestricted()) {
+            String ptList = scope.getAllowedProductTypes().stream().map(String::valueOf).collect(Collectors.joining(","));
+            qw.and(w -> w.isNull(SettlementBillDO::getOrderId)
+                    .or().inSql(SettlementBillDO::getOrderId,
+                            "SELECT o.id FROM trade_order o INNER JOIN product p ON o.product_id = p.id WHERE p.type IN (" + ptList + ")"));
+        }
+        Page<SettlementBillDO> page = billMapper.selectPage(new Page<>(pageNo, pageSize), qw);
         return PageResult.of(page.getTotal(), page.getRecords());
     }
 
@@ -478,6 +502,7 @@ public class SettlementServiceImpl implements SettlementService {
         bill.setCustomerId(order.getCustomerId());
         bill.setCustomerName(order.getCustomerName());
         bill.setAmount(order.getAmount());
+        bill.setOrgCode(DataScopeServiceImpl.normalizeOrg(order.getOrgCode()));
         fillBankInfo(bill, order.getCustomerId());
         fillChannelAccount(bill, order.getProductId());
         bill.setStatus("PENDING");
@@ -510,7 +535,37 @@ public class SettlementServiceImpl implements SettlementService {
         if (bill == null) {
             throw ErrorCodeConstants.BILL_NOT_EXISTS.exception();
         }
+        dataScopeService.checkOrg(bill.getOrgCode());
         return bill;
+    }
+
+    @Override
+    public SettlementBillDO getBillDetail(Long billId) {
+        return getValidBill(billId);
+    }
+
+    @Override
+    public SettlementBillDO getRedeemBillByOrderId(Long orderId) {
+        return billMapper.selectByOrderId(orderId, BIZ_REDEEM_BILL);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public boolean adjustPendingRedeemBillAmount(Long orderId, Long newAmountFen, String reason) {
+        if (orderId == null || newAmountFen == null || newAmountFen < 0L) {
+            return false;
+        }
+        SettlementBillDO bill = billMapper.selectByOrderId(orderId, BIZ_REDEEM_BILL);
+        if (bill == null || !"PENDING".equals(bill.getStatus())) {
+            return false;
+        }
+        int updated = billMapper.update(null, new LambdaUpdateWrapper<SettlementBillDO>()
+                .eq(SettlementBillDO::getId, bill.getId())
+                .eq(SettlementBillDO::getStatus, "PENDING")
+                .set(SettlementBillDO::getAmount, newAmountFen)
+                .set(SettlementBillDO::getRemark, reason)
+                .set(SettlementBillDO::getUpdater, getUsernameOrSystem()));
+        return updated > 0;
     }
 
     private String nextBillNo(String prefix) {

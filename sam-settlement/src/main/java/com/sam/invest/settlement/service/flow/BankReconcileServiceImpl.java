@@ -18,6 +18,8 @@ import com.sam.invest.settlement.dal.mysql.SettlementBillMapper;
 import com.sam.invest.settlement.service.BankReconcileService;
 import com.sam.invest.settlement.service.SettlementService;
 import com.sam.invest.settlement.service.gateway.BankGatewayService;
+import com.sam.invest.system.enums.ApprovalActionType;
+import com.sam.invest.system.service.approval.ApprovalPolicyChecker;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DuplicateKeyException;
@@ -66,6 +68,7 @@ public class BankReconcileServiceImpl implements BankReconcileService {
     private final SerialService serialService;
     private final ObjectProvider<SettlementService> settlementServiceProvider;
     private final ObjectProvider<BankGatewayService> gatewayServiceProvider;
+    private final ApprovalPolicyChecker approvalPolicyChecker;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -297,6 +300,10 @@ public class BankReconcileServiceImpl implements BankReconcileService {
         if (Integer.valueOf(1).equals(rec.getResolved())) {
             throw new ServiceException(400, "该对账差异已核销平账");
         }
+        long amt = rec.getBankAmount() != null ? Math.abs(rec.getBankAmount())
+                : (rec.getBillAmount() != null ? Math.abs(rec.getBillAmount()) : 0L);
+        approvalPolicyChecker.checkDirectAllowed(ApprovalActionType.MANUAL_ARRIVAL_RESOLVE, amt,
+                "银行未达账/错账人工处理已启用双人复核，请提交复核工单审批后生效");
         Long finalBillId = billId != null ? billId : rec.getBillId();
         String finalBillNo = rec.getBillNo();
         Long finalBillAmt = rec.getBillAmount();

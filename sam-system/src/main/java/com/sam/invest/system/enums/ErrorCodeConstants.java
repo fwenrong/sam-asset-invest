@@ -35,7 +35,19 @@ public enum ErrorCodeConstants implements ErrorCode {
     DICT_DATA_NOT_EXISTS(1_002_003_003, "字典项不存在"),
     DICT_DATA_VALUE_DUPLICATE(1_002_003_004, "同一字典下存储值已存在"),
     CALENDAR_YEAR_INVALID(1_002_004_000, "年份范围不合法（支持 2000~2100）"),
-    CALENDAR_DATE_NOT_EXISTS(1_002_004_001, "交易日历日期不存在，请先初始化该年份");
+    CALENDAR_DATE_NOT_EXISTS(1_002_004_001, "交易日历日期不存在，请先初始化该年份"),
+
+    // === 双人复核与数据权限 1-002-005 ===
+    APPROVAL_POLICY_NOT_EXISTS(1_002_005_000, "复核策略配置不存在"),
+    APPROVAL_REQUEST_NOT_EXISTS(1_002_005_001, "复核工单不存在"),
+    APPROVAL_REQUEST_STATUS_INVALID(1_002_005_002, "当前复核工单状态不允许该操作"),
+    APPROVAL_SELF_REVIEW_FORBIDDEN(1_002_005_003, "双人复核禁止自审（经办人与复核人必须为不同操作员）"),
+    APPROVAL_PENDING_DUPLICATE(1_002_005_004, "同一业务对象已存在待复核工单"),
+    APPROVAL_REQUIRED_DIRECT_BLOCKED(1_002_005_005, "当前高风险操作已启用强制双人复核，请先提交复核工单并在复核中心审批后生效"),
+    APPROVAL_HANDLER_NOT_FOUND(1_002_005_006, "未注册对应动作的复核执行器"),
+    APPROVAL_REASON_REQUIRED(1_002_005_007, "请填写操作或更正原因说明"),
+    DATA_SCOPE_FORBIDDEN(1_002_005_008, "数据权限不足：无权访问或操作该机构/产品线/归属业务数据"),
+    ROLE_DATA_SCOPE_INVALID(1_002_005_009, "角色数据权限范围仅支持 ALL / ORG / SELF");
 
     private final int code;
     private final String msg;

@@ -6,8 +6,10 @@ import {
   batchConfirm,
   checkHugeRedeem,
   dailyCheck,
+  dispatchOfdApply,
   exportApplyOfd,
   exportConfirmOfd,
+  exportDividendOfd,
   getConfirmPage,
   getEodLogs,
   getFeeAccrualPage,
@@ -19,6 +21,7 @@ import {
   importConfirmOfd,
   manualAdjustLedger,
   processHugeRedeem,
+  reconcileHoldingOfd,
   reverseConfirm,
   runEodStep,
   runFeeAccrual,
@@ -358,6 +361,7 @@ const EOD_STEP_LABELS: Record<string, string> = {
   AUTO_CONFIRM: '自动定投+TA确认',
   FEE_ACCRUAL: '产品费用计提',
   AUTO_RECONCILE: '自动核对+银企对账',
+  HOLDING_SNAPSHOT: '每日持仓快照',
 }
 
 async function loadEodLogs() {
@@ -457,6 +461,50 @@ async function onImportConfirmOfd() {
     const res = await importConfirmOfd({ fileName: ofdForm.fileName || undefined, content: ofdForm.content })
     ElMessage.success(`导入完成：成功 ${res.successCount} 条，失败 ${res.failedCount} 条`)
     ofdDialogVisible.value = false
+    activePane.value = 'ofd'
+    await loadOfdLogs()
+    await load()
+  } finally {
+    ofdWorking.value = false
+  }
+}
+
+async function onExportDividendOfd() {
+  ofdWorking.value = true
+  try {
+    const res = await exportDividendOfd()
+    ofdForm.fileName = res.fileName
+    ofdForm.content = res.content
+    ofdDialogVisible.value = true
+    ElMessage.success(`已导出 03 分红报盘 ${res.recordCount} 条`)
+    activePane.value = 'ofd'
+    await loadOfdLogs()
+  } finally {
+    ofdWorking.value = false
+  }
+}
+
+async function onReconcileHoldingOfd() {
+  if (!ofdForm.content.trim()) {
+    ElMessage.warning('请粘贴 04 持仓对账文件内容')
+    return
+  }
+  ofdWorking.value = true
+  try {
+    const res = await reconcileHoldingOfd({ fileName: ofdForm.fileName || undefined, content: ofdForm.content })
+    ElMessage.success(`持仓核对完成：总 ${res.recordCount} 条，一致 ${res.matchedCount} 条，差异 ${res.mismatchCount} 条`)
+    activePane.value = 'ofd'
+    await loadOfdLogs()
+  } finally {
+    ofdWorking.value = false
+  }
+}
+
+async function onDispatchOfdApply() {
+  ofdWorking.value = true
+  try {
+    const res = await dispatchOfdApply()
+    ElMessage.success(`外接 TA 联调发送完成：${JSON.stringify(res)}`)
     activePane.value = 'ofd'
     await loadOfdLogs()
     await load()
@@ -822,14 +870,23 @@ onMounted(async () => {
         <el-select v-model="ofdQuery.fileType" placeholder="文件类型" clearable style="width: 130px">
           <el-option label="01 申请报盘" value="01" />
           <el-option label="02 确认报盘" value="02" />
+          <el-option label="03 分红报盘" value="03" />
+          <el-option label="04 持仓对账" value="04" />
         </el-select>
         <el-select v-model="ofdQuery.direction" placeholder="方向" clearable style="width: 110px">
           <el-option label="导出" value="EXPORT" />
           <el-option label="导入" value="IMPORT" />
+          <el-option label="联调发送" value="DISPATCH" />
         </el-select>
         <el-button type="primary" @click="loadOfdLogs">查询</el-button>
         <el-button v-if="userStore.hasPerm('ta:confirm')" type="success" plain :loading="ofdWorking" @click="onExportConfirmOfd">
           导出 02 确认报盘
+        </el-button>
+        <el-button v-if="userStore.hasPerm('ta:confirm')" type="warning" plain :loading="ofdWorking" @click="onExportDividendOfd">
+          导出 03 分红报盘
+        </el-button>
+        <el-button v-if="userStore.hasPerm('ta:confirm')" plain :loading="ofdWorking" @click="ofdDialogVisible = true">
+          导入/联调 OFD
         </el-button>
       </div>
       <el-table :data="ofdLogs" stripe>
@@ -987,6 +1044,9 @@ onMounted(async () => {
       <template #footer>
         <el-button plain :loading="ofdWorking" @click="onExportApplyOfd">导出 01 申请报盘</el-button>
         <el-button plain :loading="ofdWorking" @click="onExportConfirmOfd">导出 02 确认报盘</el-button>
+        <el-button plain :loading="ofdWorking" @click="onExportDividendOfd">导出 03 分红报盘</el-button>
+        <el-button type="warning" plain :loading="ofdWorking" @click="onDispatchOfdApply">发送 01 至外接 TA</el-button>
+        <el-button type="success" plain :loading="ofdWorking" @click="onReconcileHoldingOfd">导入 04 持仓对账</el-button>
         <el-button type="primary" :loading="ofdWorking" @click="onImportConfirmOfd">导入 02 确认回盘</el-button>
       </template>
     </el-dialog>

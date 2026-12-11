@@ -25,6 +25,12 @@ public class SysRoleDO extends BaseDO {
     /** 状态：0-启用 1-停用 */
     private Integer status;
 
+    /** 数据权限范围：ALL-全机构 ORG-本机构 SELF-仅本人 */
+    private String dataScope;
+
+    /** 允许访问的产品类型逗号分隔（空表示全部） */
+    private String scopeProductTypes;
+
     /** 备注 */
     private String remark;
 }

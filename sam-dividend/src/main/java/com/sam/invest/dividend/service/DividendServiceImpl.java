@@ -23,7 +23,11 @@ import com.sam.invest.holding.service.HoldingService;
 import com.sam.invest.product.dal.dataobject.ProductDO;
 import com.sam.invest.product.service.ProductService;
 import com.sam.invest.settlement.service.SettlementService;
+import com.sam.invest.system.enums.ApprovalActionType;
+import com.sam.invest.system.service.DataScopeService;
 import com.sam.invest.system.service.TradeCalendarService;
+import com.sam.invest.system.service.approval.ApprovalPolicyChecker;
+import com.sam.invest.system.service.scope.DataScopeInfo;
 import com.sam.invest.ta.service.TaService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
@@ -66,6 +70,8 @@ public class DividendServiceImpl implements DividendService {
     private final TaService taService;
     private final SerialService serialService;
     private final TradeCalendarService tradeCalendarService;
+    private final DataScopeService dataScopeService;
+    private final ApprovalPolicyChecker approvalPolicyChecker;
     private final TransactionTemplate requiresNewTx;
 
     public DividendServiceImpl(DividendPlanMapper planMapper,
@@ -78,6 +84,8 @@ public class DividendServiceImpl implements DividendService {
                                TaService taService,
                                SerialService serialService,
                                TradeCalendarService tradeCalendarService,
+                               DataScopeService dataScopeService,
+                               ApprovalPolicyChecker approvalPolicyChecker,
                                PlatformTransactionManager transactionManager) {
         this.planMapper = planMapper;
         this.detailMapper = detailMapper;
@@ -89,6 +97,8 @@ public class DividendServiceImpl implements DividendService {
         this.taService = taService;
         this.serialService = serialService;
         this.tradeCalendarService = tradeCalendarService;
+        this.dataScopeService = dataScopeService;
+        this.approvalPolicyChecker = approvalPolicyChecker;
         TransactionTemplate template = new TransactionTemplate(transactionManager);
         template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.requiresNewTx = template;
@@ -209,6 +219,10 @@ public class DividendServiceImpl implements DividendService {
     @DistributedLock(prefix = "sam:lock:dividend:pay:", key = "#planId", waitMs = 3000L, leaseMs = 60_000L,
             message = "分红方案正在发放中，请勿重复操作")
     public void pay(Long planId) {
+        DividendPlanDO pre = getValidPlan(planId);
+        productService.getValidProduct(pre.getProductId());
+        approvalPolicyChecker.checkDirectAllowed(ApprovalActionType.DIVIDEND_LARGE_PAY, pre.getTotalAmount(),
+                "该分红方案金额触发或策略开启双人复核，请先提交复核工单审批后再发放");
         DividendPlanDO plan = requiresNewTx.execute(status -> {
             DividendPlanDO p = getValidPlan(planId);
             if (!claimStatus(planId, "GENERATED", "PAID")) {
@@ -274,14 +288,24 @@ public class DividendServiceImpl implements DividendService {
 
     @Override
     public PageResult<DividendPlanDO> getPlanPage(String status, String keyword, Long productId, int pageNo, int pageSize) {
-        Page<DividendPlanDO> page = planMapper.selectPage(new Page<>(pageNo, pageSize),
-                new LambdaQueryWrapper<DividendPlanDO>()
-                        .eq(StringUtils.hasText(status), DividendPlanDO::getStatus, status)
-                        .eq(productId != null, DividendPlanDO::getProductId, productId)
-                        .and(StringUtils.hasText(keyword), w -> w
-                                .like(DividendPlanDO::getProductName, keyword)
-                                .or().like(DividendPlanDO::getPlanNo, keyword))
-                        .orderByDesc(DividendPlanDO::getId));
+        DataScopeInfo scope = dataScopeService.getCurrentUserScope();
+        LambdaQueryWrapper<DividendPlanDO> qw = new LambdaQueryWrapper<DividendPlanDO>()
+                .eq(StringUtils.hasText(status), DividendPlanDO::getStatus, status)
+                .eq(productId != null, DividendPlanDO::getProductId, productId)
+                .and(StringUtils.hasText(keyword), w -> w
+                        .like(DividendPlanDO::getProductName, keyword)
+                        .or().like(DividendPlanDO::getPlanNo, keyword))
+                .orderByDesc(DividendPlanDO::getId);
+        if (!scope.isAllOrg()) {
+            qw.inSql(DividendPlanDO::getProductId,
+                    "SELECT id FROM product WHERE deleted = 0 AND org_code = '" + scope.getOrgCode().replace("'", "") + "'");
+        }
+        if (scope.isProductTypeRestricted()) {
+            String ptList = scope.getAllowedProductTypes().stream().map(String::valueOf).collect(Collectors.joining(","));
+            qw.inSql(DividendPlanDO::getProductId,
+                    "SELECT id FROM product WHERE deleted = 0 AND type IN (" + ptList + ")");
+        }
+        Page<DividendPlanDO> page = planMapper.selectPage(new Page<>(pageNo, pageSize), qw);
         return PageResult.of(page.getTotal(), page.getRecords());
     }
 

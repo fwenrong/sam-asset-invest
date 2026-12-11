@@ -42,6 +42,12 @@ public class CustomerSaveReqVO {
     /** 投资者类别：0-普通投资者 1-专业投资者 */
     private Integer professionalInvestor;
 
+    /** 所属机构编码（不填默认当前经办人机构） */
+    private String orgCode;
+
+    /** 归属经办人 ID */
+    private Long ownerUserId;
+
     private String remark;
 
     /** 银行账户（可空，创建时一并登记） */

@@ -74,4 +74,16 @@ public interface ProductService {
     /** 更新货币基金最新万份收益、七日年化与净值日期 */
     void updateMoneyFundYield(Long productId, java.time.LocalDate yieldDate,
                               java.math.BigDecimal profit10k, java.math.BigDecimal annualized7d);
+
+    /** 变更产品募集/专户银行账户（受双人复核 BANK_ACCOUNT_CHANGE 策略保护） */
+    void updateProductBankAccounts(Long productId,
+                                   String raiseBankName, String raiseBankAccountNo,
+                                   String raiseBankAccountName, String raiseBankNo,
+                                   String productBankName, String productBankAccountNo,
+                                   String productBankAccountName, String productBankNo);
+
+    /** 应用已审批通过的正式净值更正（更新 product_nav 版本及最新净值主表） */
+    ProductNavDO applyApprovedNavCorrection(Long productId, java.time.LocalDate navDate,
+                                            java.math.BigDecimal newNav, java.math.BigDecimal newNavAcc,
+                                            String reason, String operator);
 }

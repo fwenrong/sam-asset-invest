@@ -6,6 +6,7 @@ import com.sam.invest.common.exception.ServiceException;
 import com.sam.invest.common.lock.DistributedLock;
 import com.sam.invest.common.pojo.PageResult;
 import com.sam.invest.common.sequence.SerialService;
+import com.sam.invest.holding.service.HoldingService;
 import com.sam.invest.product.nav.NavSyncService;
 import com.sam.invest.settlement.service.BankReconcileService;
 import com.sam.invest.settlement.service.gateway.BankGatewayService;
@@ -45,6 +46,7 @@ public class EodBatchServiceImpl implements EodBatchService {
     private final TradeOrderService tradeOrderService;
     private final AipPlanService aipPlanService;
     private final TaService taService;
+    private final HoldingService holdingService;
     private final BankReconcileService bankReconcileService;
     private final ObjectProvider<BankGatewayService> bankGatewayServiceProvider;
     private final TradeCalendarService tradeCalendarService;
@@ -56,6 +58,7 @@ public class EodBatchServiceImpl implements EodBatchService {
                                TradeOrderService tradeOrderService,
                                AipPlanService aipPlanService,
                                TaService taService,
+                               HoldingService holdingService,
                                BankReconcileService bankReconcileService,
                                ObjectProvider<BankGatewayService> bankGatewayServiceProvider,
                                TradeCalendarService tradeCalendarService,
@@ -66,6 +69,7 @@ public class EodBatchServiceImpl implements EodBatchService {
         this.tradeOrderService = tradeOrderService;
         this.aipPlanService = aipPlanService;
         this.taService = taService;
+        this.holdingService = holdingService;
         this.bankReconcileService = bankReconcileService;
         this.bankGatewayServiceProvider = bankGatewayServiceProvider;
         this.tradeCalendarService = tradeCalendarService;
@@ -146,6 +150,15 @@ public class EodBatchServiceImpl implements EodBatchService {
                             + " 转换=" + toInt(taRes.get("confirmedSwitch")) + " 恢复="
                             + toInt(taRes.get("registeredRecovered")) + " 失败=" + taFail;
                 }
+                case STEP_HOLDING_SNAPSHOT -> {
+                    Map<String, Object> snapRes = holdingService.generateDailySnapshots(targetDate, op);
+                    int rows = toInt(snapRes.get("rowCount"));
+                    processed = rows;
+                    success = rows;
+                    summary = "快照日=" + snapRes.get("snapshotDate") + "，生成持仓快照=" + rows
+                            + "，总市值(分)=" + snapRes.get("totalMarketValueFen")
+                            + "，浮动盈亏(分)=" + snapRes.get("totalUnrealizedProfitFen");
+                }
                 case STEP_FEE_ACCRUAL -> {
                     Map<String, Object> feeRes = taService.accrueProductFees(targetDate, null, op);
                     success = toInt(feeRes.get("accruedCount"));
@@ -211,6 +224,7 @@ public class EodBatchServiceImpl implements EodBatchService {
         steps.add(runStep(STEP_NAV_SYNC, targetDate, unpaidTimeoutHours, trig, op));
         steps.add(runStep(STEP_AUTO_CANCEL_UNPAID, targetDate, unpaidTimeoutHours, trig, op));
         steps.add(runStep(STEP_AUTO_CONFIRM, targetDate, unpaidTimeoutHours, trig, op));
+        steps.add(runStep(STEP_HOLDING_SNAPSHOT, targetDate, unpaidTimeoutHours, trig, op));
         steps.add(runStep(STEP_FEE_ACCRUAL, targetDate, unpaidTimeoutHours, trig, op));
         steps.add(runStep(STEP_AUTO_RECONCILE, targetDate, unpaidTimeoutHours, trig, op));
 
@@ -223,7 +237,7 @@ public class EodBatchServiceImpl implements EodBatchService {
         long costMs = System.currentTimeMillis() - startMs;
         EodBatchLogDO overall = insertLog(targetDate, STEP_FULL_EOD, trig, overallStatus,
                 totalOk + totalFail, totalOk, totalFail,
-                "日终全链路 5 步执行完毕，状态=" + overallStatus, costMs, op);
+                "日终全链路 6 步执行完毕，状态=" + overallStatus, costMs, op);
 
         Map<String, Object> res = new HashMap<>();
         res.put("overall", overall);

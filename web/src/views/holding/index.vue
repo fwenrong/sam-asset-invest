@@ -2,7 +2,14 @@
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, ArrowUp } from '@element-plus/icons-vue'
-import { getHoldingPage, type HoldingRow } from '@/api/holding'
+import {
+  generateHoldingSnapshots,
+  getHoldingPage,
+  getHoldingSnapshotPage,
+  getHoldingSnapshotSummary,
+  type HoldingRow,
+  type HoldingSnapshotRow,
+} from '@/api/holding'
 import { submitMethodChange } from '@/api/dividend'
 import { useUserStore } from '@/stores/user'
 import { fenToYuan, yuanToFen } from '@/utils/money'
@@ -83,6 +90,57 @@ function fmtMoney(v?: string | number): string {
 
 onMounted(load)
 
+/* ---------- 每日持仓快照 ---------- */
+const activePane = ref<'live' | 'snapshot'>('live')
+const snapLoading = ref(false)
+const snapGenerating = ref(false)
+const snapRows = ref<HoldingSnapshotRow[]>([])
+const snapTotal = ref(0)
+const snapSummary = ref<Record<string, any> | null>(null)
+const snapQuery = reactive({
+  pageNo: 1,
+  pageSize: 10,
+  snapshotDate: '',
+  keyword: '',
+})
+
+async function loadSnapshots() {
+  snapLoading.value = true
+  try {
+    const [pageRes, sumRes] = await Promise.all([
+      getHoldingSnapshotPage({
+        pageNo: snapQuery.pageNo,
+        pageSize: snapQuery.pageSize,
+        snapshotDate: snapQuery.snapshotDate || undefined,
+        keyword: snapQuery.keyword.trim() || undefined,
+      }),
+      getHoldingSnapshotSummary(snapQuery.snapshotDate || undefined),
+    ])
+    snapRows.value = pageRes.list
+    snapTotal.value = Number(pageRes.total)
+    snapSummary.value = sumRes
+  } finally {
+    snapLoading.value = false
+  }
+}
+
+async function onGenerateSnapshots() {
+  snapGenerating.value = true
+  try {
+    const res = await generateHoldingSnapshots(snapQuery.snapshotDate || undefined)
+    ElMessage.success(`已生成 ${res.snapshotDate} 持仓快照 ${res.rowCount} 条`)
+    await loadSnapshots()
+  } finally {
+    snapGenerating.value = false
+  }
+}
+
+function onTabSwitch(name: string | number) {
+  if (name === 'snapshot') {
+    loadSnapshots()
+  }
+}
+
 async function onToggleDividendMethod(row: HoldingRow) {
   const current = row.dividendMethod === 1 ? 1 : 0
   const toMethod = current === 1 ? 0 : 1
@@ -106,6 +164,12 @@ async function onToggleDividendMethod(row: HoldingRow) {
   <div>
     <div class="tip-bar">盈亏遵循国内惯例：红涨绿跌，并以 +/− 符号与百分比双重表达</div>
 
+    <el-tabs v-model="activePane" @tab-change="onTabSwitch" style="margin-bottom: 10px">
+      <el-tab-pane label="实时持仓明细" name="live" />
+      <el-tab-pane label="每日日终持仓快照" name="snapshot" />
+    </el-tabs>
+
+    <div v-show="activePane === 'live'">
     <div class="card filter-card">
       <div class="filter-row">
         <el-input
@@ -233,6 +297,58 @@ async function onToggleDividendMethod(row: HoldingRow) {
         style="margin-top: 14px; justify-content: flex-end"
         @change="load"
       />
+    </div>
+    </div>
+
+    <div v-show="activePane === 'snapshot'">
+      <div class="card filter-card" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px">
+        <div class="filter-row">
+          <el-date-picker v-model="snapQuery.snapshotDate" type="date" value-format="YYYY-MM-DD" placeholder="快照日期（默认今日）" clearable style="width: 170px" />
+          <el-input v-model="snapQuery.keyword" placeholder="客户/产品代码/名称" clearable style="width: 210px" @keyup.enter="loadSnapshots" />
+          <el-button type="primary" @click="loadSnapshots">查询快照</el-button>
+          <el-button v-if="userStore.hasPerm('ta:confirm')" type="warning" plain :loading="snapGenerating" @click="onGenerateSnapshots">
+            生成/重算当日持仓快照
+          </el-button>
+        </div>
+        <div v-if="snapSummary" style="font-size: 13px; color: var(--text-2)">
+          快照日 {{ snapSummary.snapshotDate }} · 总市值 <strong>{{ fenToYuan(snapSummary.totalMarketValue || 0) }}</strong>
+          · 总成本 <strong>{{ fenToYuan(snapSummary.totalCostAmount || 0) }}</strong>
+          · 浮动盈亏 <strong>{{ fenToYuan(snapSummary.totalUnrealizedProfit || 0) }}</strong>
+        </div>
+      </div>
+
+      <div class="table card">
+        <el-table v-loading="snapLoading" :data="snapRows" stripe>
+          <el-table-column prop="snapshotDate" label="快照日期" width="110" />
+          <el-table-column prop="customerName" label="客户" width="140" />
+          <el-table-column label="产品" min-width="180" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.productCode }} {{ row.productName }}</template>
+          </el-table-column>
+          <el-table-column prop="orgCode" label="机构" width="85" />
+          <el-table-column label="总份额 / 可用" width="160" align="right">
+            <template #default="{ row }">{{ fmt(row.shares) }} / {{ fmt(row.availableShares) }}</template>
+          </el-table-column>
+          <el-table-column label="适用净值" width="95" align="right">
+            <template #default="{ row }">{{ Number(row.nav).toFixed(4) }}</template>
+          </el-table-column>
+          <el-table-column label="快照市值" width="130" align="right">
+            <template #default="{ row }">{{ fmtMoney(row.marketValue) }}</template>
+          </el-table-column>
+          <el-table-column label="浮动盈亏" width="140" align="right">
+            <template #default="{ row }">
+              {{ fmtMoney(row.unrealizedProfit) }} ({{ Number(row.profitRate).toFixed(2) }}%)
+            </template>
+          </el-table-column>
+        </el-table>
+        <el-pagination
+          v-model:current-page="snapQuery.pageNo"
+          v-model:page-size="snapQuery.pageSize"
+          :total="snapTotal"
+          layout="total, prev, pager, next, sizes"
+          style="margin-top: 14px; justify-content: flex-end"
+          @change="loadSnapshots"
+        />
+      </div>
     </div>
   </div>
 </template>

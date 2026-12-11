@@ -29,4 +29,9 @@ public interface CustomerService {
     void updateCustomer(CustomerSaveReqVO reqVO);
 
     void updateStatus(Long id, Integer status);
+
+    /** 变更客户银行收付款账户（受双人复核 BANK_ACCOUNT_CHANGE 策略保护） */
+    void updateCustomerBankAccount(Long customerId, Long fundAccountId,
+                                   String bankName, String bankNo,
+                                   String bankAccountNo, String bankAccountName);
 }

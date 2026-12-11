@@ -54,6 +54,12 @@ public class EodBatchJob {
                 eodBatchService.runStep(EodBatchService.STEP_AUTO_CONFIRM, today, null, "CRON", "eod-job"));
     }
 
+    @Scheduled(cron = "${sam.eod.holding-snapshot-cron:0 10 18 * * ?}")
+    public void scheduledHoldingSnapshot() {
+        lockService.tryRunWithLock("sam:lock:job:eod-holding-snapshot", 120_000L, () ->
+                eodBatchService.runStep(EodBatchService.STEP_HOLDING_SNAPSHOT, LocalDate.now(), null, "CRON", "eod-job"));
+    }
+
     @Scheduled(cron = "${sam.eod.fee-accrual-cron:0 15 18 * * ?}")
     public void scheduledFeeAccrual() {
         lockService.tryRunWithLock("sam:lock:job:eod-fee-accrual", 120_000L, () ->

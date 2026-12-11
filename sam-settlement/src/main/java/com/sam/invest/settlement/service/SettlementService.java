@@ -54,4 +54,13 @@ public interface SettlementService {
 
     /** 冲正撤单作废关联待处理清算单据 */
     void cancelPendingBillsByOrderId(Long orderId, String reason);
+
+    /** 查询订单关联的返款单 */
+    SettlementBillDO getRedeemBillByOrderId(Long orderId);
+
+    /** 正式净值更正联动调整 PENDING 状态返款单金额（PROCESSING/TRANSFERRED/COMPLETED 不允许改写） */
+    boolean adjustPendingRedeemBillAmount(Long orderId, Long newAmountFen, String reason);
+
+    /** 查询单据详情（带机构权限校验） */
+    SettlementBillDO getBillDetail(Long billId);
 }

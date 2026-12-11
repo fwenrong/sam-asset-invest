@@ -78,6 +78,12 @@ public class TradeOrderDO extends BaseDO {
     /** 客户端幂等键（防重复下单，唯一约束兜底） */
     private String clientReqId;
 
+    /** 业务机构编码 */
+    private String orgCode;
+
+    /** 下单时触发的风控、适当性、限额与费率规则证据快照 JSON */
+    private String riskEvidenceJson;
+
     /** 适当性越级冷静期截止时间 */
     private java.time.LocalDateTime coolingUntil;
 

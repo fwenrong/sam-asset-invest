@@ -23,6 +23,8 @@ public class CustomerRespVO {
     private Boolean riskExpired;
     private Integer professionalInvestor;
     private Integer status;
+    private String orgCode;
+    private Long ownerUserId;
     private String remark;
     private LocalDateTime createTime;
 

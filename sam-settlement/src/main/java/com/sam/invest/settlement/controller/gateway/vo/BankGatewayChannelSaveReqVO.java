@@ -23,6 +23,12 @@ public class BankGatewayChannelSaveReqVO {
     @Size(max = 64)
     private String merchantId;
 
+    @Size(max = 20)
+    private String signType;
+
+    @Size(max = 120)
+    private String statementPath;
+
     @Size(max = 255)
     private String remark;
 }

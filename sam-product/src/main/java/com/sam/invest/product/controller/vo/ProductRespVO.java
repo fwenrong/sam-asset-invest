@@ -53,6 +53,7 @@ public class ProductRespVO {
     private BigDecimal profit10k;
     private BigDecimal annualized7d;
     private Integer status;
+    private String orgCode;
     private String remark;
     private LocalDateTime createTime;
 
@@ -81,5 +82,9 @@ public class ProductRespVO {
         private String navDate;
         private BigDecimal nav;
         private BigDecimal navAcc;
+        private String sourceCode;
+        private Integer version;
+        private Integer correctedFlag;
+        private String correctionReason;
     }
 }

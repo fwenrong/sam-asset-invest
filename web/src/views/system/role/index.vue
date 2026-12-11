@@ -31,8 +31,19 @@ const form = reactive({
   name: '',
   code: '',
   sort: 0 as number,
+  dataScope: 'ALL',
+  scopeProductTypes: [] as number[],
   remark: '',
 })
+
+const PRODUCT_TYPE_OPTS = [
+  { label: '股票型(0)', value: 0 },
+  { label: '债券型(1)', value: 1 },
+  { label: '混合型(2)', value: 2 },
+  { label: '货币型(3)', value: 3 },
+  { label: '指数型(4)', value: 4 },
+  { label: 'QDII(5)', value: 5 },
+]
 
 /** 内置超级管理员：权限走 * 通配，后端拒绝一切变更 */
 function isBuiltIn(row: RoleRow) {
@@ -52,13 +63,24 @@ async function load() {
 
 function openCreate() {
   dialogTitle.value = '新增角色'
-  Object.assign(form, { id: undefined, name: '', code: '', sort: 0, remark: '' })
+  Object.assign(form, { id: undefined, name: '', code: '', sort: 0, dataScope: 'ALL', scopeProductTypes: [], remark: '' })
   dialogVisible.value = true
 }
 
 function openEdit(row: RoleRow) {
   dialogTitle.value = '编辑角色'
-  Object.assign(form, { id: row.id, name: row.name, code: row.code, sort: row.sort, remark: row.remark || '' })
+  const pts = row.scopeProductTypes
+    ? row.scopeProductTypes.split(',').map((s) => Number(s.trim())).filter((n) => !Number.isNaN(n))
+    : []
+  Object.assign(form, {
+    id: row.id,
+    name: row.name,
+    code: row.code,
+    sort: row.sort,
+    dataScope: row.dataScope || 'ALL',
+    scopeProductTypes: pts,
+    remark: row.remark || '',
+  })
   dialogVisible.value = true
 }
 
@@ -74,6 +96,8 @@ async function save() {
       name: form.name.trim(),
       code: form.code.trim(),
       sort: form.sort,
+      dataScope: form.dataScope,
+      scopeProductTypes: form.scopeProductTypes.length ? form.scopeProductTypes.join(',') : '',
       remark: form.remark || undefined,
     }
     if (form.id) {
@@ -198,6 +222,16 @@ onMounted(load)
           </template>
         </el-table-column>
         <el-table-column prop="code" label="编码" width="160" />
+        <el-table-column label="数据范围" width="150">
+          <template #default="{ row }">
+            <el-tag size="small" :type="(row as RoleRow).dataScope === 'ALL' || !(row as RoleRow).dataScope ? 'success' : 'warning'">
+              {{ { ALL: '全部机构', ORG: '本机构', SELF: '仅本人' }[(row as RoleRow).dataScope || 'ALL'] }}
+            </el-tag>
+            <span v-if="(row as RoleRow).scopeProductTypes" style="margin-left: 6px; font-size: 12px; color: var(--text-3)">
+              产品线:[{{ (row as RoleRow).scopeProductTypes }}]
+            </span>
+          </template>
+        </el-table-column>
         <el-table-column prop="sort" label="排序" width="80" align="center" />
         <el-table-column label="状态" width="90">
           <template #default="{ row }">
@@ -248,6 +282,18 @@ onMounted(load)
         </el-form-item>
         <el-form-item label="排序">
           <el-input-number v-model="form.sort" :min="0" :max="999" />
+        </el-form-item>
+        <el-form-item label="数据范围">
+          <el-select v-model="form.dataScope" style="width: 100%">
+            <el-option label="ALL（全部机构）" value="ALL" />
+            <el-option label="ORG（仅本机构）" value="ORG" />
+            <el-option label="SELF（仅本人经办）" value="SELF" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="限定产品线">
+          <el-select v-model="form.scopeProductTypes" multiple clearable placeholder="留空表示不限全部产品类型" style="width: 100%">
+            <el-option v-for="o in PRODUCT_TYPE_OPTS" :key="o.value" :label="o.label" :value="o.value" />
+          </el-select>
         </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="form.remark" type="textarea" :rows="2" maxlength="200" />

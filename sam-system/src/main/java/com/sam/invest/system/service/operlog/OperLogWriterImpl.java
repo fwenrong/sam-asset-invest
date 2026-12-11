@@ -47,6 +47,8 @@ public class OperLogWriterImpl implements OperLogWriter {
             entity.setOperation(truncate(record.operation(), 50));
             entity.setMethod(truncate(record.method(), 200));
             entity.setParams(record.params());
+            entity.setBeforeValue(record.beforeValue());
+            entity.setAfterValue(record.afterValue());
             entity.setResultCode(record.resultCode());
             entity.setIp(truncate(record.ip(), 50));
             entity.setDurationMs(record.durationMs());

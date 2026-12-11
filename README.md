@@ -135,7 +135,9 @@ docker compose up -d backend
 ```bash
 node scripts/concurrency-test.mjs   # 11 项并发断言：单号唯一/幂等/超额赎回竞态/分红双发/批量失败隔离/日终核对
 node scripts/load-test.mjs          # 50 并发下单 + 150 单确认登记吞吐
-node scripts/p0-settlement-test.mjs  # HTTP 受理后断开、正式净值与 OFD 回盘、对账防重和日终差异
+node scripts/p0-settlement-test.mjs # HTTP 受理后断开、正式净值与 OFD 回盘、对账防重和日终差异
+node scripts/p03-p04-test.mjs       # TraceId/Prometheus/风控证据快照、RSA2网关防重放、外接TA 01->02/03/04及持仓快照
+powershell -ExecutionPolicy Bypass -File scripts/backup-restore-drill.ps1 # MySQL + Redis 备份与隔离恢复核对（Linux 用 .sh）
 ```
 
 脚本会写入业务数据，请在隔离演示库运行。并发与负载脚本需要先发布测试产品申请日的正式净值，并在交易日截点前执行。P0 脚本使用尚未发布测试产品当日净值的新演示库，并启动本地模拟银行服务。

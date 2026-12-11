@@ -30,6 +30,7 @@ const MODULE_OPTIONS = [
   '资金清算',
   '份额登记',
   '分红管理',
+  '双人复核',
 ]
 
 const drawerVisible = ref(false)
@@ -163,6 +164,14 @@ onMounted(load)
         </el-descriptions>
         <div class="param-title">脱敏请求参数</div>
         <pre class="param-box mono">{{ formatParams(current.params) }}</pre>
+        <template v-if="current.beforeValue">
+          <div class="param-title">变更前快照（Before）</div>
+          <pre class="param-box mono">{{ formatParams(current.beforeValue) }}</pre>
+        </template>
+        <template v-if="current.afterValue">
+          <div class="param-title">变更后快照（After）</div>
+          <pre class="param-box mono">{{ formatParams(current.afterValue) }}</pre>
+        </template>
       </template>
     </el-drawer>
   </div>

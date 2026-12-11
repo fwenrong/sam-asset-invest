@@ -92,7 +92,12 @@ INSERT INTO `sys_menu` (`id`, `name`, `permission`, `type`, `parent_id`, `path`,
 (30, '分红发放',     'dividend:pay',          'B', 7,  NULL, NULL, NULL, 2, 0, 'system', 'system'),
 (34, '分红查询',     'dividend:query',        'B', 7,  NULL, NULL, NULL, 3, 0, 'system', 'system'),
 (28, 'TA 确认登记',  'ta:confirm',            'B', 8,  NULL, NULL, NULL, 1, 0, 'system', 'system'),
-(32, 'TA 查询',      'ta:query',              'B', 8,  NULL, NULL, NULL, 2, 0, 'system', 'system');
+(32, 'TA 查询',      'ta:query',              'B', 8,  NULL, NULL, NULL, 2, 0, 'system', 'system'),
+(48, '双人复核中心',   'system:approval:list',   'M', 9,  '/system/approval', 'system/approval/index', 'Stamp', 7, 0, 'system', 'system'),
+(49, '提交/查看复核',  'system:approval:submit', 'B', 48, NULL, NULL, NULL, 1, 0, 'system', 'system'),
+(50, '执行双人复核',   'system:approval:check',  'B', 48, NULL, NULL, NULL, 2, 0, 'system', 'system'),
+(51, '管理复核策略',   'system:approval:policy', 'B', 48, NULL, NULL, NULL, 3, 0, 'system', 'system'),
+(52, '正式净值更正',   'product:nav:correct',    'B', 3,  NULL, NULL, NULL, 4, 0, 'system', 'system');
 
 -- ============================================================================
 -- 三、角色菜单授权矩阵（来源：V2 + V7 + V13）
@@ -107,21 +112,21 @@ INSERT INTO `sys_role_menu` (`role_id`, `menu_id`)
 SELECT 2, `id` FROM `sys_menu`
 WHERE `deleted` = 0
   AND (`id` IN (1, 2, 3, 4, 5, 45)
-       OR `permission` IN ('customer:query', 'product:query', 'trade:query', 'trade:save', 'trade:cancel', 'trade:aip:query', 'trade:aip:save', 'holding:query'));
+       OR `permission` IN ('customer:query', 'product:query', 'trade:query', 'trade:save', 'trade:cancel', 'trade:aip:query', 'trade:aip:save', 'holding:query', 'system:approval:list', 'system:approval:submit'));
 
 -- 清算岗（settle_ops）：工作台 + 客户/产品查询 + 交易查询 + 持仓查询 + 清算全操作（含流水匹配）
 INSERT INTO `sys_role_menu` (`role_id`, `menu_id`)
 SELECT 3, `id` FROM `sys_menu`
 WHERE `deleted` = 0
   AND (`id` IN (1, 2, 3, 4, 5, 6)
-       OR `permission` IN ('customer:query', 'product:query', 'trade:query', 'holding:query', 'settle:query', 'settle:confirm', 'settle:flow'));
+       OR `permission` IN ('customer:query', 'product:query', 'trade:query', 'holding:query', 'settle:query', 'settle:confirm', 'settle:flow', 'system:approval:list', 'system:approval:submit', 'system:approval:check'));
 
 -- TA 登记岗（ta_ops）：工作台 + 客户/产品查询 + 交易查询 + 持仓查询 + 份额登记
 INSERT INTO `sys_role_menu` (`role_id`, `menu_id`)
 SELECT 4, `id` FROM `sys_menu`
 WHERE `deleted` = 0
   AND (`id` IN (1, 2, 3, 4, 5, 8)
-       OR `permission` IN ('customer:query', 'product:query', 'trade:query', 'holding:query', 'ta:query', 'ta:confirm'));
+       OR `permission` IN ('customer:query', 'product:query', 'trade:query', 'holding:query', 'ta:query', 'ta:confirm', 'product:nav:correct', 'system:approval:list', 'system:approval:submit', 'system:approval:check'));
 
 -- ============================================================================
 -- 四、数据字典（13 个字典类型 + 52 个字典项，对齐 V5 + V6 + V7）
@@ -366,3 +371,15 @@ VALUES
     ('icbc-direct', '工商银行银企直联（H2H协议网关）', 'HTTP_REST', 'ICBC', 'ALL', 1, '', '', 'HMAC_SHA256', 50, 1, '工行银企互联HTTP适配器，生产通过 SAM_GATEWAY_ICBC_* 注入真实商户与证书签名配置', 'system', 'system'),
     ('alipay-gateway', '支付宝企业资金网关（沙箱/生产）', 'HTTP_REST', 'ALIPAY', 'RECHARGE,WITHDRAW,PAYOUT', 1, '', '', 'HMAC_SHA256', 60, 1, '支持企业转账与异步通知验签，生产通过 SAM_GATEWAY_ALIPAY_* 注入真实 AppId 与密钥', 'system', 'system')
 ON DUPLICATE KEY UPDATE `channel_name` = VALUES(`channel_name`), `provider_type` = VALUES(`provider_type`);
+
+-- ============================================================================
+-- 八、双人复核（Maker-Checker）默认策略（来源：V3）
+-- ============================================================================
+
+INSERT IGNORE INTO `approval_policy` (`action_type`, `action_name`, `dual_control`, `strict_direct_block`, `amount_threshold`, `remark`) VALUES
+    ('PAYOUT_RELEASE',        '高风险/大额赎回出款放行', 1, 0, 50000000, '单笔赎回出款超过50万元(50000000分)或严格模式下必须双人复核'),
+    ('MANUAL_ARRIVAL_RESOLVE','银行未达账/错账人工处理', 1, 0, 0,        '银行对账单差异人工认领、挂账或手工核销'),
+    ('NAV_CORRECTION',        '正式净值更正与差额重算', 1, 1, 0,        '已生效正式净值任何调整均必须经双人复核后联动重算订单与持仓'),
+    ('TA_REVERSAL_ADJUST',    'TA 错账冲正与手工调账',  1, 0, 0,        '已登记确认份额或错账的人工冲正'),
+    ('BANK_ACCOUNT_CHANGE',   '客户/产品银行账户变更',   1, 0, 0,        '变更客户或产品托管/募资银行账号、联行号'),
+    ('DIVIDEND_LARGE_PAY',    '大额现金分红派息发放',   1, 0, 50000000, '分红方案现金派息总额超过50万元或严格模式下必须双人复核');

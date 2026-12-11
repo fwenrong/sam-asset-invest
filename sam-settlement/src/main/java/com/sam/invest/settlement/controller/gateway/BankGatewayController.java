@@ -125,13 +125,34 @@ public class BankGatewayController {
                 reqVO.getGatewayTxnNo(), reqVO.getStatus(), reqVO.getFailReason()));
     }
 
-    @Operation(summary = "外部银行/三方通道异步 Webhook 回调（强制 HMAC-SHA256 签名与防重放校验）")
+    @Operation(summary = "外部银行/三方通道异步 Webhook 回调（强制 HMAC-SHA256 / RSA2 签名与防重放校验）")
     @PostMapping("/callback/{channelCode}")
     public CommonResult<Map<String, Object>> externalWebhook(
             @PathVariable("channelCode") String channelCode,
             @RequestHeader(value = "X-Sam-Timestamp", required = false) String timestamp,
             @RequestHeader(value = "X-Sam-Signature", required = false) String signature,
+            @RequestHeader(value = "X-Sam-Nonce", required = false) String nonce,
             @RequestBody String rawBody) {
-        return CommonResult.success(gatewayService.handleWebhookCallback(channelCode, timestamp, signature, rawBody));
+        return CommonResult.success(gatewayService.handleWebhookCallback(channelCode, timestamp, signature, nonce, rawBody));
+    }
+
+    @Operation(summary = "主动从外部直联银行通道拉取对账单并自动触发三方勾兑")
+    @SaCheckPermission("settle:flow")
+    @OperLog(module = "资金清算", operation = "直联拉取银行对账单")
+    @PostMapping("/statements/pull")
+    public CommonResult<Map<String, Object>> pullStatements(
+            @RequestParam("channelCode") String channelCode,
+            @RequestParam(value = "statementDate", required = false)
+            @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
+            java.time.LocalDate statementDate) {
+        return CommonResult.success(gatewayService.pullChannelStatements(
+                channelCode, statementDate, com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
+    }
+
+    @Operation(summary = "检查资金通道密钥与直联就绪状态")
+    @SaCheckPermission("settle:query")
+    @GetMapping("/readiness")
+    public CommonResult<Map<String, Object>> inspectReadiness(@RequestParam("channelCode") String channelCode) {
+        return CommonResult.success(gatewayService.inspectChannelReadiness(channelCode));
     }
 }

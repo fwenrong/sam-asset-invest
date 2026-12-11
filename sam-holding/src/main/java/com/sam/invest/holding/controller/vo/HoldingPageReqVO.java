@@ -45,4 +45,8 @@ public class HoldingPageReqVO {
 
     /** 浮动盈亏比例上限（%，如 30.00） */
     private BigDecimal maxProfitRate;
+
+    /** 内部数据权限过滤条件（后端自动填充） */
+    private String scopeOrgCode;
+    private java.util.List<Integer> scopeProductTypes;
 }

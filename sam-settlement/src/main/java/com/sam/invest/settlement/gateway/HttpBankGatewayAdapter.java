@@ -118,7 +118,44 @@ public class HttpBankGatewayAdapter implements BankGatewayAdapter {
         return new FourFactorResult(passed, traceNo, StringUtils.hasText(failReason) ? failReason : null);
     }
 
-    private record EndpointSpec(String baseUrl, String merchantId, String secret) {
+    @Override
+    public StatementFetchResult fetchStatements(BankGatewayChannelDO channel, java.time.LocalDate statementDate) {
+        EndpointSpec spec = resolveEndpoint(channel);
+        SamGatewayProperties.ChannelSecretConfig cfg = properties.getChannelConfig(channel.getChannelCode());
+        String stmtPath = StringUtils.hasText(channel.getStatementPath()) ? channel.getStatementPath().trim()
+                : (cfg != null && StringUtils.hasText(cfg.getStatementPath()) ? cfg.getStatementPath().trim() : "/statements");
+        if (!stmtPath.startsWith("/")) {
+            stmtPath = "/" + stmtPath;
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("merchantId", spec.merchantId());
+        body.put("channelCode", channel.getChannelCode());
+        body.put("statementDate", statementDate.toString());
+
+        JsonNode resp = postSigned(spec, stmtPath, body);
+        String csv = resp.path("csvContent").asString("");
+        if (!StringUtils.hasText(csv) && resp.has("rows") && resp.get("rows").isArray()) {
+            StringBuilder sb = new StringBuilder();
+            sb.append("bankTxnNo,direction,amountFen,ourAccountNo,counterAccountNo,counterAccountName,summary,txnTime\n");
+            for (JsonNode row : resp.get("rows")) {
+                String rawDir = row.path("direction").asString("0").trim().toUpperCase();
+                int dir = "0".equals(rawDir) || "IN".equals(rawDir) ? 0 : ("1".equals(rawDir) || "OUT".equals(rawDir) ? 1 : 0);
+                sb.append(row.path("bankTxnNo").asString("")).append(',')
+                        .append(dir).append(',')
+                        .append(row.path("amountFen").asLong(0L)).append(',')
+                        .append(row.path("ourAccountNo").asString("")).append(',')
+                        .append(row.path("counterAccountNo").asString("")).append(',')
+                        .append(row.path("counterName").asString(row.path("counterAccountName").asString(""))).append(',')
+                        .append(row.path("summary").asString("").replace(',', ' ')).append(',')
+                        .append(row.path("txnTime").asString(""))
+                        .append('\n');
+            }
+            csv = sb.toString();
+        }
+        return new StatementFetchResult(true, "CSV", csv, "成功从网关 " + channel.getChannelCode() + " 拉取对账明细");
+    }
+
+    private record EndpointSpec(String baseUrl, String merchantId, String signType, String secret, String privateKeyPem) {
     }
 
     private EndpointSpec resolveEndpoint(BankGatewayChannelDO ch) {
@@ -134,18 +171,27 @@ public class HttpBankGatewayAdapter implements BankGatewayAdapter {
         }
         String merchantId = StringUtils.hasText(ch.getMerchantId()) ? ch.getMerchantId().trim()
                 : (cfg != null && StringUtils.hasText(cfg.getMerchantId()) ? cfg.getMerchantId().trim() : "SAM-MERCHANT");
+        String signType = cfg != null && StringUtils.hasText(cfg.getSignType()) ? cfg.getSignType().trim().toUpperCase()
+                : (StringUtils.hasText(ch.getSignType()) ? ch.getSignType().trim().toUpperCase() : "HMAC_SHA256");
         String secret = cfg != null && StringUtils.hasText(cfg.getWebhookSecret())
                 ? cfg.getWebhookSecret().trim() : "";
-        return new EndpointSpec(baseUrl, merchantId, secret);
+        String privateKey = cfg != null && StringUtils.hasText(cfg.getPrivateKeyPem())
+                ? cfg.getPrivateKeyPem().trim() : "";
+        return new EndpointSpec(baseUrl, merchantId, signType, secret, privateKey);
     }
 
     private JsonNode postSigned(EndpointSpec spec, String path, Map<String, Object> bodyObj) {
         try {
             String rawBody = jsonMapper.writeValueAsString(bodyObj);
             String ts = String.valueOf(System.currentTimeMillis() / 1000L);
-            String sig = StringUtils.hasText(spec.secret())
-                    ? GatewayCryptoUtil.hmacSha256Hex(spec.secret(), ts + "\n" + rawBody)
-                    : "";
+            String canonical = ts + "\n" + rawBody;
+            String sigHeader = "";
+            if (("RSA_SHA256".equals(spec.signType()) || "RSA2".equals(spec.signType()))
+                    && StringUtils.hasText(spec.privateKeyPem())) {
+                sigHeader = "rsa2=" + GatewayCryptoUtil.signRsaSha256(spec.privateKeyPem(), canonical);
+            } else if (StringUtils.hasText(spec.secret())) {
+                sigHeader = "sha256=" + GatewayCryptoUtil.hmacSha256Hex(spec.secret(), canonical);
+            }
 
             int timeout = Math.max(3, properties.getTimeoutSeconds());
             HttpClient client = HttpClient.newBuilder()
@@ -158,9 +204,10 @@ public class HttpBankGatewayAdapter implements BankGatewayAdapter {
                     .timeout(Duration.ofSeconds(timeout))
                     .header("Content-Type", "application/json; charset=UTF-8")
                     .header("X-Sam-Timestamp", ts)
-                    .header("X-Sam-Merchant", spec.merchantId());
-            if (StringUtils.hasText(sig)) {
-                reqBuilder.header("X-Sam-Signature", "sha256=" + sig);
+                    .header("X-Sam-Merchant", spec.merchantId())
+                    .header("X-Sam-Sign-Type", spec.signType());
+            if (StringUtils.hasText(sigHeader)) {
+                reqBuilder.header("X-Sam-Signature", sigHeader);
             }
             if ("/transfer".equals(path)) {
                 reqBuilder.header("Idempotency-Key", (String) bodyObj.get("gatewayTxnNo"));

@@ -8,6 +8,7 @@ export interface UserRow {
   nickname: string
   mobile?: string
   email?: string
+  orgCode?: string
   status: number
   createTime: string
   passwordUpdateTime?: string
@@ -24,10 +25,11 @@ export interface UserSave {
   nickname: string
   mobile?: string
   email?: string
+  orgCode?: string
   roleIds?: string[]
 }
 
-export function getUserPage(params: { pageNo: number; pageSize: number; keyword?: string; status?: number }) {
+export function getUserPage(params: { pageNo: number; pageSize: number; keyword?: string; status?: number; orgCode?: string }) {
   return request.get('/system/user/page', { params }) as Promise<{ total: number; list: UserRow[] }>
 }
 
@@ -110,6 +112,8 @@ export interface OperLogRow {
   operation: string
   method?: string
   params?: string
+  beforeValue?: string
+  afterValue?: string
   resultCode?: number
   ip?: string
   durationMs?: number
@@ -135,6 +139,8 @@ export interface RoleRow {
   code: string
   sort: number
   status: number
+  dataScope?: string
+  scopeProductTypes?: string
   remark?: string
   createTime: string
 }
@@ -154,6 +160,8 @@ export interface RoleSave {
   code: string
   sort?: number
   status?: number
+  dataScope?: string
+  scopeProductTypes?: string
   remark?: string
 }
 

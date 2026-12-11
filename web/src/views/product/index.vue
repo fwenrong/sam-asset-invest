@@ -10,14 +10,18 @@ import {
   createProduct,
   getFeeTiers,
   getNavChannels,
+  getNavCorrectionPage,
   getProductDetail,
   getProductPage,
+  previewNavCorrection,
   saveProductRules,
+  submitNavCorrection,
   syncNav,
   updateNavChannelConfig,
   updateProduct,
   updateProductStatus,
   type NavChannelItem,
+  type NavCorrectionPreview,
   type ProductFeeTier,
   type ProductRow,
   type ProductSave,
@@ -348,6 +352,79 @@ async function saveNav() {
   }
 }
 
+/* ---------- 正式净值更正（走双人复核工作流） ---------- */
+const correctDialogVisible = ref(false)
+const correctPreviewLoading = ref(false)
+const correctSubmitting = ref(false)
+const correctPreview = ref<NavCorrectionPreview | null>(null)
+const correctForm = reactive({
+  productId: '',
+  productName: '',
+  navDate: '',
+  newNav: undefined as number | undefined,
+  newNavAcc: undefined as number | undefined,
+  reason: '',
+})
+
+function openCorrectDialog(row: ProductRow) {
+  Object.assign(correctForm, {
+    productId: row.id,
+    productName: row.shortName || row.name,
+    navDate: row.navDate || new Date().toISOString().slice(0, 10),
+    newNav: row.nav ? Number(row.nav) : undefined,
+    newNavAcc: row.navAcc ? Number(row.navAcc) : undefined,
+    reason: '',
+  })
+  correctPreview.value = null
+  correctDialogVisible.value = true
+}
+
+async function onPreviewCorrection() {
+  if (!correctForm.productId || !correctForm.navDate || !correctForm.newNav || correctForm.newNav <= 0) {
+    ElMessage.warning('请选择净值日并填写有效的新单位净值')
+    return
+  }
+  correctPreviewLoading.value = true
+  try {
+    correctPreview.value = await previewNavCorrection({
+      productId: correctForm.productId,
+      navDate: correctForm.navDate,
+      newNav: String(correctForm.newNav),
+    })
+  } finally {
+    correctPreviewLoading.value = false
+  }
+}
+
+async function onSubmitCorrection() {
+  if (!correctForm.newNav || correctForm.newNav <= 0 || !correctForm.reason.trim()) {
+    ElMessage.warning('请填写更正后单位净值与更正原因')
+    return
+  }
+  correctSubmitting.value = true
+  try {
+    await submitNavCorrection({
+      productId: correctForm.productId,
+      navDate: correctForm.navDate,
+      newNav: String(correctForm.newNav),
+      newNavAcc: correctForm.newNavAcc ? String(correctForm.newNavAcc) : undefined,
+      reason: correctForm.reason.trim(),
+    })
+    ElMessage.success('已提交正式净值更正复核工单，请由另一位复核人在「双人复核中心」审批通过后生效')
+    correctDialogVisible.value = false
+  } finally {
+    correctSubmitting.value = false
+  }
+}
+
+const correctionLedgerVisible = ref(false)
+const correctionLogs = ref<any[]>([])
+async function openCorrectionLogs(productId?: string) {
+  const data = await getNavCorrectionPage({ productId, pageNo: 1, pageSize: 20 })
+  correctionLogs.value = data.list || []
+  correctionLedgerVisible.value = true
+}
+
 /* ---------- 交易限额与阶梯费率规则配置 ---------- */
 const rulesDialogVisible = ref(false)
 const rulesSaving = ref(false)
@@ -629,6 +706,14 @@ onMounted(() => {
               @click.stop="openNavDialog(row as ProductRow)"
             >
               录净值
+            </el-button>
+            <el-button
+              v-if="userStore.hasPerm('product:nav:correct')"
+              link
+              type="warning"
+              @click.stop="openCorrectDialog(row as ProductRow)"
+            >
+              净值更正
             </el-button>
             <el-button
               v-if="userStore.hasPerm('product:save')"
@@ -988,6 +1073,82 @@ onMounted(() => {
         <el-button @click="navDialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="navSaving" @click="saveNav">提交</el-button>
       </template>
+    </el-dialog>
+
+    <!-- 正式净值更正申请（双人复核试算与提交） -->
+    <el-dialog v-model="correctDialogVisible" :title="`正式净值更正申请 · ${correctForm.productName}`" width="660px">
+      <el-form label-width="110px">
+        <el-row :gutter="12">
+          <el-col :span="12">
+            <el-form-item label="净值归属日期">
+              <el-date-picker v-model="correctForm.navDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="更正后单位净值">
+              <el-input-number v-model="correctForm.newNav" :precision="4" :step="0.0001" :min="0.0001" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="更正后累计净值">
+              <el-input-number v-model="correctForm.newNavAcc" :precision="4" :step="0.0001" :min="0.0001" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12" style="display: flex; align-items: flex-end; justify-content: flex-end; padding-bottom: 18px">
+            <el-button :loading="correctPreviewLoading" @click="onPreviewCorrection">影响范围试算预览</el-button>
+            <el-button link type="info" @click="openCorrectionLogs(correctForm.productId)">历史更正台账</el-button>
+          </el-col>
+        </el-row>
+        <el-form-item label="更正原因" required>
+          <el-input v-model="correctForm.reason" type="textarea" :rows="2" placeholder="必填，例如：托管行估值复核发现估值日期权计提偏差" />
+        </el-form-item>
+      </el-form>
+
+      <div v-if="correctPreview" style="margin-top: 8px; padding: 10px; background: var(--surface-2); border-radius: 6px; border: 1px solid var(--border)">
+        <div style="font-size: 13px; margin-bottom: 8px">
+          原正式净值 <strong>{{ Number(correctPreview.oldNav).toFixed(4) }}</strong> (v{{ correctPreview.oldVersion }})
+          → 拟更正 <strong>{{ Number(correctPreview.newNav).toFixed(4) }}</strong>
+          · 受影响有效确认单：<strong>{{ correctPreview.affectedOrderCount }} 笔</strong>
+          · 份额净变动：<strong>{{ Number(correctPreview.totalShareDelta).toFixed(2) }} 份</strong>
+          · 赎回/资金差额：<strong>{{ fenToYuan(Number(correctPreview.totalPayoutDeltaFen || 0)) }}</strong>
+        </div>
+        <el-table v-if="correctPreview.items?.length" :data="correctPreview.items" size="small" max-height="200">
+          <el-table-column prop="orderNo" label="订单号" width="145" />
+          <el-table-column prop="customerName" label="客户" width="100" />
+          <el-table-column label="原份额 → 新份额" width="160">
+            <template #default="{ row }">{{ row.oldShares }} → {{ row.newShares }}</template>
+          </el-table-column>
+          <el-table-column prop="holdingShareDelta" label="份额净调差" width="100" align="right" />
+          <el-table-column label="资金差额" align="right">
+            <template #default="{ row }">{{ fenToYuan(Number(row.payoutDeltaFen || 0)) }}</template>
+          </el-table-column>
+        </el-table>
+      </div>
+
+      <template #footer>
+        <el-button @click="correctDialogVisible = false">取消</el-button>
+        <el-button type="warning" :loading="correctSubmitting" @click="onSubmitCorrection">提交双人复核</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 正式净值更正台账 -->
+    <el-dialog v-model="correctionLedgerVisible" title="正式净值更正与差额重算台账" width="820px">
+      <el-table :data="correctionLogs" size="small" stripe>
+        <el-table-column prop="correctionNo" label="更正流水号" width="145" />
+        <el-table-column prop="navDate" label="净值日" width="105" />
+        <el-table-column label="净值与版本变更" width="180">
+          <template #default="{ row }">{{ row.oldNav }} (v{{ row.oldVersion }}) → {{ row.newNav }} (v{{ row.newVersion }})</template>
+        </el-table-column>
+        <el-table-column prop="affectedOrderCount" label="重算单数" width="85" align="center" />
+        <el-table-column prop="totalShareDelta" label="份额变动" width="100" align="right" />
+        <el-table-column label="资金差额" width="105" align="right">
+          <template #default="{ row }">{{ fenToYuan(Number(row.totalPayoutDeltaFen || 0)) }}</template>
+        </el-table-column>
+        <el-table-column label="经办/复核" width="130">
+          <template #default="{ row }">{{ row.makerUsername }} / {{ row.checkerUsername }}</template>
+        </el-table-column>
+        <el-table-column prop="reason" label="原因" min-width="140" show-overflow-tooltip />
+      </el-table>
     </el-dialog>
 
     <!-- 交易规则与阶梯费率弹窗 -->

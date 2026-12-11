@@ -5,6 +5,11 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.sam.invest.common.exception.ServiceException;
 import com.sam.invest.common.pojo.PageResult;
 import com.sam.invest.common.sequence.SerialService;
+import com.sam.invest.holding.controller.vo.HoldingRespVO;
+import com.sam.invest.holding.service.HoldingService;
+import com.sam.invest.product.dal.dataobject.ProductDO;
+import com.sam.invest.product.service.ProductService;
+import com.sam.invest.settlement.gateway.GatewayCryptoUtil;
 import com.sam.invest.ta.dal.dataobject.OfdExchangeLogDO;
 import com.sam.invest.ta.dal.dataobject.TaConfirmDO;
 import com.sam.invest.ta.dal.mysql.OfdExchangeLogMapper;
@@ -19,14 +24,23 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.math.BigDecimal;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
  * 中登 OFD 报盘文件（01 申请报盘 / 02 确认回盘）生成与导入核对实现。
@@ -40,9 +54,13 @@ public class OfdExchangeServiceImpl implements OfdExchangeService {
 
     private final TradeOrderService tradeOrderService;
     private final TaService taService;
+    private final HoldingService holdingService;
+    private final ProductService productService;
+    private final ExternalTaProperties externalTaProperties;
     private final TaConfirmMapper confirmMapper;
     private final OfdExchangeLogMapper ofdLogMapper;
     private final SerialService serialService;
+    private final JsonMapper jsonMapper = JsonMapper.builder().build();
 
     @Override
     public Map<String, Object> exportApplyOfd(LocalDate tradeDate, String operator) {
@@ -252,6 +270,214 @@ public class OfdExchangeServiceImpl implements OfdExchangeService {
         res.put("status", status);
         res.put("errors", errors);
         return res;
+    }
+
+    @Override
+    public Map<String, Object> exportDividendOfd(LocalDate dividendDate, Long productId, String operator) {
+        LocalDate targetDate = dividendDate != null ? dividendDate : LocalDate.now();
+        List<TaConfirmDO> reinvests = confirmMapper.selectByConfirmDate(targetDate).stream()
+                .filter(c -> Integer.valueOf(2).equals(c.getBizType())
+                        && Integer.valueOf(0).equals(c.getStatus())
+                        && (productId == null || productId.equals(c.getProductId())))
+                .toList();
+        String compact = targetDate.format(COMPACT_DATE);
+        StringBuilder sb = new StringBuilder();
+        sb.append("OFDCFDAT\n20\nCSDSC\nSAM001\n").append(compact).append("\n001\n03\n");
+        sb.append("TASerialNo|FundCode|TransactionAccountID|DividendType|ReinvestVol|DividendAmountFen|NAV|ConfirmDate\n");
+        for (TaConfirmDO c : reinvests) {
+            sb.append(c.getConfirmNo()).append('|')
+                    .append(c.getProductCode()).append('|')
+                    .append(c.getCustomerId()).append('|')
+                    .append("1").append('|')
+                    .append(c.getConfirmShares().toPlainString()).append('|')
+                    .append(c.getConfirmAmount()).append('|')
+                    .append(c.getNav().toPlainString()).append('|')
+                    .append(c.getConfirmDate()).append('\n');
+        }
+        sb.append(String.format("%08d\nOFDCFEND\n", reinvests.size()));
+
+        String fileName = "OFD_CSDSC_SAM001_" + compact + "_03.txt";
+        String batchNo = nextBatchNo();
+        saveLog(batchNo, "03", "EXPORT", fileName, targetDate, reinvests.size(), reinvests.size(), 0,
+                "SUCCESS", sb.toString(), operator, "导出 03 分红登记报盘");
+
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("batchNo", batchNo);
+        res.put("fileName", fileName);
+        res.put("bizDate", targetDate.toString());
+        res.put("recordCount", reinvests.size());
+        res.put("content", sb.toString());
+        return res;
+    }
+
+    @Override
+    public Map<String, Object> reconcileHoldingOfd(String fileName, String content, String operator) {
+        if (!StringUtils.hasText(content)) {
+            throw new ServiceException(400, "OFD 04 持仓对账文件内容不能为空");
+        }
+        String[] rawLines = content.split("\\r?\\n");
+        List<String> dataLines = new ArrayList<>();
+        LocalDate bizDate = LocalDate.now();
+        for (String r : rawLines) {
+            String line = r.trim();
+            if (line.isEmpty() || "OFDCFDAT".equals(line) || "OFDCFEND".equals(line)
+                    || line.startsWith("TransactionAccountID") || line.startsWith("FundCode")) {
+                continue;
+            }
+            if (line.matches("^\\d{8}$")) {
+                if (line.startsWith("20")) {
+                    try {
+                        bizDate = LocalDate.parse(line, COMPACT_DATE);
+                    } catch (Exception ignored) {
+                    }
+                }
+                continue;
+            }
+            if (line.contains("|") || line.contains(",")) {
+                dataLines.add(line);
+            }
+        }
+        if (dataLines.isEmpty()) {
+            throw new ServiceException(400, "OFD 04 文件未解析到有效持仓行");
+        }
+
+        Map<String, ProductDO> productByCode = productService.listActiveProducts().stream()
+                .collect(Collectors.toMap(ProductDO::getProductCode, p -> p, (a, b) -> a));
+        Map<String, BigDecimal> sysShareByKey = new HashMap<>();
+
+        int matched = 0;
+        int mismatch = 0;
+        List<Map<String, Object>> discrepancies = new ArrayList<>();
+
+        for (String line : dataLines) {
+            String[] cols = line.contains("|") ? line.split("\\|", -1) : line.split(",", -1);
+            if (cols.length < 3) {
+                mismatch++;
+                discrepancies.add(Map.of("type", "FORMAT_ERROR", "line", line));
+                continue;
+            }
+            // 格式: customerId|productCode|extShares(|extFrozenShares)
+            Long customerId;
+            try {
+                customerId = Long.parseLong(cols[0].trim());
+            } catch (NumberFormatException ex) {
+                mismatch++;
+                discrepancies.add(Map.of("type", "FORMAT_ERROR", "line", line));
+                continue;
+            }
+            String productCode = cols[1].trim();
+            BigDecimal extShares = parseDec(cols[2]);
+            if (extShares == null) {
+                mismatch++;
+                discrepancies.add(Map.of("type", "INVALID_SHARES", "line", line));
+                continue;
+            }
+            ProductDO prod = productByCode.get(productCode);
+            if (prod != null && !sysShareByKey.containsKey("LOADED:" + prod.getId())) {
+                List<HoldingRespVO> pHoldings = holdingService.getHoldingsByProduct(prod.getId());
+                for (HoldingRespVO h : pHoldings) {
+                    sysShareByKey.put(h.getCustomerId() + "#" + productCode,
+                            h.getShares() != null ? h.getShares() : BigDecimal.ZERO);
+                }
+                sysShareByKey.put("LOADED:" + prod.getId(), BigDecimal.ONE);
+            }
+            BigDecimal sysShares = sysShareByKey.getOrDefault(customerId + "#" + productCode, BigDecimal.ZERO);
+            if (sysShares.compareTo(extShares) == 0) {
+                matched++;
+            } else {
+                mismatch++;
+                Map<String, Object> diff = new LinkedHashMap<>();
+                diff.put("customerId", customerId);
+                diff.put("productCode", productCode);
+                diff.put("extShares", extShares);
+                diff.put("sysShares", sysShares);
+                diff.put("diffShares", sysShares.subtract(extShares));
+                discrepancies.add(diff);
+            }
+        }
+
+        String status = mismatch == 0 ? "SUCCESS" : (matched > 0 ? "PARTIAL" : "FAILED");
+        String useName = StringUtils.hasText(fileName) ? fileName : "OFD_HOLDING_04_" + System.currentTimeMillis() + ".txt";
+        String batchNo = nextBatchNo();
+        String preview = "OFD 04 持仓对账完成：一致=" + matched + "，差异=" + mismatch;
+        saveLog(batchNo, "04", "IMPORT", useName, bizDate, dataLines.size(), matched, mismatch,
+                status, preview, operator, "导入 04 外接TA持仓核对");
+
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("batchNo", batchNo);
+        res.put("fileName", useName);
+        res.put("recordCount", dataLines.size());
+        res.put("matchedCount", matched);
+        res.put("mismatchCount", mismatch);
+        res.put("status", status);
+        res.put("discrepancies", discrepancies);
+        return res;
+    }
+
+    @Override
+    public Map<String, Object> dispatchApplyToExternalTa(LocalDate tradeDate, String endpointOverride, String operator) {
+        String endpoint = StringUtils.hasText(endpointOverride)
+                ? endpointOverride.trim() : externalTaProperties.getEndpointUrl();
+        if (!StringUtils.hasText(endpoint)) {
+            throw new ServiceException(400, "尚未配置外接 TA 网关地址（sam.ta.external.endpoint-url），请在环境变量注入或指定 endpoint");
+        }
+        if (endpoint.endsWith("/")) {
+            endpoint = endpoint.substring(0, endpoint.length() - 1);
+        }
+        Map<String, Object> exported = exportApplyOfd(tradeDate, operator);
+        String ofd01Content = String.valueOf(exported.get("content"));
+        String batchNo = String.valueOf(exported.get("batchNo"));
+
+        try {
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("merchantId", externalTaProperties.getMerchantId());
+            body.put("batchNo", batchNo);
+            body.put("fileName", exported.get("fileName"));
+            body.put("bizDate", exported.get("bizDate"));
+            body.put("recordCount", exported.get("recordCount"));
+            body.put("content", ofd01Content);
+
+            String rawBody = jsonMapper.writeValueAsString(body);
+            String ts = String.valueOf(System.currentTimeMillis() / 1000L);
+            int timeout = Math.max(3, externalTaProperties.getTimeoutSeconds());
+            HttpRequest.Builder reqBuilder = HttpRequest.newBuilder()
+                    .uri(URI.create(endpoint + "/ofd/apply"))
+                    .timeout(Duration.ofSeconds(timeout))
+                    .header("Content-Type", "application/json; charset=UTF-8")
+                    .header("X-Sam-Timestamp", ts)
+                    .header("X-Sam-Merchant", externalTaProperties.getMerchantId());
+            if (StringUtils.hasText(externalTaProperties.getHmacSecret())) {
+                String sig = GatewayCryptoUtil.hmacSha256Hex(externalTaProperties.getHmacSecret(), ts + "\n" + rawBody);
+                reqBuilder.header("X-Sam-Signature", "sha256=" + sig);
+            }
+            HttpClient client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
+                    .connectTimeout(Duration.ofSeconds(timeout)).build();
+            HttpResponse<String> response = client.send(
+                    reqBuilder.POST(HttpRequest.BodyPublishers.ofString(rawBody)).build(),
+                    HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                throw new ServiceException(502, "外接 TA 返回异常状态 HTTP " + response.statusCode());
+            }
+            JsonNode resp = jsonMapper.readTree(response.body());
+            boolean accepted = resp.path("accepted").asBoolean(true);
+            String confirmContent = resp.path("confirmContent").asString("");
+            Map<String, Object> importOutcome = null;
+            if (StringUtils.hasText(confirmContent)) {
+                importOutcome = importConfirmOfd("EXT_TA_" + batchNo + "_02.txt", confirmContent, operator);
+            }
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("batchNo", batchNo);
+            result.put("accepted", accepted);
+            result.put("recordCount", exported.get("recordCount"));
+            result.put("extBatchRef", resp.path("extBatchRef").asString(""));
+            result.put("autoImportedConfirm", importOutcome != null);
+            result.put("importResult", importOutcome);
+            return result;
+        } catch (ServiceException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new ServiceException(502, "发送外接 TA 报文失败：" + ex.getMessage());
+        }
     }
 
     @Override

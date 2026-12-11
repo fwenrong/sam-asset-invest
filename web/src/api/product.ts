@@ -4,6 +4,10 @@ export interface NavPoint {
   navDate: string
   nav: string
   navAcc: string
+  sourceCode?: string
+  version?: number
+  correctedFlag?: number
+  correctionReason?: string
 }
 
 export interface ProductFeeTier {
@@ -233,4 +237,46 @@ export function updateNavChannelConfig(data: {
   valuationFileLocation?: string
 }) {
   return request.put('/product/nav/channels/config', data) as Promise<NavChannelsOverview>
+}
+
+export interface NavCorrectionPreview {
+  productId: string
+  productCode: string
+  productName: string
+  navDate: string
+  oldNav: string
+  newNav: string
+  oldVersion: number
+  affectedOrderCount: number
+  totalShareDelta: string
+  totalPayoutDeltaFen: number
+  items: Array<{
+    confirmNo: string
+    orderNo?: string
+    customerName: string
+    bizType: number
+    impactType: string
+    oldShares: string
+    newShares: string
+    holdingShareDelta: string
+    payoutDeltaFen: number
+  }>
+}
+
+export function previewNavCorrection(params: { productId: string; navDate: string; newNav: string }) {
+  return request.get('/product/nav/correct/preview', { params }) as Promise<NavCorrectionPreview>
+}
+
+export function submitNavCorrection(data: {
+  productId: string
+  navDate: string
+  newNav: string
+  newNavAcc?: string
+  reason: string
+}) {
+  return request.post('/product/nav/correct', data)
+}
+
+export function getNavCorrectionPage(params: { productId?: string; pageNo: number; pageSize: number }) {
+  return request.get('/product/nav/corrections', { params }) as Promise<{ total: number; list: any[] }>
 }

@@ -12,12 +12,16 @@ import com.sam.invest.holding.controller.vo.HoldingPageReqVO;
 import com.sam.invest.holding.controller.vo.HoldingRespVO;
 import com.sam.invest.holding.dal.dataobject.HoldingDO;
 import com.sam.invest.holding.dal.dataobject.HoldingLotDO;
+import com.sam.invest.holding.dal.dataobject.HoldingSnapshotDO;
 import com.sam.invest.holding.dal.mysql.HoldingLotMapper;
 import com.sam.invest.holding.dal.mysql.HoldingMapper;
+import com.sam.invest.holding.dal.mysql.HoldingSnapshotMapper;
 import com.sam.invest.product.dal.dataobject.ProductDO;
 import com.sam.invest.product.dal.mysql.ProductMapper;
 import com.sam.invest.product.service.FeeRateMatch;
 import com.sam.invest.product.service.ProductService;
+import com.sam.invest.system.service.DataScopeService;
+import com.sam.invest.system.service.scope.DataScopeInfo;
 import com.sam.invest.trade.service.FeeCalculator;
 import com.sam.invest.trade.service.port.TradeHoldingPort;
 import lombok.RequiredArgsConstructor;
@@ -52,10 +56,12 @@ public class HoldingServiceImpl implements HoldingService {
 
     private final HoldingMapper holdingMapper;
     private final HoldingLotMapper lotMapper;
+    private final HoldingSnapshotMapper snapshotMapper;
     private final ProductMapper productMapper;
     private final ProductService productService;
     private final FeeCalculator feeCalculator;
     private final CustomerMapper customerMapper;
+    private final DataScopeService dataScopeService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -307,6 +313,13 @@ public class HoldingServiceImpl implements HoldingService {
             normalized.setMinProfitRate(reqVO.getMinProfitRate());
             normalized.setMaxProfitRate(reqVO.getMaxProfitRate());
         }
+        DataScopeInfo scope = dataScopeService.getCurrentUserScope();
+        if (!scope.isAllOrg()) {
+            normalized.setScopeOrgCode(scope.getOrgCode());
+        }
+        if (scope.isProductTypeRestricted()) {
+            normalized.setScopeProductTypes(new ArrayList<>(scope.getAllowedProductTypes()));
+        }
         // 数据库真分页，SQL 层按最新净值联动筛选市值浮盈，禁止全表加载内存切片
         IPage<HoldingDO> page = holdingMapper.selectHoldingPage(new Page<>(pageNo, pageSize), normalized);
         return PageResult.of(page.getTotal(), toVOs(page.getRecords()));
@@ -318,6 +331,10 @@ public class HoldingServiceImpl implements HoldingService {
 
     @Override
     public List<HoldingRespVO> getHoldingsByCustomer(Long customerId) {
+        CustomerDO c = customerMapper.selectById(customerId);
+        if (c != null) {
+            dataScopeService.checkOrgAndOwner(c.getOrgCode(), c.getOwnerUserId());
+        }
         return toVOs(holdingMapper.selectList(new LambdaQueryWrapper<HoldingDO>()
                 .eq(HoldingDO::getCustomerId, customerId)
                 .orderByAsc(HoldingDO::getProductCode)));
@@ -325,6 +342,7 @@ public class HoldingServiceImpl implements HoldingService {
 
     @Override
     public List<HoldingRespVO> getHoldingsByProduct(Long productId) {
+        productService.getValidProduct(productId);
         return toVOs(holdingMapper.selectList(new LambdaQueryWrapper<HoldingDO>()
                 .eq(HoldingDO::getProductId, productId)
                 .orderByAsc(HoldingDO::getCustomerId)));
@@ -409,5 +427,130 @@ public class HoldingServiceImpl implements HoldingService {
             result.add(vo);
         }
         return result;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> generateDailySnapshots(LocalDate snapshotDate, String operator) {
+        LocalDate targetDate = snapshotDate != null ? snapshotDate : LocalDate.now();
+        String op = StringUtils.hasText(operator) ? operator : getUsernameOrSystem();
+        long afterId = 0L;
+        int totalRows = 0;
+        long totalMarketValue = 0L;
+        long totalCost = 0L;
+        long totalProfit = 0L;
+
+        while (true) {
+            List<HoldingDO> chunk = holdingMapper.selectList(new LambdaQueryWrapper<HoldingDO>()
+                    .and(w -> w.gt(HoldingDO::getShares, BigDecimal.ZERO)
+                            .or().gt(HoldingDO::getFrozenShares, BigDecimal.ZERO))
+                    .gt(HoldingDO::getId, afterId)
+                    .orderByAsc(HoldingDO::getId)
+                    .last("LIMIT 500"));
+            if (chunk.isEmpty()) {
+                break;
+            }
+            List<Long> prodIds = chunk.stream().map(HoldingDO::getProductId).distinct().toList();
+            Map<Long, ProductDO> prodMap = productMapper.selectList(new LambdaQueryWrapper<ProductDO>()
+                    .in(ProductDO::getId, prodIds)).stream().collect(Collectors.toMap(ProductDO::getId, Function.identity()));
+            List<Long> custIds = chunk.stream().map(HoldingDO::getCustomerId).distinct().toList();
+            Map<Long, CustomerDO> custMap = customerMapper.selectList(new LambdaQueryWrapper<CustomerDO>()
+                    .in(CustomerDO::getId, custIds)).stream().collect(Collectors.toMap(CustomerDO::getId, Function.identity()));
+
+            Map<Long, BigDecimal> navCache = new java.util.HashMap<>();
+            for (HoldingDO h : chunk) {
+                ProductDO p = prodMap.get(h.getProductId());
+                CustomerDO c = custMap.get(h.getCustomerId());
+                BigDecimal nav = navCache.computeIfAbsent(h.getProductId(), pid -> {
+                    BigDecimal d = productService.getNavOnOrBefore(pid, targetDate);
+                    return (d != null && d.compareTo(BigDecimal.ZERO) > 0) ? d : BigDecimal.ONE;
+                });
+                BigDecimal shares = h.getShares() == null ? BigDecimal.ZERO : h.getShares();
+                BigDecimal frozen = h.getFrozenShares() == null ? BigDecimal.ZERO : h.getFrozenShares();
+                BigDecimal avail = shares.subtract(frozen).max(BigDecimal.ZERO);
+                long cost = h.getCostAmount() == null ? 0L : h.getCostAmount();
+                long mv = MoneyUtil.toFen(shares.multiply(nav));
+                long profit = mv - cost;
+                BigDecimal rate = cost > 0
+                        ? BigDecimal.valueOf(profit).divide(BigDecimal.valueOf(cost), 8, RoundingMode.HALF_UP)
+                        .multiply(BigDecimal.valueOf(100)).setScale(RATE_SCALE, RoundingMode.HALF_UP)
+                        : BigDecimal.ZERO;
+
+                HoldingSnapshotDO snap = new HoldingSnapshotDO();
+                snap.setSnapshotDate(targetDate);
+                snap.setCustomerId(h.getCustomerId());
+                snap.setCustomerName(c != null ? c.getName() : String.valueOf(h.getCustomerId()));
+                snap.setProductId(h.getProductId());
+                snap.setProductCode(p != null ? p.getProductCode() : h.getProductCode());
+                snap.setProductName(p != null ? p.getName() : h.getProductName());
+                String org = (p != null && StringUtils.hasText(p.getOrgCode())) ? p.getOrgCode()
+                        : (c != null && StringUtils.hasText(c.getOrgCode()) ? c.getOrgCode() : "HQ");
+                snap.setOrgCode(org);
+                snap.setShares(shares);
+                snap.setFrozenShares(frozen);
+                snap.setAvailableShares(avail);
+                snap.setCostAmount(cost);
+                snap.setNav(nav);
+                snap.setMarketValue(mv);
+                snap.setUnrealizedProfit(profit);
+                snap.setProfitRate(rate);
+                snap.setDividendMethod(h.getDividendMethod() == null ? 0 : h.getDividendMethod());
+                snap.setCreator(op);
+                snap.setUpdater(op);
+                snapshotMapper.upsertSnapshot(snap);
+
+                totalRows++;
+                totalMarketValue += mv;
+                totalCost += cost;
+                totalProfit += profit;
+            }
+            afterId = chunk.get(chunk.size() - 1).getId();
+        }
+
+        Map<String, Object> summary = new java.util.LinkedHashMap<>();
+        summary.put("snapshotDate", targetDate.toString());
+        summary.put("rowCount", totalRows);
+        summary.put("totalMarketValueFen", totalMarketValue);
+        summary.put("totalCostAmountFen", totalCost);
+        summary.put("totalUnrealizedProfitFen", totalProfit);
+        return summary;
+    }
+
+    @Override
+    public PageResult<HoldingSnapshotDO> getSnapshotPage(LocalDate snapshotDate, Long customerId, Long productId,
+                                                         String keyword, int pageNo, int pageSize) {
+        DataScopeInfo scope = dataScopeService.getCurrentUserScope();
+        LambdaQueryWrapper<HoldingSnapshotDO> qw = new LambdaQueryWrapper<HoldingSnapshotDO>()
+                .eq(snapshotDate != null, HoldingSnapshotDO::getSnapshotDate, snapshotDate)
+                .eq(customerId != null, HoldingSnapshotDO::getCustomerId, customerId)
+                .eq(productId != null, HoldingSnapshotDO::getProductId, productId)
+                .eq(!scope.isAllOrg(), HoldingSnapshotDO::getOrgCode, scope.getOrgCode())
+                .and(StringUtils.hasText(keyword), w -> w
+                        .like(HoldingSnapshotDO::getCustomerName, keyword)
+                        .or().like(HoldingSnapshotDO::getProductCode, keyword)
+                        .or().like(HoldingSnapshotDO::getProductName, keyword))
+                .orderByDesc(HoldingSnapshotDO::getSnapshotDate)
+                .orderByDesc(HoldingSnapshotDO::getMarketValue);
+        if (scope.isProductTypeRestricted()) {
+            String ptList = scope.getAllowedProductTypes().stream().map(String::valueOf).collect(Collectors.joining(","));
+            qw.inSql(HoldingSnapshotDO::getProductId,
+                    "SELECT id FROM product WHERE deleted = 0 AND type IN (" + ptList + ")");
+        }
+        Page<HoldingSnapshotDO> page = snapshotMapper.selectPage(new Page<>(pageNo, pageSize), qw);
+        return PageResult.of(page.getTotal(), page.getRecords());
+    }
+
+    @Override
+    public Map<String, Object> getSnapshotSummary(LocalDate snapshotDate) {
+        LocalDate target = snapshotDate != null ? snapshotDate : LocalDate.now();
+        DataScopeInfo scope = dataScopeService.getCurrentUserScope();
+        String orgFilter = scope.isAllOrg() ? null : scope.getOrgCode();
+        Map<String, Object> agg = snapshotMapper.aggregateSummary(target, orgFilter);
+        Map<String, Object> res = new java.util.LinkedHashMap<>();
+        res.put("snapshotDate", target.toString());
+        if (agg != null) {
+            res.putAll(agg);
+        }
+        return res;
     }
 }

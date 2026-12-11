@@ -66,6 +66,7 @@ public class AdminUserServiceImpl implements AdminUserService {
                                 .like(SysUserDO::getUsername, pageReqVO.getKeyword())
                                 .or().like(SysUserDO::getNickname, pageReqVO.getKeyword()))
                         .eq(pageReqVO.getStatus() != null, SysUserDO::getStatus, pageReqVO.getStatus())
+                        .eq(StringUtils.hasText(pageReqVO.getOrgCode()), SysUserDO::getOrgCode, pageReqVO.getOrgCode())
                         .orderByDesc(SysUserDO::getId));
         List<UserRespVO> list = page.getRecords().stream().map(this::toRespVO).toList();
         return PageResult.of(page.getTotal(), list);
@@ -83,6 +84,7 @@ public class AdminUserServiceImpl implements AdminUserService {
         user.setNickname(reqVO.getNickname());
         user.setMobile(reqVO.getMobile());
         user.setEmail(reqVO.getEmail());
+        user.setOrgCode(StringUtils.hasText(reqVO.getOrgCode()) ? reqVO.getOrgCode().trim().toUpperCase() : "HQ");
         user.setPassword(passwordEncoder.encode(DEFAULT_PASSWORD));
         user.setStatus(0);
         user.setPasswordUpdateTime(LocalDateTime.now());
@@ -105,6 +107,9 @@ public class AdminUserServiceImpl implements AdminUserService {
                 .set(SysUserDO::getNickname, reqVO.getNickname())
                 .set(SysUserDO::getMobile, reqVO.getMobile())
                 .set(SysUserDO::getEmail, reqVO.getEmail())
+                .set(SysUserDO::getOrgCode, StringUtils.hasText(reqVO.getOrgCode())
+                        ? reqVO.getOrgCode().trim().toUpperCase()
+                        : (StringUtils.hasText(user.getOrgCode()) ? user.getOrgCode() : "HQ"))
                 .set(SysUserDO::getUpdater, getUsernameOrSystem()));
         userRoleMapper.delete(new LambdaQueryWrapper<SysUserRoleDO>().eq(SysUserRoleDO::getUserId, user.getId()));
         saveUserRoles(user.getId(), reqVO.getRoleIds());
@@ -282,6 +287,7 @@ public class AdminUserServiceImpl implements AdminUserService {
         vo.setNickname(user.getNickname());
         vo.setMobile(user.getMobile());
         vo.setEmail(user.getEmail());
+        vo.setOrgCode(StringUtils.hasText(user.getOrgCode()) ? user.getOrgCode() : "HQ");
         vo.setStatus(user.getStatus());
         vo.setCreateTime(user.getCreateTime());
         vo.setPasswordUpdateTime(user.getPasswordUpdateTime());

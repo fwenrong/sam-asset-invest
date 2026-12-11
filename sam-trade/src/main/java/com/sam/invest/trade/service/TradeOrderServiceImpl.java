@@ -16,7 +16,10 @@ import com.sam.invest.customer.service.CustomerService;
 import com.sam.invest.product.dal.dataobject.ProductDO;
 import com.sam.invest.product.service.FeeRateMatch;
 import com.sam.invest.product.service.ProductService;
+import com.sam.invest.system.service.DataScopeService;
 import com.sam.invest.system.service.TradeCalendarService;
+import com.sam.invest.system.service.scope.DataScopeInfo;
+import com.sam.invest.system.service.scope.DataScopeServiceImpl;
 import com.sam.invest.trade.controller.vo.OrderCancelReqVO;
 import com.sam.invest.trade.controller.vo.OrderCreateReqVO;
 import com.sam.invest.trade.controller.vo.OrderLogRespVO;
@@ -83,6 +86,7 @@ public class TradeOrderServiceImpl implements TradeOrderService {
     private final DistributedLockService lockService;
     private final ApplicationEventPublisher eventPublisher;
     private final TransactionTemplate txTemplate;
+    private final DataScopeService dataScopeService;
 
     public TradeOrderServiceImpl(TradeOrderMapper orderMapper,
                                  TradeOrderLogMapper orderLogMapper,
@@ -98,7 +102,8 @@ public class TradeOrderServiceImpl implements TradeOrderService {
                                  TradeCalendarService tradeCalendarService,
                                  DistributedLockService lockService,
                                  ApplicationEventPublisher eventPublisher,
-                                 PlatformTransactionManager transactionManager) {
+                                 PlatformTransactionManager transactionManager,
+                                 DataScopeService dataScopeService) {
         this.orderMapper = orderMapper;
         this.orderLogMapper = orderLogMapper;
         this.switchOrderMapper = switchOrderMapper;
@@ -114,6 +119,7 @@ public class TradeOrderServiceImpl implements TradeOrderService {
         this.lockService = lockService;
         this.eventPublisher = eventPublisher;
         this.txTemplate = new TransactionTemplate(transactionManager);
+        this.dataScopeService = dataScopeService;
     }
 
     @Override
@@ -225,6 +231,9 @@ public class TradeOrderServiceImpl implements TradeOrderService {
         }
         order.setRemark(remark);
         order.setClientReqId(reqVO.getClientReqId());
+        String resolvedOrg = StringUtils.hasText(product.getOrgCode()) ? product.getOrgCode() : customer.getOrgCode();
+        order.setOrgCode(DataScopeServiceImpl.normalizeOrg(resolvedOrg));
+        order.setRiskEvidenceJson(buildRiskEvidenceJson(customer, product, preview, riskMismatchConfirmed, applyDate, confirmDate));
         order.setOrderNo(nextOrderNo(reqVO.getBizType()));
         try {
             orderMapper.insert(order);
@@ -487,18 +496,24 @@ public class TradeOrderServiceImpl implements TradeOrderService {
 
     @Override
     public PageResult<OrderRespVO> getOrderPage(OrderPageReqVO pageReqVO) {
-        Page<TradeOrderDO> page = orderMapper.selectPage(new Page<>(pageReqVO.getPageNo(), pageReqVO.getPageSize()),
-                new LambdaQueryWrapper<TradeOrderDO>()
-                        .eq(pageReqVO.getBizType() != null, TradeOrderDO::getBizType, pageReqVO.getBizType())
-                        .eq(pageReqVO.getCustomerId() != null, TradeOrderDO::getCustomerId, pageReqVO.getCustomerId())
-                        .eq(StringUtils.hasText(pageReqVO.getStatus()), TradeOrderDO::getStatus, pageReqVO.getStatus())
-                        .and(StringUtils.hasText(pageReqVO.getKeyword()), w -> w
-                                .like(TradeOrderDO::getCustomerName, pageReqVO.getKeyword())
-                                .or().like(TradeOrderDO::getOrderNo, pageReqVO.getKeyword())
-                                .or().like(TradeOrderDO::getProductName, pageReqVO.getKeyword()))
-                        .ge(StringUtils.hasText(pageReqVO.getBeginDate()), TradeOrderDO::getApplyDate, pageReqVO.getBeginDate())
-                        .le(StringUtils.hasText(pageReqVO.getEndDate()), TradeOrderDO::getApplyDate, pageReqVO.getEndDate())
-                        .orderByDesc(TradeOrderDO::getId));
+        DataScopeInfo scope = dataScopeService.getCurrentUserScope();
+        LambdaQueryWrapper<TradeOrderDO> qw = new LambdaQueryWrapper<TradeOrderDO>()
+                .eq(!scope.isAllOrg(), TradeOrderDO::getOrgCode, scope.getOrgCode())
+                .eq(pageReqVO.getBizType() != null, TradeOrderDO::getBizType, pageReqVO.getBizType())
+                .eq(pageReqVO.getCustomerId() != null, TradeOrderDO::getCustomerId, pageReqVO.getCustomerId())
+                .eq(StringUtils.hasText(pageReqVO.getStatus()), TradeOrderDO::getStatus, pageReqVO.getStatus())
+                .and(StringUtils.hasText(pageReqVO.getKeyword()), w -> w
+                        .like(TradeOrderDO::getCustomerName, pageReqVO.getKeyword())
+                        .or().like(TradeOrderDO::getOrderNo, pageReqVO.getKeyword())
+                        .or().like(TradeOrderDO::getProductName, pageReqVO.getKeyword()))
+                .ge(StringUtils.hasText(pageReqVO.getBeginDate()), TradeOrderDO::getApplyDate, pageReqVO.getBeginDate())
+                .le(StringUtils.hasText(pageReqVO.getEndDate()), TradeOrderDO::getApplyDate, pageReqVO.getEndDate())
+                .orderByDesc(TradeOrderDO::getId);
+        if (scope.isProductTypeRestricted()) {
+            String ptList = scope.getAllowedProductTypes().stream().map(String::valueOf).collect(Collectors.joining(","));
+            qw.inSql(TradeOrderDO::getProductId, "SELECT id FROM product WHERE deleted = 0 AND type IN (" + ptList + ")");
+        }
+        Page<TradeOrderDO> page = orderMapper.selectPage(new Page<>(pageReqVO.getPageNo(), pageReqVO.getPageSize()), qw);
         return PageResult.of(page.getTotal(), page.getRecords().stream().map(this::toRespVO).toList());
     }
 
@@ -543,6 +558,10 @@ public class TradeOrderServiceImpl implements TradeOrderService {
         TradeOrderDO order = orderMapper.selectById(id);
         if (order == null) {
             throw ErrorCodeConstants.ORDER_NOT_EXISTS.exception();
+        }
+        dataScopeService.checkOrg(order.getOrgCode());
+        if (dataScopeService.getCurrentUserScope().isProductTypeRestricted() && order.getProductId() != null) {
+            productService.getValidProduct(order.getProductId());
         }
         return order;
     }
@@ -714,7 +733,32 @@ public class TradeOrderServiceImpl implements TradeOrderService {
         vo.setLargeRedeemAction(order.getLargeRedeemAction());
         vo.setCreateTime(order.getCreateTime());
         vo.setUpdateTime(order.getUpdateTime());
+        vo.setRiskEvidenceJson(order.getRiskEvidenceJson());
         return vo;
+    }
+
+    private String buildRiskEvidenceJson(CustomerDO customer, ProductDO product, OrderPreviewRespVO preview,
+                                         boolean riskMismatchConfirmed, LocalDate applyDate, LocalDate confirmDate) {
+        try {
+            Map<String, Object> ev = new java.util.LinkedHashMap<>();
+            ev.put("capturedAt", LocalDateTime.now().toString());
+            ev.put("customerRiskLevel", customer.getRiskLevel());
+            ev.put("customerRiskExpireDate", customer.getRiskExpireDate() != null ? customer.getRiskExpireDate().toString() : null);
+            ev.put("professionalInvestor", customer.getProfessionalInvestor());
+            ev.put("productCode", product.getProductCode());
+            ev.put("productRiskLevel", product.getRiskLevel());
+            ev.put("forbidMismatch", product.getForbidMismatch());
+            ev.put("coolingPeriodHours", product.getCoolingPeriodHours());
+            ev.put("riskCheckStatus", preview.getRiskCheckStatus());
+            ev.put("riskMismatchConfirmed", riskMismatchConfirmed);
+            ev.put("effectiveFeeRate", preview.getEffectiveFeeRate());
+            ev.put("feeRemark", preview.getFeeRemark());
+            ev.put("applyDate", applyDate != null ? applyDate.toString() : null);
+            ev.put("confirmDate", confirmDate != null ? confirmDate.toString() : null);
+            return tools.jackson.databind.json.JsonMapper.builder().build().writeValueAsString(ev);
+        } catch (Exception ex) {
+            return "{}";
+        }
     }
 
     private OrderLogRespVO toLogVO(TradeOrderLogDO logDO) {

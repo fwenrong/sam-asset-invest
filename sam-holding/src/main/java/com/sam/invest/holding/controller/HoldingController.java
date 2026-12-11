@@ -37,4 +37,42 @@ public class HoldingController {
     public CommonResult<List<HoldingRespVO>> getHoldingsByCustomer(@RequestParam("customerId") Long customerId) {
         return CommonResult.success(holdingService.getHoldingsByCustomer(customerId));
     }
+
+    @Operation(summary = "生成或刷新每日日终持仓快照（按快照日幂等落表）")
+    @SaCheckPermission("ta:confirm")
+    @com.sam.invest.common.operlog.OperLog(module = "持仓查询", operation = "生成每日持仓快照")
+    @org.springframework.web.bind.annotation.PostMapping("/snapshot/generate")
+    public CommonResult<java.util.Map<String, Object>> generateSnapshots(
+            @RequestParam(value = "snapshotDate", required = false)
+            @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
+            java.time.LocalDate snapshotDate) {
+        return CommonResult.success(holdingService.generateDailySnapshots(
+                snapshotDate, com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
+    }
+
+    @Operation(summary = "每日持仓快照分页")
+    @SaCheckPermission("holding:query")
+    @GetMapping("/snapshot/page")
+    public CommonResult<PageResult<com.sam.invest.holding.dal.dataobject.HoldingSnapshotDO>> getSnapshotPage(
+            @RequestParam(value = "snapshotDate", required = false)
+            @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
+            java.time.LocalDate snapshotDate,
+            @RequestParam(value = "customerId", required = false) Long customerId,
+            @RequestParam(value = "productId", required = false) Long productId,
+            @RequestParam(value = "keyword", required = false) String keyword,
+            @RequestParam(value = "pageNo", defaultValue = "1") int pageNo,
+            @RequestParam(value = "pageSize", defaultValue = "10") int pageSize) {
+        return CommonResult.success(holdingService.getSnapshotPage(
+                snapshotDate, customerId, productId, keyword, pageNo, pageSize));
+    }
+
+    @Operation(summary = "指定快照日持仓规模汇总")
+    @SaCheckPermission("holding:query")
+    @GetMapping("/snapshot/summary")
+    public CommonResult<java.util.Map<String, Object>> getSnapshotSummary(
+            @RequestParam(value = "snapshotDate", required = false)
+            @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
+            java.time.LocalDate snapshotDate) {
+        return CommonResult.success(holdingService.getSnapshotSummary(snapshotDate));
+    }
 }

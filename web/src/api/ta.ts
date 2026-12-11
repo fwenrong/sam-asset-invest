@@ -317,3 +317,29 @@ export function importConfirmOfd(data: { fileName?: string; content: string }) {
 export function getOfdLogs(params: { fileType?: string; direction?: string; pageNo: number; pageSize: number }) {
   return request.get('/ta/ofd/logs', { params }) as Promise<{ total: number; list: OfdExchangeLogRow[] }>
 }
+
+export function exportDividendOfd(dividendDate?: string, productId?: string) {
+  return request.post('/ta/ofd/export-dividend', null, { params: { dividendDate, productId } }) as Promise<{
+    batchNo: string
+    fileName: string
+    bizDate: string
+    recordCount: number
+    content: string
+  }>
+}
+
+export function reconcileHoldingOfd(data: { fileName?: string; content: string }) {
+  return request.post('/ta/ofd/reconcile-holding', data) as Promise<{
+    batchNo: string
+    fileName: string
+    recordCount: number
+    matchedCount: number
+    mismatchCount: number
+    status: string
+    discrepancies: any[]
+  }>
+}
+
+export function dispatchOfdApply(tradeDate?: string, endpoint?: string) {
+  return request.post('/ta/ofd/dispatch', null, { params: { tradeDate, endpoint } }) as Promise<Record<string, any>>
+}

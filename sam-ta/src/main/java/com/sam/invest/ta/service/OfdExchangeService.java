@@ -20,6 +20,15 @@ public interface OfdExchangeService {
     /** 导入外接 TA 回盘 OFD 02 文件并执行确认/校验勾兑 */
     Map<String, Object> importConfirmOfd(String fileName, String content, String operator);
 
+    /** 导出 CSDSC OFD 03 分红派息/再投确认报盘文件 */
+    Map<String, Object> exportDividendOfd(LocalDate dividendDate, Long productId, String operator);
+
+    /** 导入外接 TA OFD 04 持仓对账明细并与系统 holding 核对份额差异 */
+    Map<String, Object> reconcileHoldingOfd(String fileName, String content, String operator);
+
+    /** 联调外接 TA 机构：签名发送 OFD 01 申请报盘，若返回 02 回盘则自动闭环确认登记 */
+    Map<String, Object> dispatchApplyToExternalTa(LocalDate tradeDate, String endpointOverride, String operator);
+
     /** 查询 OFD 报盘交换记录 */
     PageResult<OfdExchangeLogDO> getLogPage(String fileType, String direction, int pageNo, int pageSize);
 }

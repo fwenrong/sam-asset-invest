@@ -35,6 +35,9 @@ public class BankGatewayChannelDO extends BaseDO {
 
     private Integer priority;
 
+    /** 对账单拉取相对路径（默认 /statements） */
+    private String statementPath;
+
     /** 0-停用 1-启用 */
     private Integer enabled;
 

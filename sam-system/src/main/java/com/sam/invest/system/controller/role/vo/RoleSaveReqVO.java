@@ -25,6 +25,13 @@ public class RoleSaveReqVO {
     /** 状态：0-启用 1-停用（更新用） */
     private Integer status;
 
+    /** 数据权限范围：ALL / ORG / SELF */
+    private String dataScope;
+
+    /** 允许访问的产品类型逗号分隔（如 "1,2"，空表示不限） */
+    @Size(max = 64, message = "产品线范围配置过长")
+    private String scopeProductTypes;
+
     @Size(max = 200, message = "备注最长 200 字符")
     private String remark;
 }

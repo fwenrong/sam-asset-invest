@@ -114,6 +114,7 @@ sam:
   # 多银行资金网关配置（生产商户号/接口地址/HMAC或RSA密钥通过环境变量注入，勿硬编码真实凭据）
   gateway:
     default-channel: ${SAM_GATEWAY_DEFAULT_CHANNEL:mock}
+    allow-mock: ${SAM_GATEWAY_ALLOW_MOCK:true}
     timeout-seconds: 10
     webhook-max-skew-seconds: 300
     channels:
@@ -122,15 +123,35 @@ sam:
       cmb-direct:
         endpoint-url: ${SAM_GATEWAY_CMB_ENDPOINT:}
         merchant-id: ${SAM_GATEWAY_CMB_MERCHANT_ID:}
+        sign-type: ${SAM_GATEWAY_CMB_SIGN_TYPE:HMAC_SHA256}
         webhook-secret: ${SAM_GATEWAY_CMB_WEBHOOK_SECRET:}
+        private-key-pem: ${SAM_GATEWAY_CMB_PRIVATE_KEY:}
+        public-key-pem: ${SAM_GATEWAY_CMB_PUBLIC_KEY:}
+        idempotent-submit: true
       icbc-direct:
         endpoint-url: ${SAM_GATEWAY_ICBC_ENDPOINT:}
         merchant-id: ${SAM_GATEWAY_ICBC_MERCHANT_ID:}
+        sign-type: ${SAM_GATEWAY_ICBC_SIGN_TYPE:HMAC_SHA256}
         webhook-secret: ${SAM_GATEWAY_ICBC_WEBHOOK_SECRET:}
+        private-key-pem: ${SAM_GATEWAY_ICBC_PRIVATE_KEY:}
+        public-key-pem: ${SAM_GATEWAY_ICBC_PUBLIC_KEY:}
+        idempotent-submit: true
       alipay-gateway:
         endpoint-url: ${SAM_GATEWAY_ALIPAY_ENDPOINT:}
         merchant-id: ${SAM_GATEWAY_ALIPAY_MERCHANT_ID:}
+        sign-type: ${SAM_GATEWAY_ALIPAY_SIGN_TYPE:HMAC_SHA256}
         webhook-secret: ${SAM_GATEWAY_ALIPAY_WEBHOOK_SECRET:}
+        private-key-pem: ${SAM_GATEWAY_ALIPAY_PRIVATE_KEY:}
+        public-key-pem: ${SAM_GATEWAY_ALIPAY_PUBLIC_KEY:}
+        idempotent-submit: true
+  # 外接中登 / TA 报盘联调通道（配置 endpoint-url 后自动启用 HTTP 报文联调发送）
+  ta:
+    external:
+      enabled: ${SAM_TA_EXTERNAL_ENABLED:false}
+      endpoint-url: ${SAM_TA_EXTERNAL_ENDPOINT:}
+      merchant-id: ${SAM_TA_EXTERNAL_MERCHANT:SAM001}
+      hmac-secret: ${SAM_TA_EXTERNAL_SECRET:}
+      timeout-seconds: 15
   # 安全策略（密码复杂度/有效期、失败锁定、图片验证码）
   security:
     password:
@@ -147,6 +168,23 @@ sam:
       # local 模式下允许首试无验证码（前端页面仍始终展示并提交验证码；失败 1 次后接口强制必填）
       captcha-fail-threshold: 1
       captcha-ttl-seconds: 120
+  approval:
+    # 是否默认严禁未走双人复核的高风险直连操作（local 默认按策略表开关与金额阈值控制，prod 默认开启）
+    strict-direct-block: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: always
+      probes:
+        enabled: true
+  metrics:
+    tags:
+      application: ${spring.application.name}
 
 springdoc:
   swagger-ui:
@@ -157,3 +195,5 @@ springdoc:
 logging:
   level:
     com.sam.invest: info
+  pattern:
+    level: "%5p [traceId=%X{traceId:-}]"

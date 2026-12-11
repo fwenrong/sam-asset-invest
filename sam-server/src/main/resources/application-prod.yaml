@@ -11,6 +11,13 @@ sam:
     provider: ${SAM_NAV_PROVIDER:composite}
     # 生产环境严禁回退模拟净值源
     fallback-to-mock: false
+  gateway:
+    # 生产环境严禁启用模拟资金通道接管真实划款
+    allow-mock: false
+    default-channel: ${SAM_GATEWAY_DEFAULT_CHANNEL:cmb-direct}
+  approval:
+    # 生产环境强制高风险操作禁直连、走双人复核
+    strict-direct-block: true
   security:
     login:
       # 生产环境强制每次登录校验图片验证码

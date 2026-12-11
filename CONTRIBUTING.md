@@ -10,7 +10,7 @@
 
 ## 提交 Pull Request
 
-1. Fork 仓库，从 `main` 拉出功能分支（`feat/xxx`、`fix/xxx`）
+1. Fork 仓库，从 `master` 拉出功能分支（`feat/xxx`、`fix/xxx`）
 2. 遵循仓库根目录 `AGENTS.md` 中的**代码约定**——尤其是：
    - 状态机推进必须用条件更新守卫 + 落日志
    - 持仓变更必须走 `lockOrCreateHolding` 行锁

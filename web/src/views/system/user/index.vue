@@ -32,6 +32,7 @@ const form = reactive({
   nickname: '',
   mobile: '',
   email: '',
+  orgCode: 'HQ',
   roleIds: [] as string[],
 })
 
@@ -52,7 +53,7 @@ async function loadRoles() {
 
 function openCreate() {
   dialogTitle.value = '新增用户'
-  Object.assign(form, { id: undefined, username: '', nickname: '', mobile: '', email: '', roleIds: [] })
+  Object.assign(form, { id: undefined, username: '', nickname: '', mobile: '', email: '', orgCode: 'HQ', roleIds: [] })
   dialogVisible.value = true
 }
 
@@ -64,6 +65,7 @@ function openEdit(row: UserRow) {
     nickname: row.nickname,
     mobile: row.mobile || '',
     email: row.email || '',
+    orgCode: row.orgCode || 'HQ',
     roleIds: [...row.roleIds],
   })
   dialogVisible.value = true
@@ -76,6 +78,7 @@ async function save() {
     nickname: form.nickname,
     mobile: form.mobile || undefined,
     email: form.email || undefined,
+    orgCode: form.orgCode?.trim() || 'HQ',
     roleIds: form.roleIds,
   }
   if (form.id) {
@@ -147,6 +150,11 @@ onMounted(() => {
       <el-table v-loading="loading" :data="rows" stripe>
         <el-table-column prop="username" label="账号" width="140" />
         <el-table-column prop="nickname" label="姓名" width="140" />
+        <el-table-column label="所属机构" width="110">
+          <template #default="{ row }">
+            <el-tag size="small" type="info">{{ (row as UserRow).orgCode || 'HQ' }}</el-tag>
+          </template>
+        </el-table-column>
         <el-table-column prop="mobile" label="手机号" width="150" />
         <el-table-column prop="email" label="邮箱" min-width="180" />
         <el-table-column label="角色" width="160">
@@ -220,6 +228,9 @@ onMounted(() => {
         </el-form-item>
         <el-form-item label="邮箱">
           <el-input v-model="form.email" />
+        </el-form-item>
+        <el-form-item label="所属机构">
+          <el-input v-model="form.orgCode" placeholder="例如 HQ / SH_BRANCH" />
         </el-form-item>
         <el-form-item label="角色">
           <el-select v-model="form.roleIds" multiple style="width: 100%">

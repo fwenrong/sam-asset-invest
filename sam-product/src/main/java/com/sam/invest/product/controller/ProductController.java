@@ -12,11 +12,18 @@ import com.sam.invest.product.controller.vo.ProductRulesSaveReqVO;
 import com.sam.invest.product.controller.vo.ProductSaveReqVO;
 import com.sam.invest.product.controller.vo.ProductStatusReqVO;
 import com.sam.invest.product.nav.NavSyncService;
+import com.sam.invest.product.service.NavCorrectionPort;
 import com.sam.invest.product.service.ProductService;
+import com.sam.invest.system.controller.approval.vo.ApprovalSubmitReqVO;
+import com.sam.invest.system.dal.dataobject.ApprovalRequestDO;
+import com.sam.invest.system.enums.ApprovalActionType;
+import com.sam.invest.system.service.ApprovalService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -36,6 +43,9 @@ public class ProductController {
 
     private final ProductService productService;
     private final NavSyncService navSyncService;
+    private final ApprovalService approvalService;
+    private final ObjectProvider<NavCorrectionPort> navCorrectionPortProvider;
+    private final tools.jackson.databind.json.JsonMapper jsonMapper = tools.jackson.databind.json.JsonMapper.builder().build();
 
     @Operation(summary = "产品分页")
     @SaCheckPermission("product:query")
@@ -172,5 +182,49 @@ public class ProductController {
         Boolean vfEnabled = body.get("valuationFileEnabled") instanceof Boolean b ? b : null;
         String vfLocation = body.get("valuationFileLocation") != null ? String.valueOf(body.get("valuationFileLocation")) : null;
         return CommonResult.success(navSyncService.updateChannelConfig(provider, channels, fallbackToMock, vfEnabled, vfLocation));
+    }
+
+    @Operation(summary = "正式净值更正试算预览（受影响订单数与估算份额/金额差额）")
+    @SaCheckPermission("product:nav:correct")
+    @GetMapping("/nav/correct/preview")
+    public CommonResult<Map<String, Object>> previewNavCorrection(
+            @RequestParam("productId") Long productId,
+            @RequestParam("navDate") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) java.time.LocalDate navDate,
+            @RequestParam("newNav") java.math.BigDecimal newNav) {
+        NavCorrectionPort port = navCorrectionPortProvider.getIfAvailable();
+        if (port == null) {
+            return CommonResult.success(Map.of("affectedOrderCount", 0));
+        }
+        return CommonResult.success(port.previewNavCorrection(productId, navDate, newNav));
+    }
+
+    @Operation(summary = "发起正式净值更正申请（强制进入双人复核工作流）")
+    @SaCheckPermission("product:nav:correct")
+    @OperLog(module = "产品管理", operation = "提交正式净值更正")
+    @PostMapping("/nav/correct")
+    public CommonResult<ApprovalRequestDO> submitNavCorrection(@RequestBody Map<String, Object> body) {
+        ApprovalSubmitReqVO req = new ApprovalSubmitReqVO();
+        req.setActionType(ApprovalActionType.NAV_CORRECTION);
+        req.setReason(body.get("reason") != null ? String.valueOf(body.get("reason")) : "");
+        try {
+            req.setPayloadJson(jsonMapper.writeValueAsString(body));
+        } catch (Exception ex) {
+            throw new com.sam.invest.common.exception.ServiceException(400, "请求参数序列化失败");
+        }
+        return CommonResult.success(approvalService.submit(req));
+    }
+
+    @Operation(summary = "正式净值更正与差额重算台账分页")
+    @SaCheckPermission("product:query")
+    @GetMapping("/nav/corrections")
+    public CommonResult<PageResult<?>> getNavCorrections(
+            @RequestParam(value = "productId", required = false) Long productId,
+            @RequestParam(value = "pageNo", defaultValue = "1") int pageNo,
+            @RequestParam(value = "pageSize", defaultValue = "10") int pageSize) {
+        NavCorrectionPort port = navCorrectionPortProvider.getIfAvailable();
+        if (port == null) {
+            return CommonResult.success(PageResult.of(0L, List.of()));
+        }
+        return CommonResult.success(port.getNavCorrectionPage(productId, pageNo, pageSize));
     }
 }

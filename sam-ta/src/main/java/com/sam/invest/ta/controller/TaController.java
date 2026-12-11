@@ -311,4 +311,58 @@ public class TaController {
             @RequestParam(value = "pageSize", defaultValue = "10") int pageSize) {
         return CommonResult.success(ofdExchangeService.getLogPage(fileType, direction, pageNo, pageSize));
     }
+
+    @Operation(summary = "导出中登 OFD 03 分红登记报盘文件")
+    @SaCheckPermission("ta:query")
+    @OperLog(module = "份额登记", operation = "导出OFD分红报盘")
+    @PostMapping("/ofd/export-dividend")
+    public CommonResult<Map<String, Object>> exportDividendOfd(
+            @RequestParam(value = "dividendDate", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dividendDate,
+            @RequestParam(value = "productId", required = false) Long productId) {
+        return CommonResult.success(ofdExchangeService.exportDividendOfd(dividendDate, productId,
+                com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
+    }
+
+    @Operation(summary = "导入外接 TA OFD 04 持仓对账报盘并核对份额差异")
+    @SaCheckPermission("ta:confirm")
+    @OperLog(module = "份额登记", operation = "导入OFD持仓对账")
+    @PostMapping("/ofd/reconcile-holding")
+    public CommonResult<Map<String, Object>> reconcileHoldingOfd(@RequestBody Map<String, String> body) {
+        return CommonResult.success(ofdExchangeService.reconcileHoldingOfd(
+                body.get("fileName"), body.get("content"),
+                com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
+    }
+
+    @Operation(summary = "向外部 TA 接口发送 OFD 01 申请报盘并联动回盘联调")
+    @SaCheckPermission("ta:confirm")
+    @OperLog(module = "份额登记", operation = "联调发送OFD申请报盘")
+    @PostMapping("/ofd/dispatch")
+    public CommonResult<Map<String, Object>> dispatchApplyOfd(
+            @RequestParam(value = "tradeDate", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate tradeDate,
+            @RequestParam(value = "endpoint", required = false) String endpoint) {
+        return CommonResult.success(ofdExchangeService.dispatchApplyToExternalTa(tradeDate, endpoint,
+                com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
+    }
+
+    @Operation(summary = "正式净值更正试算预览")
+    @SaCheckPermission("ta:query")
+    @GetMapping("/nav/correct/preview")
+    public CommonResult<Map<String, Object>> previewNavCorrection(
+            @RequestParam("productId") Long productId,
+            @RequestParam("navDate") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate navDate,
+            @RequestParam("newNav") BigDecimal newNav) {
+        return CommonResult.success(taService.previewNavCorrection(productId, navDate, newNav));
+    }
+
+    @Operation(summary = "正式净值更正台账分页")
+    @SaCheckPermission("ta:query")
+    @GetMapping("/nav/corrections")
+    public CommonResult<PageResult<com.sam.invest.ta.dal.dataobject.ProductNavCorrectionDO>> getNavCorrections(
+            @RequestParam(value = "productId", required = false) Long productId,
+            @RequestParam(value = "pageNo", defaultValue = "1") int pageNo,
+            @RequestParam(value = "pageSize", defaultValue = "10") int pageSize) {
+        return CommonResult.success(taService.getNavCorrectionPage(productId, pageNo, pageSize));
+    }
 }

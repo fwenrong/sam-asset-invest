@@ -95,4 +95,16 @@ public interface TaService {
     /** 产品费用计提台账分页 */
     PageResult<com.sam.invest.ta.dal.dataobject.ProductFeeAccrualDO> getFeeAccrualPage(
             Long productId, java.time.LocalDate accrualDate, int pageNo, int pageSize);
+
+    /** 正式净值更正试算预览 */
+    Map<String, Object> previewNavCorrection(Long productId, java.time.LocalDate navDate, BigDecimal newNav);
+
+    /** 执行正式净值更正与关联订单差额重算（必须经 NAV_CORRECTION 双人复核批准） */
+    com.sam.invest.ta.dal.dataobject.ProductNavCorrectionDO executeNavCorrection(
+            Long productId, java.time.LocalDate navDate, BigDecimal newNav, BigDecimal newAccNav,
+            String reason, Long approvalRequestId, String makerUsername, String checkerUsername);
+
+    /** 正式净值更正台账分页 */
+    PageResult<com.sam.invest.ta.dal.dataobject.ProductNavCorrectionDO> getNavCorrectionPage(
+            Long productId, int pageNo, int pageSize);
 }

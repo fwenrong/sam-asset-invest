@@ -17,18 +17,26 @@ import com.sam.invest.holding.service.HoldingService;
 import com.sam.invest.product.dal.dataobject.ProductDO;
 import com.sam.invest.product.dal.dataobject.ProductNavDO;
 import com.sam.invest.product.service.FeeRateMatch;
+import com.sam.invest.product.service.NavCorrectionPort;
 import com.sam.invest.product.service.ProductService;
+import com.sam.invest.settlement.dal.dataobject.SettlementBillDO;
 import com.sam.invest.settlement.service.SettlementService;
+import com.sam.invest.system.enums.ApprovalActionType;
+import com.sam.invest.system.service.DataScopeService;
 import com.sam.invest.system.service.TradeCalendarService;
+import com.sam.invest.system.service.approval.ApprovalPolicyChecker;
+import com.sam.invest.system.service.scope.DataScopeInfo;
 import com.sam.invest.ta.dal.dataobject.HugeRedeemDecisionDO;
 import com.sam.invest.ta.dal.dataobject.MoneyFundAccrualDO;
 import com.sam.invest.ta.dal.dataobject.ProductFeeAccrualDO;
+import com.sam.invest.ta.dal.dataobject.ProductNavCorrectionDO;
 import com.sam.invest.ta.dal.dataobject.ShareLedgerEntryDO;
 import com.sam.invest.ta.dal.dataobject.TaConfirmAggRow;
 import com.sam.invest.ta.dal.dataobject.TaConfirmDO;
 import com.sam.invest.ta.dal.mysql.HugeRedeemDecisionMapper;
 import com.sam.invest.ta.dal.mysql.MoneyFundAccrualMapper;
 import com.sam.invest.ta.dal.mysql.ProductFeeAccrualMapper;
+import com.sam.invest.ta.dal.mysql.ProductNavCorrectionMapper;
 import com.sam.invest.ta.dal.mysql.ShareLedgerEntryMapper;
 import com.sam.invest.ta.dal.mysql.TaConfirmMapper;
 import com.sam.invest.ta.enums.ErrorCodeConstants;
@@ -53,9 +61,16 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Collectors;
+
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * TA 确认与登记实现（千万级并发与事务隔离加固版）。
@@ -71,7 +86,7 @@ import java.util.Map;
  */
 @Slf4j
 @Service
-public class TaServiceImpl implements TaService {
+public class TaServiceImpl implements TaService, NavCorrectionPort {
 
     private static final int SHARES_SCALE = 2;
     private static final int BATCH_SCAN_SIZE = 500;
@@ -98,6 +113,7 @@ public class TaServiceImpl implements TaService {
     private final HugeRedeemDecisionMapper hugeRedeemDecisionMapper;
     private final MoneyFundAccrualMapper moneyFundAccrualMapper;
     private final ProductFeeAccrualMapper feeAccrualMapper;
+    private final ProductNavCorrectionMapper navCorrectionMapper;
     private final TradeOrderService tradeOrderService;
     private final FundSwitchService fundSwitchService;
     private final ProductService productService;
@@ -108,13 +124,17 @@ public class TaServiceImpl implements TaService {
     private final FeeCalculator feeCalculator;
     private final SerialService serialService;
     private final TradeCalendarService tradeCalendarService;
+    private final DataScopeService dataScopeService;
+    private final ApprovalPolicyChecker approvalPolicyChecker;
     private final TransactionTemplate requiresNewTx;
+    private final JsonMapper jsonMapper = JsonMapper.builder().build();
 
     public TaServiceImpl(TaConfirmMapper confirmMapper,
                          ShareLedgerEntryMapper ledgerMapper,
                          HugeRedeemDecisionMapper hugeRedeemDecisionMapper,
                          MoneyFundAccrualMapper moneyFundAccrualMapper,
                          ProductFeeAccrualMapper feeAccrualMapper,
+                         ProductNavCorrectionMapper navCorrectionMapper,
                          TradeOrderService tradeOrderService,
                          FundSwitchService fundSwitchService,
                          ProductService productService,
@@ -125,12 +145,15 @@ public class TaServiceImpl implements TaService {
                          FeeCalculator feeCalculator,
                          SerialService serialService,
                          TradeCalendarService tradeCalendarService,
+                         DataScopeService dataScopeService,
+                         ApprovalPolicyChecker approvalPolicyChecker,
                          PlatformTransactionManager transactionManager) {
         this.confirmMapper = confirmMapper;
         this.ledgerMapper = ledgerMapper;
         this.hugeRedeemDecisionMapper = hugeRedeemDecisionMapper;
         this.moneyFundAccrualMapper = moneyFundAccrualMapper;
         this.feeAccrualMapper = feeAccrualMapper;
+        this.navCorrectionMapper = navCorrectionMapper;
         this.tradeOrderService = tradeOrderService;
         this.fundSwitchService = fundSwitchService;
         this.productService = productService;
@@ -141,6 +164,8 @@ public class TaServiceImpl implements TaService {
         this.feeCalculator = feeCalculator;
         this.serialService = serialService;
         this.tradeCalendarService = tradeCalendarService;
+        this.dataScopeService = dataScopeService;
+        this.approvalPolicyChecker = approvalPolicyChecker;
         TransactionTemplate template = new TransactionTemplate(transactionManager);
         template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.requiresNewTx = template;
@@ -578,11 +603,21 @@ public class TaServiceImpl implements TaService {
 
     @Override
     public PageResult<TaConfirmDO> getConfirmPage(Long customerId, Long productId, int pageNo, int pageSize) {
-        Page<TaConfirmDO> page = confirmMapper.selectPage(new Page<>(pageNo, pageSize),
-                new LambdaQueryWrapper<TaConfirmDO>()
-                        .eq(customerId != null, TaConfirmDO::getCustomerId, customerId)
-                        .eq(productId != null, TaConfirmDO::getProductId, productId)
-                        .orderByDesc(TaConfirmDO::getId));
+        DataScopeInfo scope = dataScopeService.getCurrentUserScope();
+        LambdaQueryWrapper<TaConfirmDO> qw = new LambdaQueryWrapper<TaConfirmDO>()
+                .eq(customerId != null, TaConfirmDO::getCustomerId, customerId)
+                .eq(productId != null, TaConfirmDO::getProductId, productId)
+                .orderByDesc(TaConfirmDO::getId);
+        if (!scope.isAllOrg()) {
+            qw.inSql(TaConfirmDO::getProductId,
+                    "SELECT id FROM product WHERE deleted = 0 AND org_code = '" + scope.getOrgCode().replace("'", "") + "'");
+        }
+        if (scope.isProductTypeRestricted()) {
+            String ptList = scope.getAllowedProductTypes().stream().map(String::valueOf).collect(Collectors.joining(","));
+            qw.inSql(TaConfirmDO::getProductId,
+                    "SELECT id FROM product WHERE deleted = 0 AND type IN (" + ptList + ")");
+        }
+        Page<TaConfirmDO> page = confirmMapper.selectPage(new Page<>(pageNo, pageSize), qw);
         return PageResult.of(page.getTotal(), page.getRecords());
     }
 
@@ -1066,6 +1101,12 @@ public class TaServiceImpl implements TaService {
         if (!StringUtils.hasText(reason)) {
             throw new ServiceException(400, "请填写错账冲正原因");
         }
+        TaConfirmDO preCheck = confirmMapper.selectById(confirmId);
+        if (preCheck != null) {
+            productService.getValidProduct(preCheck.getProductId());
+            approvalPolicyChecker.checkDirectAllowed(ApprovalActionType.TA_REVERSAL_ADJUST,
+                    preCheck.getConfirmAmount(), "TA 错账冲正已启用双人复核，请提交复核工单审批后生效");
+        }
         return requiresNewTx.execute(status -> {
             TaConfirmDO orig = confirmMapper.selectById(confirmId);
             if (orig == null) {
@@ -1179,6 +1220,11 @@ public class TaServiceImpl implements TaService {
         if (!StringUtils.hasText(reason)) {
             throw new ServiceException(400, "请填写人工调账原因");
         }
+        customerService.getValidCustomer(customerId);
+        productService.getValidProduct(productId);
+        approvalPolicyChecker.checkDirectAllowed(ApprovalActionType.TA_REVERSAL_ADJUST,
+                deltaAmountFen != null ? Math.abs(deltaAmountFen) : 0L,
+                "TA 人工调账已启用双人复核，请提交复核工单审批后生效");
         return requiresNewTx.execute(status -> {
             CustomerDO customer = customerService.getValidCustomer(customerId);
             ProductDO product = productService.getValidProduct(productId);
@@ -1335,5 +1381,329 @@ public class TaServiceImpl implements TaService {
 
     private static long nonNullLong(Long v) {
         return v == null ? 0L : v;
+    }
+
+    // ===================== P0-2: 正式净值更正与关联订单差额重算 =====================
+
+    @Override
+    public Map<String, Object> previewNavCorrection(Long productId, LocalDate navDate, BigDecimal newNav) {
+        if (productId == null || navDate == null || newNav == null || newNav.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new ServiceException(400, "请指定产品、净值日期和有效的新单位净值（>0）");
+        }
+        ProductDO product = productService.getValidProduct(productId);
+        ProductNavDO officialNav = requireOfficialNav(productId, navDate);
+        List<TaConfirmDO> affected = findActiveConfirmsByOfficialNav(productId, officialNav.getId(), navDate);
+
+        BigDecimal totalShareDelta = BigDecimal.ZERO;
+        long totalPayoutDeltaFen = 0L;
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (TaConfirmDO c : affected) {
+            int biz = c.getBizType() == null ? 0 : c.getBizType();
+            BigDecimal oldShares = nonNullDec(c.getConfirmShares());
+            BigDecimal newShares = oldShares;
+            long payoutDeltaFen = 0L;
+            String impactType = "NO_CHANGE";
+            if (biz == BIZ_TYPE_PURCHASE) {
+                long netFen = Math.max(0L, nonNullLong(c.getConfirmAmount()) - nonNullLong(c.getFee()));
+                newShares = MoneyUtil.toYuan(netFen).divide(newNav, SHARES_SCALE, RoundingMode.HALF_UP);
+                impactType = "PURCHASE_SHARES_DELTA";
+            } else if (biz == BIZ_TYPE_REINVEST) {
+                long cashFen = Math.max(0L, nonNullLong(c.getConfirmAmount()));
+                newShares = MoneyUtil.toYuan(cashFen).divide(newNav, SHARES_SCALE, RoundingMode.HALF_UP);
+                impactType = "REINVEST_SHARES_DELTA";
+            } else if (biz == BIZ_TYPE_REDEEM) {
+                TradeOrderDO order = c.getOrderId() != null ? tradeOrderService.getValidOrder(c.getOrderId()) : null;
+                boolean byShares = order != null && order.getRedeemMode() != null && order.getRedeemMode() > 0;
+                if (!byShares) {
+                    long grossFen = Math.max(0L, nonNullLong(c.getConfirmAmount()) + nonNullLong(c.getFee()));
+                    newShares = MoneyUtil.toYuan(grossFen).divide(newNav, SHARES_SCALE, RoundingMode.HALF_UP);
+                    impactType = "REDEEM_SHARES_DELTA";
+                } else {
+                    BigDecimal rate = c.getAppliedFeeRate() != null ? c.getAppliedFeeRate() : BigDecimal.ZERO;
+                    long newGross = MoneyUtil.toFen(oldShares.multiply(newNav));
+                    FeeCalculator.RedeemBreakdown rb = feeCalculator.calcRedeem(newGross, rate);
+                    payoutDeltaFen = rb.payout() - nonNullLong(c.getConfirmAmount());
+                    impactType = "REDEEM_PAYOUT_DELTA";
+                }
+            } else {
+                continue;
+            }
+            BigDecimal holdingShareDelta = (biz == BIZ_TYPE_REDEEM)
+                    ? oldShares.subtract(newShares)
+                    : newShares.subtract(oldShares);
+            totalShareDelta = totalShareDelta.add(holdingShareDelta);
+            totalPayoutDeltaFen += payoutDeltaFen;
+
+            if (items.size() < 50) {
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("confirmNo", c.getConfirmNo());
+                row.put("orderNo", c.getOrderNo());
+                row.put("customerName", c.getCustomerName());
+                row.put("bizType", biz);
+                row.put("impactType", impactType);
+                row.put("oldShares", oldShares);
+                row.put("newShares", newShares);
+                row.put("holdingShareDelta", holdingShareDelta);
+                row.put("payoutDeltaFen", payoutDeltaFen);
+                items.add(row);
+            }
+        }
+
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("productId", product.getId());
+        res.put("productCode", product.getProductCode());
+        res.put("productName", product.getName());
+        res.put("navDate", navDate.toString());
+        res.put("oldNav", officialNav.getNav());
+        res.put("newNav", newNav);
+        res.put("oldVersion", officialNav.getVersion() == null ? 1 : officialNav.getVersion());
+        res.put("affectedOrderCount", affected.size());
+        res.put("totalShareDelta", totalShareDelta);
+        res.put("totalPayoutDeltaFen", totalPayoutDeltaFen);
+        res.put("items", items);
+        return res;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public ProductNavCorrectionDO executeNavCorrection(Long productId, LocalDate navDate, BigDecimal newNav,
+                                                       BigDecimal newAccNav, String reason,
+                                                       Long approvalRequestId, String makerUsername,
+                                                       String checkerUsername) {
+        if (!StringUtils.hasText(reason)) {
+            throw new ServiceException(400, "请填写正式净值更正原因");
+        }
+        if (newNav == null || newNav.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new ServiceException(400, "更正后净值必须大于 0");
+        }
+        ProductDO product = productService.getValidProduct(productId);
+        ProductNavDO beforeNav = requireOfficialNav(productId, navDate);
+        if (newNav.compareTo(beforeNav.getNav()) == 0) {
+            throw new ServiceException(400, "更正后单位净值与原正式净值一致，无需重算");
+        }
+
+        int oldVersion = beforeNav.getVersion() == null ? 1 : beforeNav.getVersion();
+        BigDecimal oldNav = beforeNav.getNav();
+        BigDecimal oldAccNav = beforeNav.getNavAcc();
+        BigDecimal resolvedAccNav = newAccNav != null ? newAccNav : newNav;
+
+        // 1. 应用正式净值版本变更（受 NAV_CORRECTION 策略保护）
+        ProductNavDO updatedNav = productService.applyApprovedNavCorrection(
+                productId, navDate, newNav, resolvedAccNav, reason, checkerUsername);
+
+        String ncKey = serialService.dateKey("NC");
+        String correctionNo = ncKey + serialService.nextFormatted(ncKey, 6);
+
+        // 2. 重算所有受影响有效确认记录及持仓/台账/资金
+        List<TaConfirmDO> affected = findActiveConfirmsByOfficialNav(productId, beforeNav.getId(), navDate);
+        BigDecimal totalShareDelta = BigDecimal.ZERO;
+        long totalPayoutDeltaFen = 0L;
+        int recalculatedCount = 0;
+        List<Map<String, Object>> details = new ArrayList<>();
+
+        for (TaConfirmDO c : affected) {
+            int biz = c.getBizType() == null ? 0 : c.getBizType();
+            if (biz != BIZ_TYPE_PURCHASE && biz != BIZ_TYPE_REDEEM && biz != BIZ_TYPE_REINVEST) {
+                continue;
+            }
+            TradeOrderDO linkedOrder = c.getOrderId() != null ? tradeOrderService.getValidOrder(c.getOrderId()) : null;
+            BigDecimal oldShares = nonNullDec(c.getConfirmShares());
+            long oldConfirmAmt = nonNullLong(c.getConfirmAmount());
+            long oldFee = nonNullLong(c.getFee());
+
+            BigDecimal newShares = oldShares;
+            BigDecimal holdingShareDelta = BigDecimal.ZERO;
+            long payoutDeltaFen = 0L;
+            long newConfirmAmt = oldConfirmAmt;
+            long newFee = oldFee;
+            String settlementAction = "NONE";
+
+            if (biz == BIZ_TYPE_PURCHASE) {
+                long netFen = Math.max(0L, oldConfirmAmt - oldFee);
+                newShares = MoneyUtil.toYuan(netFen).divide(newNav, SHARES_SCALE, RoundingMode.HALF_UP);
+                holdingShareDelta = newShares.subtract(oldShares);
+                boolean unregistered = linkedOrder != null && OrderStatusEnum.CONFIRMED.name().equals(linkedOrder.getStatus());
+                if (!unregistered && holdingShareDelta.compareTo(BigDecimal.ZERO) != 0) {
+                    applyHoldingShareCorrection(c.getCustomerId(), product.getId(), product.getProductCode(),
+                            c.getConfirmNo(), navDate, correctionNo, newNav, holdingShareDelta);
+                }
+                if (linkedOrder != null) {
+                    tradeOrderService.updateConfirmInfo(linkedOrder.getId(), newShares, newNav, oldFee,
+                            c.getAppliedFeeRate(), truncate("净值更正(" + correctionNo + ")", 120));
+                }
+            } else if (biz == BIZ_TYPE_REINVEST) {
+                newShares = MoneyUtil.toYuan(Math.max(0L, oldConfirmAmt)).divide(newNav, SHARES_SCALE, RoundingMode.HALF_UP);
+                holdingShareDelta = newShares.subtract(oldShares);
+                if (holdingShareDelta.compareTo(BigDecimal.ZERO) != 0) {
+                    applyHoldingShareCorrection(c.getCustomerId(), product.getId(), product.getProductCode(),
+                            c.getConfirmNo(), navDate, correctionNo, newNav, holdingShareDelta);
+                }
+            } else {
+                // BIZ_TYPE_REDEEM
+                boolean byShares = linkedOrder != null && linkedOrder.getRedeemMode() != null && linkedOrder.getRedeemMode() > 0;
+                if (!byShares) {
+                    long grossFen = Math.max(0L, oldConfirmAmt + oldFee);
+                    newShares = MoneyUtil.toYuan(grossFen).divide(newNav, SHARES_SCALE, RoundingMode.HALF_UP);
+                    // 赎回扣减份额减少 = 退回持仓正差额；赎回扣减份额增加 = 追加扣减持仓负差额
+                    holdingShareDelta = oldShares.subtract(newShares);
+                    if (holdingShareDelta.compareTo(BigDecimal.ZERO) != 0) {
+                        applyHoldingShareCorrection(c.getCustomerId(), product.getId(), product.getProductCode(),
+                                c.getConfirmNo(), navDate, correctionNo, newNav, holdingShareDelta);
+                    }
+                    if (linkedOrder != null) {
+                        tradeOrderService.updateConfirmInfo(linkedOrder.getId(), newShares, newNav, oldFee,
+                                c.getAppliedFeeRate(), truncate("净值更正(" + correctionNo + ")", 120));
+                    }
+                } else {
+                    BigDecimal rate = c.getAppliedFeeRate() != null ? c.getAppliedFeeRate() : BigDecimal.ZERO;
+                    long newGross = MoneyUtil.toFen(oldShares.multiply(newNav));
+                    FeeCalculator.RedeemBreakdown rb = feeCalculator.calcRedeem(newGross, rate);
+                    newFee = rb.fee();
+                    newConfirmAmt = rb.payout();
+                    payoutDeltaFen = newConfirmAmt - oldConfirmAmt;
+
+                    if (linkedOrder != null) {
+                        tradeOrderService.updateConfirmInfo(linkedOrder.getId(), oldShares, newNav, newFee,
+                                c.getAppliedFeeRate(), truncate("净值更正(" + correctionNo + ")", 120));
+                        tradeOrderService.updateOrderAmount(linkedOrder.getId(), newConfirmAmt);
+                        if (payoutDeltaFen != 0L) {
+                            SettlementBillDO bill = settlementService.getRedeemBillByOrderId(linkedOrder.getId());
+                            if (bill != null) {
+                                if ("PROCESSING".equals(bill.getStatus()) || "TRANSFERRED".equals(bill.getStatus())) {
+                                    throw new ServiceException(409,
+                                            "订单 " + linkedOrder.getOrderNo() + " 关联返款单在途划款中，请先完成银行回调/退票后再更正净值");
+                                } else if ("PENDING".equals(bill.getStatus())) {
+                                    settlementService.adjustPendingRedeemBillAmount(linkedOrder.getId(), newConfirmAmt,
+                                            truncate("净值更正(" + correctionNo + ")：" + reason, 180));
+                                    settlementAction = "BILL_PENDING_UPDATED";
+                                } else if ("COMPLETED".equals(bill.getStatus())) {
+                                    if (payoutDeltaFen > 0L) {
+                                        fundAccountService.creditInflow(linkedOrder.getCustomerId(),
+                                                linkedOrder.getFundAccountId(), "NAV_CORRECTION_SUPPLEMENT",
+                                                payoutDeltaFen, linkedOrder.getOrderNo(), correctionNo,
+                                                "正式净值更正补发赎回差额：" + reason);
+                                        settlementAction = "FUND_SUPPLEMENTED";
+                                    } else {
+                                        fundAccountService.clawbackForNavCorrection(linkedOrder.getCustomerId(),
+                                                linkedOrder.getFundAccountId(), -payoutDeltaFen,
+                                                linkedOrder.getOrderNo(), correctionNo,
+                                                "正式净值更正回扣多发赎回款：" + reason);
+                                        settlementAction = "FUND_CLAWED_BACK";
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            confirmMapper.update(null, new LambdaUpdateWrapper<TaConfirmDO>()
+                    .eq(TaConfirmDO::getId, c.getId())
+                    .set(TaConfirmDO::getNav, newNav)
+                    .set(TaConfirmDO::getConfirmShares, newShares)
+                    .set(TaConfirmDO::getConfirmAmount, newConfirmAmt)
+                    .set(TaConfirmDO::getFee, newFee)
+                    .set(TaConfirmDO::getFeeRemark, truncate("净值更正[" + correctionNo + "]：" + reason, 120))
+                    .set(TaConfirmDO::getUpdater, checkerUsername));
+
+            totalShareDelta = totalShareDelta.add(holdingShareDelta);
+            totalPayoutDeltaFen += payoutDeltaFen;
+            recalculatedCount++;
+
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("confirmNo", c.getConfirmNo());
+            item.put("orderNo", c.getOrderNo());
+            item.put("bizType", biz);
+            item.put("oldShares", oldShares);
+            item.put("newShares", newShares);
+            item.put("holdingShareDelta", holdingShareDelta);
+            item.put("oldConfirmAmount", oldConfirmAmt);
+            item.put("newConfirmAmount", newConfirmAmt);
+            item.put("payoutDeltaFen", payoutDeltaFen);
+            item.put("settlementAction", settlementAction);
+            details.add(item);
+        }
+
+        ProductNavCorrectionDO record = new ProductNavCorrectionDO();
+        record.setCorrectionNo(correctionNo);
+        record.setProductId(product.getId());
+        record.setProductCode(product.getProductCode());
+        record.setProductName(product.getName());
+        record.setNavDate(navDate);
+        record.setProductNavId(updatedNav.getId());
+        record.setOldNav(oldNav);
+        record.setNewNav(newNav);
+        record.setOldAccNav(oldAccNav);
+        record.setNewAccNav(resolvedAccNav);
+        record.setOldVersion(oldVersion);
+        record.setNewVersion(updatedNav.getVersion());
+        record.setReason(reason);
+        record.setApprovalRequestId(approvalRequestId);
+        record.setAffectedOrderCount(recalculatedCount);
+        record.setTotalShareDelta(totalShareDelta);
+        record.setTotalPayoutDeltaFen(totalPayoutDeltaFen);
+        try {
+            record.setDetailJson(jsonMapper.writeValueAsString(details));
+        } catch (Exception ex) {
+            record.setDetailJson("[]");
+        }
+        record.setMakerUsername(makerUsername != null ? makerUsername : "");
+        record.setCheckerUsername(checkerUsername != null ? checkerUsername : "");
+        record.setCreator(checkerUsername);
+        record.setUpdater(checkerUsername);
+        navCorrectionMapper.insert(record);
+        return record;
+    }
+
+    @Override
+    public PageResult<ProductNavCorrectionDO> getNavCorrectionPage(Long productId, int pageNo, int pageSize) {
+        DataScopeInfo scope = dataScopeService.getCurrentUserScope();
+        LambdaQueryWrapper<ProductNavCorrectionDO> qw = new LambdaQueryWrapper<ProductNavCorrectionDO>()
+                .eq(productId != null, ProductNavCorrectionDO::getProductId, productId)
+                .orderByDesc(ProductNavCorrectionDO::getId);
+        if (!scope.isAllOrg()) {
+            qw.inSql(ProductNavCorrectionDO::getProductId,
+                    "SELECT id FROM product WHERE deleted = 0 AND org_code = '" + scope.getOrgCode().replace("'", "") + "'");
+        }
+        if (scope.isProductTypeRestricted()) {
+            String ptList = scope.getAllowedProductTypes().stream().map(String::valueOf).collect(Collectors.joining(","));
+            qw.inSql(ProductNavCorrectionDO::getProductId,
+                    "SELECT id FROM product WHERE deleted = 0 AND type IN (" + ptList + ")");
+        }
+        Page<ProductNavCorrectionDO> page = navCorrectionMapper.selectPage(new Page<>(pageNo, pageSize), qw);
+        return PageResult.of(page.getTotal(), page.getRecords());
+    }
+
+    private void applyHoldingShareCorrection(Long customerId, Long productId, String productCode,
+                                             String origConfirmNo, LocalDate navDate,
+                                             String correctionNo, BigDecimal newNav, BigDecimal holdingShareDelta) {
+        HoldingDO locked = holdingService.lockOrCreateHolding(customerId, productId);
+        if (holdingShareDelta.compareTo(BigDecimal.ZERO) < 0) {
+            BigDecimal available = locked.getShares()
+                    .subtract(locked.getFrozenShares() == null ? BigDecimal.ZERO : locked.getFrozenShares())
+                    .max(BigDecimal.ZERO);
+            if (available.compareTo(holdingShareDelta.abs()) < 0) {
+                throw ErrorCodeConstants.HOLDING_INSUFFICIENT.exception(
+                        "客户可用份额 " + available + " 不足以扣减净值更正差额 " + holdingShareDelta.abs());
+            }
+        }
+        BigDecimal afterShares = locked.getShares().add(holdingShareDelta);
+        applyLedger(customerId, productId, productCode, LEDGER_REVERSE,
+                holdingShareDelta, newNav, 0L, correctionNo, afterShares);
+        holdingService.applyDelta(locked, holdingShareDelta, 0L);
+        if (holdingShareDelta.compareTo(BigDecimal.ZERO) > 0) {
+            holdingService.addLot(customerId, productId, correctionNo, navDate, holdingShareDelta);
+        } else {
+            holdingService.deductLotForReversal(customerId, productId, origConfirmNo, holdingShareDelta.abs());
+        }
+    }
+
+    private List<TaConfirmDO> findActiveConfirmsByOfficialNav(Long productId, Long officialNavId, LocalDate navDate) {
+        return confirmMapper.selectList(new LambdaQueryWrapper<TaConfirmDO>()
+                .eq(TaConfirmDO::getProductId, productId)
+                .eq(TaConfirmDO::getStatus, 0)
+                .and(w -> w.eq(TaConfirmDO::getProductNavId, officialNavId)
+                        .or(sub -> sub.isNull(TaConfirmDO::getProductNavId).eq(TaConfirmDO::getApplyDate, navDate)))
+                .orderByAsc(TaConfirmDO::getId));
     }
 }

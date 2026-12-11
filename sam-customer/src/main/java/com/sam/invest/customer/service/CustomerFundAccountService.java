@@ -30,6 +30,10 @@ public interface CustomerFundAccountService {
     void creditInflow(Long customerId, Long preferredAccountId, String bizType,
                       Long amountFen, String orderNo, String billNo, String remark);
 
+    /** 正式净值更正多付赎回款合规回扣 */
+    void clawbackForNavCorrection(Long customerId, Long preferredAccountId,
+                                  Long amountFen, String orderNo, String correctionNo, String remark);
+
     /** 人工充值入账 */
     void recharge(Long accountId, Long amountFen, String remark);
 

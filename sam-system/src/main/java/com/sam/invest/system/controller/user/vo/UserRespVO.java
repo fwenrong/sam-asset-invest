@@ -13,6 +13,7 @@ public class UserRespVO {
     private String nickname;
     private String mobile;
     private String email;
+    private String orgCode;
     private Integer status;
     private LocalDateTime createTime;
     private LocalDateTime passwordUpdateTime;

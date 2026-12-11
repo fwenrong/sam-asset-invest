@@ -45,6 +45,7 @@ public class OrderRespVO {
     private Integer largeRedeemAction;
     private LocalDateTime createTime;
     private LocalDateTime updateTime;
+    private String riskEvidenceJson;
 
     /** 状态时间线（详情用） */
     private List<OrderLogRespVO> logs;

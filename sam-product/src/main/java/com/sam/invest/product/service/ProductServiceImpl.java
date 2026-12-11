@@ -18,7 +18,12 @@ import com.sam.invest.product.dal.mysql.ProductFeeTierMapper;
 import com.sam.invest.product.dal.mysql.ProductNavMapper;
 import com.sam.invest.product.dal.mysql.ProductMapper;
 import com.sam.invest.product.enums.ErrorCodeConstants;
+import com.sam.invest.system.enums.ApprovalActionType;
+import com.sam.invest.system.service.DataScopeService;
 import com.sam.invest.system.service.TradeCalendarService;
+import com.sam.invest.system.service.approval.ApprovalPolicyChecker;
+import com.sam.invest.system.service.scope.DataScopeInfo;
+import com.sam.invest.system.service.scope.DataScopeServiceImpl;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -44,11 +49,16 @@ public class ProductServiceImpl implements ProductService {
     private final ProductNavMapper productNavMapper;
     private final ProductFeeTierMapper feeTierMapper;
     private final TradeCalendarService tradeCalendarService;
+    private final DataScopeService dataScopeService;
+    private final ApprovalPolicyChecker approvalPolicyChecker;
 
     @Override
     public PageResult<ProductRespVO> getProductPage(ProductPageReqVO pageReqVO) {
+        DataScopeInfo scope = dataScopeService.getCurrentUserScope();
         Page<ProductDO> page = productMapper.selectPage(new Page<>(pageReqVO.getPageNo(), pageReqVO.getPageSize()),
                 new LambdaQueryWrapper<ProductDO>()
+                        .eq(!scope.isAllOrg(), ProductDO::getOrgCode, scope.getOrgCode())
+                        .in(scope.isProductTypeRestricted(), ProductDO::getType, scope.getAllowedProductTypes())
                         .and(StringUtils.hasText(pageReqVO.getKeyword()), w -> w
                                 .like(ProductDO::getName, pageReqVO.getKeyword())
                                 .or().like(ProductDO::getProductCode, pageReqVO.getKeyword())
@@ -71,6 +81,10 @@ public class ProductServiceImpl implements ProductService {
             p.setNavDate(n.getNavDate().toString());
             p.setNav(n.getNav());
             p.setNavAcc(n.getNavAcc());
+            p.setSourceCode(n.getSourceCode());
+            p.setVersion(n.getVersion() == null ? 1 : n.getVersion());
+            p.setCorrectedFlag(n.getCorrectedFlag() == null ? 0 : n.getCorrectedFlag());
+            p.setCorrectionReason(n.getCorrectionReason());
             return p;
         }).toList());
         vo.setFeeTiers(listFeeTiers(id, null));
@@ -99,6 +113,7 @@ public class ProductServiceImpl implements ProductService {
         if (product == null) {
             throw ErrorCodeConstants.PRODUCT_NOT_EXISTS.exception();
         }
+        dataScopeService.checkProduct(product.getOrgCode(), product.getType());
         return product;
     }
 
@@ -108,8 +123,10 @@ public class ProductServiceImpl implements ProductService {
         if (productMapper.selectByProductCode(reqVO.getProductCode()) != null) {
             throw ErrorCodeConstants.PRODUCT_CODE_DUPLICATE.exception();
         }
+        dataScopeService.checkProductType(reqVO.getType());
         ProductDO product = new ProductDO();
         copyFromReq(reqVO, product);
+        product.setOrgCode(dataScopeService.resolveOrgForWrite(reqVO.getOrgCode()));
         // 新产品以面值 1.0 起步，等首条净值录入后更新
         product.setNav(BigDecimal.ONE);
         product.setNavAcc(BigDecimal.ONE);
@@ -125,13 +142,26 @@ public class ProductServiceImpl implements ProductService {
     @Override
     public void updateProduct(ProductSaveReqVO reqVO) {
         ProductDO product = getValidProduct(reqVO.getId());
+        dataScopeService.checkProductType(reqVO.getType());
         ProductDO sameCode = productMapper.selectByProductCode(reqVO.getProductCode());
         if (sameCode != null && !Objects.equals(sameCode.getId(), product.getId())) {
             throw ErrorCodeConstants.PRODUCT_CODE_DUPLICATE.exception();
         }
+        boolean bankChanged = !Objects.equals(reqVO.getRaiseBankAccountNo(), product.getRaiseBankAccountNo())
+                || !Objects.equals(reqVO.getRaiseBankNo(), product.getRaiseBankNo())
+                || !Objects.equals(reqVO.getProductBankAccountNo(), product.getProductBankAccountNo())
+                || !Objects.equals(reqVO.getProductBankNo(), product.getProductBankNo());
+        if (bankChanged) {
+            approvalPolicyChecker.checkDirectAllowed(ApprovalActionType.BANK_ACCOUNT_CHANGE, 0L,
+                    "变更产品募集户/专户银行账户需经双人复核后生效");
+        }
+        String nextOrg = StringUtils.hasText(reqVO.getOrgCode())
+                ? dataScopeService.resolveOrgForWrite(reqVO.getOrgCode())
+                : DataScopeServiceImpl.normalizeOrg(product.getOrgCode());
         // 定向列更新，禁止整实体回写覆盖并发更新中的净值与状态
         productMapper.update(null, new LambdaUpdateWrapper<ProductDO>()
                 .eq(ProductDO::getId, product.getId())
+                .set(ProductDO::getOrgCode, nextOrg)
                 .set(ProductDO::getProductCode, reqVO.getProductCode())
                 .set(ProductDO::getName, reqVO.getName())
                 .set(ProductDO::getShortName, reqVO.getShortName())
@@ -250,6 +280,8 @@ public class ProductServiceImpl implements ProductService {
         nav.setNavAcc(reqVO.getNavAcc() != null ? reqVO.getNavAcc() : reqVO.getNav());
         nav.setProfit10k(reqVO.getProfit10k());
         nav.setAnnualized7d(reqVO.getAnnualized7d());
+        nav.setVersion(1);
+        nav.setCorrectedFlag(0);
         if (existing == null) {
             productNavMapper.insert(nav);
         } else {
@@ -398,6 +430,7 @@ public class ProductServiceImpl implements ProductService {
         vo.setProfit10k(product.getProfit10k());
         vo.setAnnualized7d(product.getAnnualized7d());
         vo.setStatus(product.getStatus());
+        vo.setOrgCode(DataScopeServiceImpl.normalizeOrg(product.getOrgCode()));
         vo.setRemark(product.getRemark());
         vo.setCreateTime(product.getCreateTime());
         vo.setRaiseBankName(product.getRaiseBankName());
@@ -656,5 +689,64 @@ public class ProductServiceImpl implements ProductService {
                 prevMax = tier.getThresholdMax();
             }
         }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void updateProductBankAccounts(Long productId,
+                                          String raiseBankName, String raiseBankAccountNo,
+                                          String raiseBankAccountName, String raiseBankNo,
+                                          String productBankName, String productBankAccountNo,
+                                          String productBankAccountName, String productBankNo) {
+        ProductDO product = getValidProduct(productId);
+        approvalPolicyChecker.checkDirectAllowed(ApprovalActionType.BANK_ACCOUNT_CHANGE, 0L,
+                "变更产品募集户/专户银行账户需经双人复核后生效");
+        productMapper.update(null, new LambdaUpdateWrapper<ProductDO>()
+                .eq(ProductDO::getId, product.getId())
+                .set(StringUtils.hasText(raiseBankName), ProductDO::getRaiseBankName, raiseBankName)
+                .set(StringUtils.hasText(raiseBankAccountNo), ProductDO::getRaiseBankAccountNo, raiseBankAccountNo)
+                .set(StringUtils.hasText(raiseBankAccountName), ProductDO::getRaiseBankAccountName, raiseBankAccountName)
+                .set(StringUtils.hasText(raiseBankNo), ProductDO::getRaiseBankNo, raiseBankNo)
+                .set(StringUtils.hasText(productBankName), ProductDO::getProductBankName, productBankName)
+                .set(StringUtils.hasText(productBankAccountNo), ProductDO::getProductBankAccountNo, productBankAccountNo)
+                .set(StringUtils.hasText(productBankAccountName), ProductDO::getProductBankAccountName, productBankAccountName)
+                .set(StringUtils.hasText(productBankNo), ProductDO::getProductBankNo, productBankNo)
+                .set(ProductDO::getUpdater, getUsernameOrSystem()));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public ProductNavDO applyApprovedNavCorrection(Long productId, LocalDate navDate,
+                                                 BigDecimal newNav, BigDecimal newNavAcc,
+                                                 String reason, String operator) {
+        approvalPolicyChecker.checkDirectAllowed(ApprovalActionType.NAV_CORRECTION, 0L,
+                "正式净值更正必须先提交双人复核并由其他复核人审批通过后生效");
+        ProductDO product = getValidProduct(productId);
+        ProductNavDO existing = productNavMapper.selectByProductAndDate(productId, navDate.toString());
+        if (existing == null || !isOfficialSource(existing.getSourceCode())) {
+            throw new ServiceException(400, "该净值日尚未录入正式净值（manual/valuation-file），无需更正，请直接录入");
+        }
+        int nextVersion = (existing.getVersion() == null ? 1 : existing.getVersion()) + 1;
+        BigDecimal resolvedNavAcc = newNavAcc != null ? newNavAcc : newNav;
+        String op = StringUtils.hasText(operator) ? operator : getUsernameOrSystem();
+        int updated = productNavMapper.update(null, new LambdaUpdateWrapper<ProductNavDO>()
+                .eq(ProductNavDO::getId, existing.getId())
+                .set(ProductNavDO::getNav, newNav)
+                .set(ProductNavDO::getNavAcc, resolvedNavAcc)
+                .set(ProductNavDO::getVersion, nextVersion)
+                .set(ProductNavDO::getCorrectedFlag, 1)
+                .set(ProductNavDO::getCorrectionReason, reason)
+                .set(ProductNavDO::getUpdater, op));
+        if (updated == 0) {
+            throw new ServiceException(409, "正式净值更正更新失败，请重试");
+        }
+        productMapper.update(null, new LambdaUpdateWrapper<ProductDO>()
+                .eq(ProductDO::getId, product.getId())
+                .and(w -> w.isNull(ProductDO::getNavDate).or().le(ProductDO::getNavDate, navDate))
+                .set(ProductDO::getNav, newNav)
+                .set(ProductDO::getNavAcc, resolvedNavAcc)
+                .set(ProductDO::getNavDate, navDate)
+                .set(ProductDO::getUpdater, op));
+        return productNavMapper.selectById(existing.getId());
     }
 }

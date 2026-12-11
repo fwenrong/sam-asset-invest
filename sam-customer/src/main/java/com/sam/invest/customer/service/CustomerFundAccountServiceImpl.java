@@ -140,6 +140,35 @@ public class CustomerFundAccountServiceImpl implements CustomerFundAccountServic
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    public void clawbackForNavCorrection(Long customerId, Long preferredAccountId,
+                                         Long amountFen, String orderNo, String correctionNo, String remark) {
+        if (amountFen == null || amountFen <= 0) {
+            return;
+        }
+        CustomerFundAccountDO acc = preferredAccountId != null
+                ? accountMapper.lockById(preferredAccountId) : null;
+        if (acc == null) {
+            acc = accountMapper.lockPreferredByCustomerId(customerId);
+        }
+        if (acc == null) {
+            throw ErrorCodeConstants.FUND_ACCOUNT_BALANCE_INSUFFICIENT.exception("客户无有效资金账户，无法执行净值更正回扣");
+        }
+        long balance = nonNull(acc.getBalance());
+        long frozen = nonNull(acc.getFrozenBalance());
+        long available = balance - frozen;
+        if (available < amountFen) {
+            throw ErrorCodeConstants.FUND_ACCOUNT_BALANCE_INSUFFICIENT.exception(
+                    "客户资金账户可用余额（¥" + MoneyUtil.toYuanPlain(available)
+                            + "）不足以回扣净值更正差额 ¥" + MoneyUtil.toYuanPlain(amountFen));
+        }
+        long newBalance = balance - amountFen;
+        updateAccountAmounts(acc.getId(), newBalance, frozen);
+        insertTxn(acc, "NAV_CORRECTION_CLAWBACK", -amountFen, balance, newBalance, frozen, frozen,
+                orderNo, correctionNo, remark);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public void recharge(Long accountId, Long amountFen, String remark) {
         FundAccountAdjustReqVO req = new FundAccountAdjustReqVO();
         req.setAccountId(accountId);

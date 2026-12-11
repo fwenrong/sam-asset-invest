@@ -83,4 +83,14 @@ public interface HoldingService {
 
     /** 查询指定产品有效总持仓份额 */
     BigDecimal sumProductTotalShares(Long productId);
+
+    /** 生成每日日终持仓快照（按日期幂等覆盖/更新），返回生成统计摘要 */
+    java.util.Map<String, Object> generateDailySnapshots(LocalDate snapshotDate, String operator);
+
+    /** 分页查询历史每日持仓快照（受机构与产品线数据权限过滤） */
+    PageResult<com.sam.invest.holding.dal.dataobject.HoldingSnapshotDO> getSnapshotPage(
+            LocalDate snapshotDate, Long customerId, Long productId, String keyword, int pageNo, int pageSize);
+
+    /** 汇总指定快照日的总市值、总成本与浮动盈亏（受机构数据权限过滤） */
+    java.util.Map<String, Object> getSnapshotSummary(LocalDate snapshotDate);
 }

@@ -8,7 +8,7 @@ on:
 
 jobs:
   backend:
-    name: Backend build
+    name: Backend build & unit tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -17,11 +17,15 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-      - name: Build (Maven)
-        run: mvn -s mvn-settings.xml -B -DskipTests clean install
+      - name: Verify Flyway migration ordering & no leaked secrets
+        run: |
+          ls -1 sam-server/src/main/resources/db/migration/V*.sql
+          ! grep -rnE "密码|password\s*:\s*[^$\{\s\"]+" sam-server/src/main/resources/*.yaml
+      - name: Build & Run Unit Tests (Maven)
+        run: mvn -s mvn-settings.xml -B clean install
 
   frontend:
-    name: Frontend build
+    name: Frontend type-check & build
     runs-on: ubuntu-latest
     defaults:
       run:

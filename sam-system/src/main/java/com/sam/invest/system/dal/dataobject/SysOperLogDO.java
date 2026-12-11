@@ -32,6 +32,10 @@ public class SysOperLogDO implements Serializable {
 
     private String params;
 
+    private String beforeValue;
+
+    private String afterValue;
+
     private Integer resultCode;
 
     private String ip;

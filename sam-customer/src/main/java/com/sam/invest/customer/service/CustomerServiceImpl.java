@@ -13,6 +13,11 @@ import com.sam.invest.customer.dal.dataobject.CustomerFundAccountDO;
 import com.sam.invest.customer.dal.mysql.CustomerFundAccountMapper;
 import com.sam.invest.customer.dal.mysql.CustomerMapper;
 import com.sam.invest.customer.enums.ErrorCodeConstants;
+import com.sam.invest.system.enums.ApprovalActionType;
+import com.sam.invest.system.service.DataScopeService;
+import com.sam.invest.system.service.approval.ApprovalPolicyChecker;
+import com.sam.invest.system.service.scope.DataScopeInfo;
+import com.sam.invest.system.service.scope.DataScopeServiceImpl;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,11 +37,16 @@ public class CustomerServiceImpl implements CustomerService {
     private final CustomerMapper customerMapper;
     private final CustomerFundAccountMapper fundAccountMapper;
     private final SerialService serialService;
+    private final DataScopeService dataScopeService;
+    private final ApprovalPolicyChecker approvalPolicyChecker;
 
     @Override
     public PageResult<CustomerRespVO> getCustomerPage(CustomerPageReqVO pageReqVO) {
+        DataScopeInfo scope = dataScopeService.getCurrentUserScope();
         Page<CustomerDO> page = customerMapper.selectPage(new Page<>(pageReqVO.getPageNo(), pageReqVO.getPageSize()),
                 new LambdaQueryWrapper<CustomerDO>()
+                        .eq(!scope.isAllOrg(), CustomerDO::getOrgCode, scope.getOrgCode())
+                        .eq(scope.isSelfOnly() && scope.getUserId() != null, CustomerDO::getOwnerUserId, scope.getUserId())
                         .and(StringUtils.hasText(pageReqVO.getKeyword()), w -> w
                                 .like(CustomerDO::getName, pageReqVO.getKeyword())
                                 .or().like(CustomerDO::getCustomerNo, pageReqVO.getKeyword())
@@ -81,6 +91,7 @@ public class CustomerServiceImpl implements CustomerService {
         if (customer == null) {
             throw ErrorCodeConstants.CUSTOMER_NOT_EXISTS.exception();
         }
+        dataScopeService.checkOrgAndOwner(customer.getOrgCode(), customer.getOwnerUserId());
         return customer;
     }
 
@@ -92,6 +103,10 @@ public class CustomerServiceImpl implements CustomerService {
         }
         CustomerDO customer = new CustomerDO();
         copyFromReq(reqVO, customer);
+        customer.setOrgCode(dataScopeService.resolveOrgForWrite(reqVO.getOrgCode()));
+        DataScopeInfo scope = dataScopeService.getCurrentUserScope();
+        customer.setOwnerUserId(reqVO.getOwnerUserId() != null ? reqVO.getOwnerUserId()
+                : (scope.getUserId() != null ? scope.getUserId() : 1L));
         customer.setCustomerNo(nextCustomerNo());
         customer.setStatus(0);
         if (!StringUtils.hasText(customer.getRiskLevel())) {
@@ -119,11 +134,58 @@ public class CustomerServiceImpl implements CustomerService {
         if (sameCert != null && !Objects.equals(sameCert.getId(), customer.getId())) {
             throw ErrorCodeConstants.CUSTOMER_CERT_DUPLICATE.exception();
         }
+        if (reqVO.getBankAccount() != null && StringUtils.hasText(reqVO.getBankAccount().getBankAccountNo())) {
+            approvalPolicyChecker.checkDirectAllowed(ApprovalActionType.BANK_ACCOUNT_CHANGE, 0L,
+                    "变更或新增客户银行账户需经双人复核后生效");
+        }
+        if (StringUtils.hasText(reqVO.getOrgCode())) {
+            customer.setOrgCode(dataScopeService.resolveOrgForWrite(reqVO.getOrgCode()));
+        }
+        if (reqVO.getOwnerUserId() != null && dataScopeService.getCurrentUserScope().isAllOrg()) {
+            customer.setOwnerUserId(reqVO.getOwnerUserId());
+        }
         copyFromReq(reqVO, customer);
         customerMapper.updateById(customer);
         if (reqVO.getBankAccount() != null && StringUtils.hasText(reqVO.getBankAccount().getBankAccountNo())) {
             saveBankAccount(reqVO, customer.getId());
         }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void updateCustomerBankAccount(Long customerId, Long fundAccountId,
+                                          String bankName, String bankNo,
+                                          String bankAccountNo, String bankAccountName) {
+        CustomerDO customer = getValidCustomer(customerId);
+        approvalPolicyChecker.checkDirectAllowed(ApprovalActionType.BANK_ACCOUNT_CHANGE, 0L,
+                "变更客户银行账户需经双人复核后生效");
+        if (fundAccountId == null) {
+            CustomerFundAccountDO account = new CustomerFundAccountDO();
+            account.setCustomerId(customerId);
+            account.setBankName(bankName);
+            account.setBankNo(bankNo);
+            account.setBankAccountNo(bankAccountNo);
+            account.setBankAccountName(StringUtils.hasText(bankAccountName) ? bankAccountName : customer.getName());
+            account.setAccountNo(nextBizNo("FA"));
+            account.setBalance(0L);
+            account.setFrozenBalance(0L);
+            account.setStatus(0);
+            fundAccountMapper.insert(account);
+            return;
+        }
+        CustomerFundAccountDO acc = fundAccountMapper.selectById(fundAccountId);
+        if (acc == null || !Objects.equals(acc.getCustomerId(), customerId)) {
+            throw ErrorCodeConstants.FUND_ACCOUNT_BALANCE_INSUFFICIENT.exception("资金账户不存在或归属不匹配");
+        }
+        fundAccountMapper.update(null, new LambdaUpdateWrapper<CustomerFundAccountDO>()
+                .eq(CustomerFundAccountDO::getId, fundAccountId)
+                .set(StringUtils.hasText(bankName), CustomerFundAccountDO::getBankName, bankName)
+                .set(StringUtils.hasText(bankNo), CustomerFundAccountDO::getBankNo, bankNo)
+                .set(StringUtils.hasText(bankAccountNo), CustomerFundAccountDO::getBankAccountNo, bankAccountNo)
+                .set(StringUtils.hasText(bankAccountName), CustomerFundAccountDO::getBankAccountName, bankAccountName)
+                // 卡号/户名变更后重置四要素认证状态，需重新实名核验
+                .set(CustomerFundAccountDO::getVerifyStatus, 0)
+                .set(CustomerFundAccountDO::getUpdater, getUsernameOrSystem()));
     }
 
     @Override
@@ -209,6 +271,8 @@ public class CustomerServiceImpl implements CustomerService {
         vo.setRiskExpired(customer.getRiskExpireDate() != null && customer.getRiskExpireDate().isBefore(LocalDate.now()));
         vo.setProfessionalInvestor(customer.getProfessionalInvestor() == null ? 0 : customer.getProfessionalInvestor());
         vo.setStatus(customer.getStatus());
+        vo.setOrgCode(DataScopeServiceImpl.normalizeOrg(customer.getOrgCode()));
+        vo.setOwnerUserId(customer.getOwnerUserId());
         vo.setRemark(customer.getRemark());
         vo.setCreateTime(customer.getCreateTime());
         return vo;

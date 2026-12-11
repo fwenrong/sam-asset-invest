@@ -48,29 +48,35 @@ public interface HoldingMapper extends BaseMapper<HoldingDO> {
                 .last("LIMIT " + Math.max(1, limit)));
     }
 
-    /** 多条件真分页查询（支持客户/产品模糊检索，及总份额、浮动盈亏分值、盈亏比例区间过滤） */
-    @Select("SELECT h.* FROM holding h "
+    /** 多条件真分页查询（支持客户/产品模糊检索，及总份额、浮动盈亏分值、盈亏比例区间、机构/产品线数据权限过滤） */
+    @Select({"<script>"
+            + "SELECT h.* FROM holding h "
             + "LEFT JOIN customer c ON h.customer_id = c.id AND c.deleted = 0 "
             + "LEFT JOIN product p ON h.product_id = p.id AND p.deleted = 0 "
             + "WHERE h.deleted = 0 "
             + "AND (#{req.customerId} IS NULL OR h.customer_id = #{req.customerId}) "
             + "AND (#{req.productId} IS NULL OR h.product_id = #{req.productId}) "
+            + "AND (#{req.scopeOrgCode} IS NULL OR COALESCE(p.org_code, c.org_code, 'HQ') = #{req.scopeOrgCode}) "
+            + "<if test='req.scopeProductTypes != null and req.scopeProductTypes.size() &gt; 0'>"
+            + "  AND p.type IN <foreach collection='req.scopeProductTypes' item='pt' open='(' separator=',' close=')'>#{pt}</foreach>"
+            + "</if>"
             + "AND (#{req.customerKeyword} IS NULL "
             + "     OR c.name LIKE CONCAT('%', #{req.customerKeyword}, '%') "
             + "     OR c.customer_no LIKE CONCAT('%', #{req.customerKeyword}, '%')) "
             + "AND (#{req.productCode} IS NULL OR h.product_code LIKE CONCAT('%', #{req.productCode}, '%')) "
             + "AND (#{req.productName} IS NULL OR COALESCE(p.name, h.product_name) LIKE CONCAT('%', #{req.productName}, '%')) "
-            + "AND (#{req.minShares} IS NULL OR h.shares >= #{req.minShares}) "
-            + "AND (#{req.maxShares} IS NULL OR h.shares <= #{req.maxShares}) "
-            + "AND (#{req.minProfit} IS NULL OR (ROUND(h.shares * COALESCE(p.nav, 0) * 100, 0) - h.cost_amount) >= #{req.minProfit}) "
-            + "AND (#{req.maxProfit} IS NULL OR (ROUND(h.shares * COALESCE(p.nav, 0) * 100, 0) - h.cost_amount) <= #{req.maxProfit}) "
+            + "AND (#{req.minShares} IS NULL OR h.shares &gt;= #{req.minShares}) "
+            + "AND (#{req.maxShares} IS NULL OR h.shares &lt;= #{req.maxShares}) "
+            + "AND (#{req.minProfit} IS NULL OR (ROUND(h.shares * COALESCE(p.nav, 0) * 100, 0) - h.cost_amount) &gt;= #{req.minProfit}) "
+            + "AND (#{req.maxProfit} IS NULL OR (ROUND(h.shares * COALESCE(p.nav, 0) * 100, 0) - h.cost_amount) &lt;= #{req.maxProfit}) "
             + "AND (#{req.minProfitRate} IS NULL OR ("
-            + "  CASE WHEN h.cost_amount > 0 THEN ROUND((ROUND(h.shares * COALESCE(p.nav, 0) * 100, 0) - h.cost_amount) * 100.0 / h.cost_amount, 2) "
-            + "  ELSE 0.00 END) >= #{req.minProfitRate}) "
+            + "  CASE WHEN h.cost_amount &gt; 0 THEN ROUND((ROUND(h.shares * COALESCE(p.nav, 0) * 100, 0) - h.cost_amount) * 100.0 / h.cost_amount, 2) "
+            + "  ELSE 0.00 END) &gt;= #{req.minProfitRate}) "
             + "AND (#{req.maxProfitRate} IS NULL OR ("
-            + "  CASE WHEN h.cost_amount > 0 THEN ROUND((ROUND(h.shares * COALESCE(p.nav, 0) * 100, 0) - h.cost_amount) * 100.0 / h.cost_amount, 2) "
-            + "  ELSE 0.00 END) <= #{req.maxProfitRate}) "
-            + "ORDER BY h.customer_id ASC, h.product_code ASC")
+            + "  CASE WHEN h.cost_amount &gt; 0 THEN ROUND((ROUND(h.shares * COALESCE(p.nav, 0) * 100, 0) - h.cost_amount) * 100.0 / h.cost_amount, 2) "
+            + "  ELSE 0.00 END) &lt;= #{req.maxProfitRate}) "
+            + "ORDER BY h.customer_id ASC, h.product_code ASC"
+            + "</script>"})
     IPage<HoldingDO> selectHoldingPage(IPage<HoldingDO> page, @Param("req") HoldingPageReqVO req);
 
     /**

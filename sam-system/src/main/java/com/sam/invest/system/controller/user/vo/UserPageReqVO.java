@@ -13,4 +13,7 @@ public class UserPageReqVO extends PageParam {
 
     /** 状态：0-启用 1-停用 */
     private Integer status;
+
+    /** 机构编码过滤 */
+    private String orgCode;
 }

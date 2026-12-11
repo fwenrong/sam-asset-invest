@@ -99,6 +99,11 @@ const router = createRouter({
           meta: { title: '操作日志' },
         },
         {
+          path: 'system/approval',
+          component: () => import('@/views/system/approval/index.vue'),
+          meta: { title: '双人复核中心' },
+        },
+        {
           path: 'profile',
           component: () => import('@/views/profile/index.vue'),
           meta: { title: '个人中心' },

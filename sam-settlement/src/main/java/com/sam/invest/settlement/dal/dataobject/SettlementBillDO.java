@@ -78,4 +78,7 @@ public class SettlementBillDO extends BaseDO {
     private LocalDateTime bounceTime;
 
     private String remark;
+
+    /** 清算机构编码 */
+    private String orgCode;
 }
