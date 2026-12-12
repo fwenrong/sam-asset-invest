@@ -2,7 +2,6 @@ package com.sam.invest.system.service.calendar;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
-import com.baomidou.mybatisplus.extension.toolkit.Db;
 import com.sam.invest.system.controller.calendar.vo.TradeCalendarDayRespVO;
 import com.sam.invest.system.controller.calendar.vo.TradeCalendarSyncResultVO;
 import com.sam.invest.system.controller.calendar.vo.TradeCalendarUpdateReqVO;
@@ -14,12 +13,12 @@ import com.sam.invest.system.dal.mysql.TradeCalendarMapper;
 import com.sam.invest.system.dal.mysql.TradeCalendarSyncLogMapper;
 import com.sam.invest.system.enums.ErrorCodeConstants;
 import com.sam.invest.system.service.TradeCalendarService;
+import com.sam.invest.system.service.manager.SystemAdminManager;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -60,6 +59,7 @@ import static com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem;
  */
 @Slf4j
 @Service
+@RequiredArgsConstructor
 public class TradeCalendarServiceImpl implements TradeCalendarService {
 
     private static final int MIN_YEAR = 2000;
@@ -71,7 +71,7 @@ public class TradeCalendarServiceImpl implements TradeCalendarService {
     private final TradeCalendarMapper calendarMapper;
     private final TradeCalendarSyncLogMapper syncLogMapper;
     private final StringRedisTemplate stringRedisTemplate;
-    private final TransactionTemplate txTemplate;
+    private final SystemAdminManager systemAdminManager;
     private final JsonMapper jsonMapper = JsonMapper.builder().build();
     private final ConcurrentHashMap<Integer, YearCache> yearCacheMap = new ConcurrentHashMap<>();
     private final Set<Integer> fallbackWarnedYears = ConcurrentHashMap.newKeySet();
@@ -86,22 +86,12 @@ public class TradeCalendarServiceImpl implements TradeCalendarService {
     @Value("${sam.trade.cut-off:15:00}")
     private String cutOffTime;
 
-    public TradeCalendarServiceImpl(TradeCalendarMapper calendarMapper,
-                                    TradeCalendarSyncLogMapper syncLogMapper,
-                                    StringRedisTemplate stringRedisTemplate,
-                                    PlatformTransactionManager transactionManager) {
-        this.calendarMapper = calendarMapper;
-        this.syncLogMapper = syncLogMapper;
-        this.stringRedisTemplate = stringRedisTemplate;
-        this.txTemplate = new TransactionTemplate(transactionManager);
-    }
-
     @Override
     public int initYearNonTrading(int year) {
         validateYear(year);
-        Integer inserted = txTemplate.execute(status -> initYearNonTradingInternal(year));
+        int inserted = initYearNonTradingInternal(year);
         refreshYearCache(year);
-        return inserted == null ? 0 : inserted;
+        return inserted;
     }
 
     private int initYearNonTradingInternal(int year) {
@@ -135,9 +125,7 @@ public class TradeCalendarServiceImpl implements TradeCalendarService {
             }
             cursor = cursor.plusDays(1);
         }
-        if (!inserts.isEmpty()) {
-            Db.saveBatch(inserts, 500);
-        }
+        systemAdminManager.saveCalendarInsertsAtomically(inserts);
         return inserts.size();
     }
 
@@ -171,45 +159,41 @@ public class TradeCalendarServiceImpl implements TradeCalendarService {
             return new TradeCalendarSyncResultVO(year, false, initializedCount, 0, msg);
         }
 
-        // Step 3: 单事务内批量将开市日更新为交易日（非开市日重置为 0；默认保留人工干预行，force=true 时全量覆盖）
+        // Step 3: 事务外算好差量更新清单，再通过 Manager 最小原子批量提交
         Map<LocalDate, OpenDayMeta> openDayMap = fetch.openDays();
         String operator = getUsernameOrSystem();
-        txTemplate.executeWithoutResult(status -> {
-            List<TradeCalendarDO> yearRows = calendarMapper.selectList(
-                    new LambdaQueryWrapper<TradeCalendarDO>()
-                            .eq(TradeCalendarDO::getCalYear, year));
-            List<TradeCalendarDO> updates = new ArrayList<>();
-            for (TradeCalendarDO row : yearRows) {
-                boolean isManual = "manual".equalsIgnoreCase(row.getSource());
-                if (!force && isManual) {
-                    continue;
-                }
-                OpenDayMeta meta = openDayMap.get(row.getCalDate());
-                int targetTrading = meta != null ? 1 : 0;
-                int lw = meta != null && meta.lastWeek() ? 1 : 0;
-                int lm = meta != null && meta.lastMonth() ? 1 : 0;
-                int lq = meta != null && meta.lastQuarter() ? 1 : 0;
-                int ly = meta != null && meta.lastYear() ? 1 : 0;
-                if (!Integer.valueOf(targetTrading).equals(row.getIsTrading())
-                        || !Integer.valueOf(lw).equals(row.getIsLastWeek())
-                        || !Integer.valueOf(lm).equals(row.getIsLastMonth())
-                        || !Integer.valueOf(lq).equals(row.getIsLastQuarter())
-                        || !Integer.valueOf(ly).equals(row.getIsLastYear())
-                        || !"ashareapi".equals(row.getSource())) {
-                    row.setIsTrading(targetTrading);
-                    row.setIsLastWeek(lw);
-                    row.setIsLastMonth(lm);
-                    row.setIsLastQuarter(lq);
-                    row.setIsLastYear(ly);
-                    row.setSource("ashareapi");
-                    row.setUpdater(operator);
-                    updates.add(row);
-                }
+        List<TradeCalendarDO> yearRows = calendarMapper.selectList(
+                new LambdaQueryWrapper<TradeCalendarDO>()
+                        .eq(TradeCalendarDO::getCalYear, year));
+        List<TradeCalendarDO> updates = new ArrayList<>();
+        for (TradeCalendarDO row : yearRows) {
+            boolean isManual = "manual".equalsIgnoreCase(row.getSource());
+            if (!force && isManual) {
+                continue;
             }
-            if (!updates.isEmpty()) {
-                Db.updateBatchById(updates, 500);
+            OpenDayMeta meta = openDayMap.get(row.getCalDate());
+            int targetTrading = meta != null ? 1 : 0;
+            int lw = meta != null && meta.lastWeek() ? 1 : 0;
+            int lm = meta != null && meta.lastMonth() ? 1 : 0;
+            int lq = meta != null && meta.lastQuarter() ? 1 : 0;
+            int ly = meta != null && meta.lastYear() ? 1 : 0;
+            if (!Integer.valueOf(targetTrading).equals(row.getIsTrading())
+                    || !Integer.valueOf(lw).equals(row.getIsLastWeek())
+                    || !Integer.valueOf(lm).equals(row.getIsLastMonth())
+                    || !Integer.valueOf(lq).equals(row.getIsLastQuarter())
+                    || !Integer.valueOf(ly).equals(row.getIsLastYear())
+                    || !"ashareapi".equals(row.getSource())) {
+                row.setIsTrading(targetTrading);
+                row.setIsLastWeek(lw);
+                row.setIsLastMonth(lm);
+                row.setIsLastQuarter(lq);
+                row.setIsLastYear(ly);
+                row.setSource("ashareapi");
+                row.setUpdater(operator);
+                updates.add(row);
             }
-        });
+        }
+        systemAdminManager.updateCalendarBatchAtomically(updates);
 
         refreshYearCache(year);
         int cost = (int) (System.currentTimeMillis() - start);

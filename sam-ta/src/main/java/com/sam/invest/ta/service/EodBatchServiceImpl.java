@@ -7,22 +7,22 @@ import com.sam.invest.common.lock.DistributedLock;
 import com.sam.invest.common.pojo.PageResult;
 import com.sam.invest.common.sequence.SerialService;
 import com.sam.invest.holding.service.HoldingService;
+import com.sam.invest.product.dal.dataobject.ProductDO;
 import com.sam.invest.product.nav.NavSyncService;
+import com.sam.invest.product.service.ProductService;
 import com.sam.invest.settlement.service.BankReconcileService;
 import com.sam.invest.settlement.service.gateway.BankGatewayService;
 import com.sam.invest.system.service.TradeCalendarService;
 import com.sam.invest.ta.dal.dataobject.EodBatchLogDO;
 import com.sam.invest.ta.dal.mysql.EodBatchLogMapper;
-import com.sam.invest.trade.controller.vo.OrderCancelReqVO;
+import com.sam.invest.ta.service.manager.EodBatchManager;
 import com.sam.invest.trade.dal.dataobject.TradeOrderDO;
 import com.sam.invest.trade.service.AipPlanService;
 import com.sam.invest.trade.service.TradeOrderService;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionDefinition;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
 import java.time.LocalDate;
@@ -37,12 +37,14 @@ import java.util.Map;
  */
 @Slf4j
 @Service
+@RequiredArgsConstructor
 public class EodBatchServiceImpl implements EodBatchService {
 
     private static final int DEFAULT_UNPAID_TIMEOUT_HOURS = 24;
     private static final int CANCEL_SCAN_LIMIT = 500;
 
     private final NavSyncService navSyncService;
+    private final ProductService productService;
     private final TradeOrderService tradeOrderService;
     private final AipPlanService aipPlanService;
     private final TaService taService;
@@ -52,33 +54,7 @@ public class EodBatchServiceImpl implements EodBatchService {
     private final TradeCalendarService tradeCalendarService;
     private final EodBatchLogMapper batchLogMapper;
     private final SerialService serialService;
-    private final TransactionTemplate requiresNewTx;
-
-    public EodBatchServiceImpl(NavSyncService navSyncService,
-                               TradeOrderService tradeOrderService,
-                               AipPlanService aipPlanService,
-                               TaService taService,
-                               HoldingService holdingService,
-                               BankReconcileService bankReconcileService,
-                               ObjectProvider<BankGatewayService> bankGatewayServiceProvider,
-                               TradeCalendarService tradeCalendarService,
-                               EodBatchLogMapper batchLogMapper,
-                               SerialService serialService,
-                               PlatformTransactionManager transactionManager) {
-        this.navSyncService = navSyncService;
-        this.tradeOrderService = tradeOrderService;
-        this.aipPlanService = aipPlanService;
-        this.taService = taService;
-        this.holdingService = holdingService;
-        this.bankReconcileService = bankReconcileService;
-        this.bankGatewayServiceProvider = bankGatewayServiceProvider;
-        this.tradeCalendarService = tradeCalendarService;
-        this.batchLogMapper = batchLogMapper;
-        this.serialService = serialService;
-        TransactionTemplate tmpl = new TransactionTemplate(transactionManager);
-        tmpl.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-        this.requiresNewTx = tmpl;
-    }
+    private final EodBatchManager eodBatchManager;
 
     @Override
     public EodBatchLogDO runStep(String stepCode, LocalDate bizDate, Integer unpaidTimeoutHours,
@@ -118,12 +94,7 @@ public class EodBatchServiceImpl implements EodBatchService {
                     processed = unpaidList.size();
                     for (TradeOrderDO ord : unpaidList) {
                         try {
-                            requiresNewTx.executeWithoutResult(st -> {
-                                OrderCancelReqVO cancelReq = new OrderCancelReqVO();
-                                cancelReq.setId(ord.getId());
-                                cancelReq.setReason("日终批处理：超过 " + hours + "h 未缴款自动撤单解冻");
-                                tradeOrderService.cancelOrder(cancelReq);
-                            });
+                            eodBatchManager.cancelUnpaidOrderNewTx(ord.getId(), hours);
                             success++;
                         } catch (Exception ex) {
                             failed++;
@@ -132,6 +103,37 @@ public class EodBatchServiceImpl implements EodBatchService {
                     }
                     status = failed > 0 ? (success > 0 ? "PARTIAL" : "FAILED") : "SUCCESS";
                     summary = "扫描超时未缴款申购单=" + processed + "，自动撤单解冻=" + success + "，失败=" + failed;
+                }
+                case STEP_RAISE_SETTLE -> {
+                    List<ProductDO> raising = productService.listRaisingProducts();
+                    int established = 0;
+                    int raiseFailed = 0;
+                    for (ProductDO prod : raising) {
+                        if (prod.getRaiseEndDate() == null || !prod.getRaiseEndDate().isBefore(targetDate)) {
+                            continue;
+                        }
+                        processed++;
+                        try {
+                            Map<String, Object> raiseSum = taService.getRaiseSummary(prod.getId());
+                            if (Boolean.TRUE.equals(raiseSum.get("eligible"))) {
+                                taService.establishIpo(prod.getId(), targetDate, op);
+                                established++;
+                            } else {
+                                taService.failIpoAndRefund(prod.getId(),
+                                        "募集期截止(" + prod.getRaiseEndDate() + ")未达成立门槛："
+                                                + raiseSum.get("shortfallReason"),
+                                        targetDate, op);
+                                raiseFailed++;
+                            }
+                            success++;
+                        } catch (Exception ex) {
+                            failed++;
+                            log.warn("[eodRaiseSettle] productId={} failed: {}", prod.getId(), ex.getMessage());
+                        }
+                    }
+                    status = failed > 0 ? (success > 0 ? "PARTIAL" : "FAILED") : "SUCCESS";
+                    summary = "到期募集产品=" + processed + "，达标成立=" + established
+                            + "，未达标自动退款=" + raiseFailed + "，失败=" + failed;
                 }
                 case STEP_AUTO_CONFIRM -> {
                     Map<String, Integer> aipRes = aipPlanService.runDuePlans();
@@ -223,6 +225,7 @@ public class EodBatchServiceImpl implements EodBatchService {
         List<EodBatchLogDO> steps = new ArrayList<>();
         steps.add(runStep(STEP_NAV_SYNC, targetDate, unpaidTimeoutHours, trig, op));
         steps.add(runStep(STEP_AUTO_CANCEL_UNPAID, targetDate, unpaidTimeoutHours, trig, op));
+        steps.add(runStep(STEP_RAISE_SETTLE, targetDate, unpaidTimeoutHours, trig, op));
         steps.add(runStep(STEP_AUTO_CONFIRM, targetDate, unpaidTimeoutHours, trig, op));
         steps.add(runStep(STEP_HOLDING_SNAPSHOT, targetDate, unpaidTimeoutHours, trig, op));
         steps.add(runStep(STEP_FEE_ACCRUAL, targetDate, unpaidTimeoutHours, trig, op));
@@ -237,7 +240,7 @@ public class EodBatchServiceImpl implements EodBatchService {
         long costMs = System.currentTimeMillis() - startMs;
         EodBatchLogDO overall = insertLog(targetDate, STEP_FULL_EOD, trig, overallStatus,
                 totalOk + totalFail, totalOk, totalFail,
-                "日终全链路 6 步执行完毕，状态=" + overallStatus, costMs, op);
+                "日终全链路 7 步执行完毕，状态=" + overallStatus, costMs, op);
 
         Map<String, Object> res = new HashMap<>();
         res.put("overall", overall);
@@ -272,8 +275,7 @@ public class EodBatchServiceImpl implements EodBatchService {
         logDO.setOperator(op);
         logDO.setCreator(op);
         logDO.setUpdater(op);
-        batchLogMapper.insert(logDO);
-        return logDO;
+        return eodBatchManager.insertLogAtomically(logDO);
     }
 
     private static int toInt(Object val) {

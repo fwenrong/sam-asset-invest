@@ -66,6 +66,87 @@ export function establishIpo(productId: string, establishDate?: string) {
   }>
 }
 
+export interface RaiseSummaryResp {
+  productId: string
+  productCode: string
+  productName: string
+  status: number
+  raiseStartDate?: string
+  raiseEndDate?: string
+  paidOrderCount: number
+  paidAmountFen: string
+  paidHolderCount: number
+  submitOrderCount: number
+  minEstablishAmount?: string
+  minEstablishHolders?: number
+  eligible: boolean
+  shortfallReason?: string
+}
+
+export function getRaiseSummary(productId: string) {
+  return request.get('/ta/ipo/raise-summary', { params: { productId } }) as Promise<RaiseSummaryResp>
+}
+
+export function failIpo(productId: string, reason?: string, refundDate?: string) {
+  return request.post('/ta/ipo/fail', null, { params: { productId, reason, refundDate } }) as Promise<{
+    productId: string
+    refundDate: string
+    newStatus: number
+    cancelledSubmitCount: number
+    refundedPaidCount: number
+    failedCount: number
+    totalRefundFen: string
+    totalInterestFen: string
+  }>
+}
+
+export interface LiquidationPreviewResp {
+  productId: string
+  productCode: string
+  productName: string
+  status: number
+  liquidateNav: string
+  holderCount: number
+  totalShares: string
+  estimatedPayoutFen: string
+  blockingOrderCount: number
+  blockingOrderNos?: string[]
+  items?: Array<{
+    customerId: string
+    customerName: string
+    shares: string
+    frozenShares: string
+    estimatedPayoutFen: string
+  }>
+}
+
+export function initiateLiquidation(productId: string, liquidateDate?: string, reason?: string) {
+  return request.post('/ta/liquidation/initiate', null, {
+    params: { productId, liquidateDate, reason },
+  }) as Promise<{
+    productId: string
+    newStatus: number
+    cancelledSubmitCount: number
+    failedCancelCount: number
+    blockingOrderCount: number
+  }>
+}
+
+export function previewLiquidation(productId: string, liquidateNav?: string | number) {
+  return request.get('/ta/liquidation/preview', {
+    params: { productId, liquidateNav: liquidateNav || undefined },
+  }) as Promise<LiquidationPreviewResp>
+}
+
+export function submitLiquidationApproval(data: {
+  productId: string
+  liquidateDate?: string
+  liquidateNav?: string
+  reason: string
+}) {
+  return request.post('/ta/liquidation/submit', data)
+}
+
 export interface HugeRedeemCheckResp {
   productId: string
   tradeDate: string

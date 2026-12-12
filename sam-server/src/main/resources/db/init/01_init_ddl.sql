@@ -2,7 +2,7 @@
 -- SAM（Smart Asset Manage / 汇盈通）金融机构基金运营系统 —— 上线初始化 DDL 脚本
 --
 -- 说明：
---   1. 由基础表结构及 V1 ~ V7 全部演化整理而成，已包含最终表结构、字段调整与全部索引（共 42 张表）。
+--   1. 由基础表结构及 V1 ~ V5 全部演化整理合并而成，已包含最终表结构、字段调整与全部索引（共 53 张表）。
 --   2. 金额字段统一使用 BIGINT 存储（单位：分），份额/净值使用 DECIMAL(26,8)，费率使用 DECIMAL(6,4)。
 --   3. 本文件仅包含表结构定义（DDL）；初始化数据见同目录 02_init_dml.sql。
 --   4. 未硬编码 USE 库名，便于按环境指定目标库执行；如需建库可参考下方示例：
@@ -317,7 +317,8 @@ CREATE TABLE `customer_fund_txn` (
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_fund_txn_no` (`txn_no`),
     KEY `idx_account_id` (`account_id`, `id`),
-    KEY `idx_customer_id` (`customer_id`, `id`)
+    KEY `idx_customer_id` (`customer_id`, `id`),
+    KEY `idx_fund_txn_bill_type` (`bill_no`, `biz_type`, `deleted`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '客户资金账户变动流水';
 
 -- ============================================================================
@@ -355,6 +356,11 @@ CREATE TABLE `product` (
     `raise_end_date`            DATE          NULL COMMENT '募集期结束日（此后申购转为普通申购）',
     `closed_end_date`           DATE          NULL COMMENT '封闭期截止日（该日前禁止申购与赎回）',
     `raise_interest_rate`       DECIMAL(6,4)  NOT NULL DEFAULT 0.0000 COMMENT '募集期认购资金利息年化利率（成立日折算份额）',
+    `min_establish_amount`      BIGINT        NULL COMMENT '最低成立募集规模（分，NULL 不限）',
+    `min_establish_holders`     INT           NULL COMMENT '最低有效认购户数（NULL 不限）',
+    `raise_fail_reason`         VARCHAR(300)  NULL COMMENT '募集失败原因',
+    `liquidate_date`            DATE          NULL COMMENT '产品清盘基准日',
+    `liquidate_reason`          VARCHAR(300)  NULL COMMENT '产品清盘原因',
     `huge_redeem_enabled`       TINYINT       NOT NULL DEFAULT 0 COMMENT '巨额赎回检查开关：0-关闭 1-启用',
     `huge_redeem_threshold`     DECIMAL(6,4)  NOT NULL DEFAULT 0.1000 COMMENT '巨额赎回阈值：单日净赎回/上一日总份额（默认 10%）',
     `huge_redeem_policy`        VARCHAR(10)   NOT NULL DEFAULT 'DEFER' COMMENT '巨额赎回策略：DEFER-超额整单顺延 PRORATA-按比例确认 CANCEL-超额整单撤销',
@@ -364,7 +370,7 @@ CREATE TABLE `product` (
     `quick_redeem_advance_balance` BIGINT     NOT NULL DEFAULT 0 COMMENT 'T+0 垫资池当前余额（分，下单即垫付扣减、产品专户出金后回补）',
     `profit_10k`                DECIMAL(20,8) NULL COMMENT '最新万份收益（元/万份，货币型）',
     `annualized_7d`             DECIMAL(8,4)  NULL COMMENT '最新七日年化收益率（%，货币型）',
-    `status`                    TINYINT       NOT NULL DEFAULT 0 COMMENT '状态：0-正常 1-暂停申购 2-清算中 3-募集中 4-封闭期',
+    `status`                    TINYINT       NOT NULL DEFAULT 0 COMMENT '状态：0-正常 1-暂停申购 2-清算中 3-募集中 4-封闭期 5-募集失败 6-已清盘',
     `remark`                    VARCHAR(200)  NULL COMMENT '备注',
     `raise_bank_name`           VARCHAR(50)   NULL COMMENT '募集账户开户行（缴款入金）',
     `raise_bank_account_no`     VARCHAR(40)   NULL COMMENT '募集账户账号',
@@ -394,6 +400,7 @@ CREATE TABLE `product_nav` (
     `nav_acc`     DECIMAL(26,8) NOT NULL COMMENT '累计净值',
     `profit_10k`  DECIMAL(20,8) NULL COMMENT '万份收益（元/万份）',
     `annualized_7d` DECIMAL(8,4) NULL COMMENT '七日年化收益率（%）',
+    `source_code` VARCHAR(32)   NULL COMMENT '净值来源，NULL 为存量待核验',
     `version`     INT           NOT NULL DEFAULT 1 COMMENT '净值版本号',
     `corrected_flag` TINYINT    NOT NULL DEFAULT 0 COMMENT '是否经历过正式净值更正：0-否 1-是',
     `correction_reason` VARCHAR(500) NULL COMMENT '最近一次净值更正原因',
@@ -594,10 +601,11 @@ CREATE TABLE `settlement_bill` (
     `id`                   BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
     `bill_no`              VARCHAR(30)  NOT NULL COMMENT '单据号（JK-缴款 / FK-返款）',
     `biz_type`             TINYINT      NOT NULL COMMENT '类型：0-缴款单 1-返款单',
-    `source_type`          TINYINT      NOT NULL DEFAULT 0 COMMENT '来源：0-交易订单 1-分红发放',
+    `source_type`          TINYINT      NOT NULL DEFAULT 0 COMMENT '来源：0-交易订单 1-分红发放 2-募集失败退款 3-产品清盘返款',
     `order_id`             BIGINT       NULL COMMENT '关联订单 ID',
     `order_no`             VARCHAR(30)  NULL COMMENT '关联订单号',
     `dividend_detail_id`   BIGINT       NULL COMMENT '关联分红明细 ID（source_type=1）',
+    `source_ref_no`        VARCHAR(36)  NULL COMMENT '幂等来源业务流水号（如清盘确认号或退款原单号）',
     `customer_id`          BIGINT       NOT NULL COMMENT '客户 ID',
     `customer_name`        VARCHAR(100) NOT NULL COMMENT '客户名称',
     `amount`               BIGINT       NOT NULL COMMENT '金额（分）',
@@ -625,6 +633,7 @@ CREATE TABLE `settlement_bill` (
     UNIQUE KEY `uk_bill_no` (`bill_no`),
     UNIQUE KEY `uk_order_biz` (`order_id`, `biz_type`),
     UNIQUE KEY `uk_div_detail` (`dividend_detail_id`),
+    UNIQUE KEY `uk_source_ref` (`source_type`, `source_ref_no`),
     KEY `idx_order` (`order_id`),
     KEY `idx_status_type` (`biz_type`, `status`),
     KEY `idx_deleted_biz_status_amt` (`deleted`, `biz_type`, `status`, `amount`),
@@ -718,13 +727,14 @@ CREATE TABLE `ta_confirm` (
     `confirm_no`     VARCHAR(30)   NOT NULL COMMENT '确认编号（TA+日期+流水）',
     `order_id`       BIGINT        NULL COMMENT '关联订单 ID（再投确认关联分红明细单据）',
     `order_no`       VARCHAR(30)   NULL COMMENT '关联订单号',
-    `biz_type`       TINYINT       NOT NULL COMMENT '业务类型：0-申购确认 1-赎回确认 2-红利再投确认',
+    `biz_type`       TINYINT       NOT NULL COMMENT '业务类型：0-申购确认 1-赎回确认 2-红利再投确认 4-转出 5-转入 6-货币收益 7-快赎 8-红冲 9-基金清盘',
     `customer_id`    BIGINT        NOT NULL COMMENT '客户 ID',
     `customer_name`  VARCHAR(100)  NOT NULL COMMENT '客户名称',
     `product_id`     BIGINT        NOT NULL COMMENT '产品 ID',
     `product_code`   VARCHAR(10)   NOT NULL COMMENT '产品代码',
     `product_name`   VARCHAR(100)  NOT NULL COMMENT '产品名称',
     `apply_date`     DATE          NULL COMMENT '申请归属日（用于匹配当日净值）',
+    `product_nav_id` BIGINT        NULL COMMENT '所用正式净值记录',
     `confirm_date`   DATE          NOT NULL COMMENT '确认日（T+N）',
     `nav`            DECIMAL(26,8) NOT NULL COMMENT '确认净值',
     `confirm_shares` DECIMAL(26,8) NOT NULL COMMENT '确认份额（赎回为减少份额）',
@@ -755,7 +765,7 @@ CREATE TABLE `share_ledger_entry` (
     `customer_id`   BIGINT        NOT NULL COMMENT '客户 ID',
     `product_id`    BIGINT        NOT NULL COMMENT '产品 ID',
     `product_code`  VARCHAR(10)   NOT NULL COMMENT '产品代码',
-    `biz_type`      TINYINT       NOT NULL COMMENT '业务类型：0-申购 1-赎回 2-分红再投 3-初始登记',
+    `biz_type`      TINYINT       NOT NULL COMMENT '业务类型：0-申购 1-赎回 2-分红再投 3-初始登记 4-转出 5-转入 6-货币收益 7-快赎 8-红冲 9-基金清盘',
     `confirm_no`    VARCHAR(30)   NULL COMMENT '关联确认编号',
     `biz_date`      DATE          NOT NULL COMMENT '业务发生日',
     `change_shares` DECIMAL(26,8) NOT NULL COMMENT '份额变动（正-增加 负-减少）',
@@ -994,6 +1004,8 @@ CREATE TABLE `bank_statement_reconcile` (
     `resolve_remark`       VARCHAR(300) NULL COMMENT '人工平账/核销备注',
     `resolve_operator`     VARCHAR(64)  NULL COMMENT '核销操作人',
     `resolve_time`         DATETIME     NULL COMMENT '核销时间',
+    `replay_key`             CHAR(64)     NULL COMMENT '对账来源幂等摘要',
+    `matched_replay_bill_id` BIGINT GENERATED ALWAYS AS (CASE WHEN `replay_key` IS NOT NULL AND `match_status` = 'MATCHED' THEN `bill_id` END) VIRTUAL,
     `creator`              VARCHAR(64)  NOT NULL DEFAULT '',
     `updater`              VARCHAR(64)  NOT NULL DEFAULT '',
     `create_time`          DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -1002,7 +1014,9 @@ CREATE TABLE `bank_statement_reconcile` (
     PRIMARY KEY (`id`),
     KEY `idx_reconcile_date_status` (`statement_date`, `match_status`),
     KEY `idx_reconcile_batch` (`batch_no`),
-    KEY `idx_reconcile_bill` (`bill_id`)
+    KEY `idx_reconcile_bill` (`bill_id`),
+    UNIQUE KEY `uk_reconcile_replay` (`replay_key`),
+    UNIQUE KEY `uk_reconcile_matched_bill` (`matched_replay_bill_id`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '三方银行对账单导入与自动勾兑明细';
 
 -- ============================================================================
@@ -1205,3 +1219,173 @@ CREATE TABLE `holding_daily_snapshot` (
     KEY `idx_snap_date_org` (`snapshot_date`, `org_code`),
     KEY `idx_snap_cust_date` (`customer_id`, `snapshot_date`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '每日日终持仓快照表';
+
+CREATE TABLE `sys_realtime_event` (
+    `id`           BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键（兼游标 ID）',
+    `event_no`     VARCHAR(32)  NOT NULL COMMENT '事件流水号（EV+yyMMdd+8位流水）',
+    `topic`        VARCHAR(24)  NOT NULL COMMENT '主题：TRADE/SETTLE/TA/APPROVAL/RISK/ALERT',
+    `event_type`   VARCHAR(48)  NOT NULL COMMENT '事件子类型',
+    `severity`     VARCHAR(16)  NOT NULL DEFAULT 'INFO' COMMENT '级别：INFO/WARN/CRITICAL',
+    `biz_no`       VARCHAR(64)  NULL COMMENT '关联业务单号',
+    `org_code`     VARCHAR(32)  NOT NULL DEFAULT 'HQ' COMMENT '归属机构编码',
+    `title`        VARCHAR(200) NOT NULL COMMENT '事件标题',
+    `detail`       VARCHAR(600) NULL COMMENT '事件摘要',
+    `target_path`  VARCHAR(120) NULL COMMENT '前端跳转路径',
+    `payload_json` TEXT         NULL COMMENT '附加结构化载荷',
+    `create_time`  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_rt_event_no` (`event_no`),
+    KEY `idx_rt_topic_id` (`topic`, `id`),
+    KEY `idx_rt_org_id` (`org_code`, `id`),
+    KEY `idx_rt_time` (`create_time`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '实时事件推送与游标补拉流水表';
+
+CREATE TABLE `risk_rule_version` (
+    `id`                     BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `rule_code`              VARCHAR(32)  NOT NULL COMMENT '规则组编码',
+    `rule_name`              VARCHAR(128) NOT NULL COMMENT '规则名称',
+    `version_no`             INT          NOT NULL COMMENT '版本号（同规则组递增）',
+    `status`                 VARCHAR(16)  NOT NULL DEFAULT 'DRAFT' COMMENT '状态：DRAFT/ACTIVE/RETIRED',
+    `single_order_limit_fen` BIGINT       NULL COMMENT '全局单笔申购金额上限（分，空不限制）',
+    `daily_cust_limit_fen`   BIGINT       NULL COMMENT '全局单客户单日累计申购上限（分，空不限制）',
+    `default_cooling_hours`  INT          NOT NULL DEFAULT 24 COMMENT '适当性越级默认冷静期（小时）',
+    `forbid_cross_risk`      TINYINT      NOT NULL DEFAULT 0 COMMENT '全局禁止跨风险等级申购：0-按产品配置 1-全局禁止',
+    `blacklist_block_mode`   VARCHAR(24)  NOT NULL DEFAULT 'PURCHASE_ONLY' COMMENT '黑名单拦截模式：PURCHASE_ONLY/ALL',
+    `large_redeem_alert_fen` BIGINT       NOT NULL DEFAULT 50000000 COMMENT '大额赎回盘中告警阈值（分）',
+    `effective_from`         DATETIME     NULL COMMENT '生效时间',
+    `published_by`           VARCHAR(64)  NULL COMMENT '发布人',
+    `published_time`         DATETIME     NULL COMMENT '发布时间',
+    `remark`                 VARCHAR(300) NULL COMMENT '版本说明',
+    `org_code`               VARCHAR(32)  NOT NULL DEFAULT 'HQ',
+    `create_time`            DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `update_time`            DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    `creator`                VARCHAR(64)  NOT NULL DEFAULT '',
+    `updater`                VARCHAR(64)  NOT NULL DEFAULT '',
+    `deleted`                TINYINT      NOT NULL DEFAULT 0,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_risk_rule_ver` (`rule_code`, `version_no`),
+    KEY `idx_risk_rule_status` (`rule_code`, `status`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '可运营风控规则版本表';
+
+CREATE TABLE `risk_blacklist` (
+    `id`             BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `blacklist_no`   VARCHAR(32)  NOT NULL COMMENT '黑名单编号（BL+yyMMdd+6位流水）',
+    `target_type`    VARCHAR(24)  NOT NULL COMMENT '拦截维度：CUSTOMER_ID/CERT_NO/BANK_ACCOUNT/MOBILE',
+    `target_value`   VARCHAR(128) NOT NULL COMMENT '命中目标值',
+    `target_name`    VARCHAR(128) NULL COMMENT '主体名称说明',
+    `risk_level`     VARCHAR(16)  NOT NULL DEFAULT 'HIGH' COMMENT '风险等级：HIGH/CRITICAL',
+    `source`         VARCHAR(32)  NOT NULL DEFAULT 'MANUAL' COMMENT '来源：MANUAL/AML/SANCTION/FRAUD',
+    `reason`         VARCHAR(400) NOT NULL COMMENT '列入原因',
+    `status`         TINYINT      NOT NULL DEFAULT 1 COMMENT '状态：1-生效拦截 0-已解除',
+    `expire_time`    DATETIME     NULL COMMENT '自动失效时间（空表示永久）',
+    `org_code`       VARCHAR(32)  NOT NULL DEFAULT 'HQ',
+    `released_by`    VARCHAR(64)  NULL COMMENT '解除人',
+    `released_time`  DATETIME     NULL COMMENT '解除时间',
+    `release_remark` VARCHAR(300) NULL COMMENT '解除备注',
+    `create_time`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `update_time`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    `creator`        VARCHAR(64)  NOT NULL DEFAULT '',
+    `updater`        VARCHAR(64)  NOT NULL DEFAULT '',
+    `deleted`        TINYINT      NOT NULL DEFAULT 0,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_blacklist_no` (`blacklist_no`),
+    KEY `idx_bl_lookup` (`target_type`, `target_value`, `status`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '交易风控与反洗钱黑名单表';
+
+CREATE TABLE `trade_risk_evidence` (
+    `id`              BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `evidence_no`     VARCHAR(32)  NOT NULL COMMENT '证据编号（ER+yyMMdd+8位流水）',
+    `order_id`        BIGINT       NULL COMMENT '关联订单 ID（拦截未落单时为空）',
+    `order_no`        VARCHAR(32)  NULL COMMENT '关联订单号',
+    `biz_type`        TINYINT      NOT NULL COMMENT '业务类型：0-申购 1-赎回 2-转换 3-定投',
+    `customer_id`     BIGINT       NOT NULL COMMENT '客户 ID',
+    `customer_name`   VARCHAR(100) NULL COMMENT '客户名称',
+    `product_id`      BIGINT       NOT NULL COMMENT '产品 ID',
+    `product_code`    VARCHAR(32)  NULL COMMENT '产品代码',
+    `rule_version_id` BIGINT       NULL COMMENT '生效风控规则版本 ID',
+    `rule_version_no` INT          NULL COMMENT '生效风控规则版本号',
+    `decision`        VARCHAR(16)  NOT NULL COMMENT '裁决：PASS/WARN/BLOCK',
+    `blacklist_hit`   TINYINT      NOT NULL DEFAULT 0 COMMENT '是否命中黑名单：0-否 1-是',
+    `hit_reason`      VARCHAR(400) NULL COMMENT '命中或拦截说明',
+    `evidence_json`   LONGTEXT     NOT NULL COMMENT '完整风控证据快照 JSON',
+    `evidence_sha256` VARCHAR(64)  NOT NULL COMMENT '证据 JSON SHA-256 摘要',
+    `trace_id`        VARCHAR(64)  NULL COMMENT '链路 TraceId',
+    `org_code`        VARCHAR(32)  NOT NULL DEFAULT 'HQ',
+    `create_time`     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `creator`         VARCHAR(64)  NOT NULL DEFAULT '',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_risk_ev_no` (`evidence_no`),
+    KEY `idx_risk_ev_order` (`order_id`),
+    KEY `idx_risk_ev_cust` (`customer_id`, `create_time`),
+    KEY `idx_risk_ev_decision` (`decision`, `create_time`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '交易风控决策不可篡改证据留存表';
+
+CREATE TABLE `alert_rule` (
+    `id`               BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `rule_code`        VARCHAR(40)  NOT NULL COMMENT '告警规则编码',
+    `rule_name`        VARCHAR(128) NOT NULL COMMENT '告警规则名称',
+    `category`         VARCHAR(32)  NOT NULL COMMENT '分类：GATEWAY_STUCK/GATEWAY_FAIL/RECONCILE_DIFF/NAV_MISSING/APPROVAL_BACKLOG/RISK_BLOCK',
+    `severity`         VARCHAR(16)  NOT NULL DEFAULT 'WARN' COMMENT '级别：WARN/CRITICAL',
+    `threshold_val`    BIGINT       NOT NULL DEFAULT 1 COMMENT '触发阈值',
+    `cooldown_minutes` INT          NOT NULL DEFAULT 15 COMMENT '静默冷却分钟数',
+    `webhook_url`      VARCHAR(300) NULL COMMENT 'Webhook 推送地址（可选）',
+    `notify_station`   TINYINT      NOT NULL DEFAULT 1 COMMENT '是否站内通知并推送 SSE',
+    `enabled`          TINYINT      NOT NULL DEFAULT 1 COMMENT '状态：1-启用 0-停用',
+    `remark`           VARCHAR(300) NULL,
+    `create_time`      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `update_time`      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    `creator`          VARCHAR(64)  NOT NULL DEFAULT 'system',
+    `updater`          VARCHAR(64)  NOT NULL DEFAULT 'system',
+    `deleted`          TINYINT      NOT NULL DEFAULT 0,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_alert_rule_code` (`rule_code`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '盘中异常与风控告警规则表';
+
+CREATE TABLE `alert_record` (
+    `id`               BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `alert_no`         VARCHAR(32)  NOT NULL COMMENT '告警编号（AL+yyMMdd+8位流水）',
+    `rule_code`        VARCHAR(40)  NOT NULL COMMENT '规则编码',
+    `category`         VARCHAR(32)  NOT NULL COMMENT '告警分类',
+    `severity`         VARCHAR(16)  NOT NULL DEFAULT 'WARN' COMMENT 'WARN/CRITICAL',
+    `biz_key`          VARCHAR(128) NOT NULL COMMENT '去重业务键',
+    `org_code`         VARCHAR(32)  NOT NULL DEFAULT 'HQ',
+    `title`            VARCHAR(200) NOT NULL COMMENT '告警标题',
+    `content`          VARCHAR(600) NOT NULL COMMENT '告警详情',
+    `payload_json`     TEXT         NULL COMMENT '上下文载荷',
+    `status`           VARCHAR(16)  NOT NULL DEFAULT 'OPEN' COMMENT '状态：OPEN/ACKED/RESOLVED',
+    `ack_by`           VARCHAR(64)  NULL,
+    `ack_time`         DATETIME     NULL,
+    `resolve_by`       VARCHAR(64)  NULL,
+    `resolve_time`     DATETIME     NULL,
+    `resolve_remark`   VARCHAR(300) NULL,
+    `notify_status`    VARCHAR(24)  NOT NULL DEFAULT 'STATION_ONLY' COMMENT 'STATION_ONLY/WEBHOOK_OK/WEBHOOK_FAIL',
+    `notify_error`     VARCHAR(300) NULL,
+    `last_notify_time` DATETIME     NULL,
+    `create_time`      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `update_time`      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    `creator`          VARCHAR(64)  NOT NULL DEFAULT 'system',
+    `updater`          VARCHAR(64)  NOT NULL DEFAULT 'system',
+    `deleted`          TINYINT      NOT NULL DEFAULT 0,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_alert_no` (`alert_no`),
+    KEY `idx_alert_dedup` (`rule_code`, `biz_key`, `status`),
+    KEY `idx_alert_status_org` (`status`, `org_code`, `id`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '告警通知与处置记录表';
+
+CREATE TABLE `export_record` (
+    `id`          BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `export_no`   VARCHAR(32)  NOT NULL COMMENT '导出批次号（EX+yyMMdd+8位流水）',
+    `export_type` VARCHAR(32)  NOT NULL COMMENT '类型：RECONCILE_STATEMENT/TRADE_ORDER_LEDGER/TRADE_VOUCHER/HOLDING_STATEMENT/RISK_EVIDENCE',
+    `file_name`   VARCHAR(180) NOT NULL COMMENT '文件名',
+    `format`      VARCHAR(16)  NOT NULL DEFAULT 'CSV' COMMENT '格式：CSV/HTML',
+    `params_json` TEXT         NULL COMMENT '导出查询参数快照 JSON',
+    `row_count`   INT          NOT NULL DEFAULT 0 COMMENT '记录行数',
+    `file_sha256` VARCHAR(64)  NOT NULL COMMENT '导出文件 SHA-256 校验摘要',
+    `org_code`    VARCHAR(32)  NOT NULL DEFAULT 'HQ',
+    `operator`    VARCHAR(64)  NOT NULL COMMENT '操作人',
+    `create_time` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_export_no` (`export_no`),
+    KEY `idx_export_type_time` (`export_type`, `create_time`),
+    KEY `idx_export_org` (`org_code`, `create_time`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '对账单与交易凭证导出审计台账表';

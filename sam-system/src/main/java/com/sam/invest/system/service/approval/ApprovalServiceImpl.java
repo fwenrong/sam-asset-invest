@@ -1,11 +1,11 @@
 package com.sam.invest.system.service.approval;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.sam.invest.common.exception.ServiceException;
 import com.sam.invest.common.operlog.OperLogWriter;
 import com.sam.invest.common.pojo.PageResult;
+import com.sam.invest.common.realtime.RealtimeEventCmd;
 import com.sam.invest.common.sequence.SerialService;
 import com.sam.invest.system.controller.approval.vo.ApprovalDecisionReqVO;
 import com.sam.invest.system.controller.approval.vo.ApprovalPageReqVO;
@@ -21,16 +21,17 @@ import com.sam.invest.system.enums.ApprovalStatus;
 import com.sam.invest.system.enums.ErrorCodeConstants;
 import com.sam.invest.system.service.ApprovalService;
 import com.sam.invest.system.service.DataScopeService;
+import com.sam.invest.system.service.manager.ApprovalManager;
 import com.sam.invest.system.service.scope.DataScopeInfo;
 import com.sam.invest.system.service.scope.DataScopeServiceImpl;
 import com.sam.invest.system.util.SecurityUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
-import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -49,8 +50,13 @@ public class ApprovalServiceImpl implements ApprovalService {
     private final SysUserMapper userMapper;
     private final SerialService serialService;
     private final DataScopeService dataScopeService;
-    private final ObjectProvider<OperLogWriter> operLogWriterProvider;
     private final Map<String, ApprovalTaskHandler> handlerMap;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
+
+    @Autowired(required = false)
+    private ApprovalManager approvalManager;
 
     public ApprovalServiceImpl(ApprovalPolicyMapper policyMapper,
                                ApprovalRequestMapper requestMapper,
@@ -64,13 +70,12 @@ public class ApprovalServiceImpl implements ApprovalService {
         this.userMapper = userMapper;
         this.serialService = serialService;
         this.dataScopeService = dataScopeService;
-        this.operLogWriterProvider = operLogWriterProvider;
+        this.approvalManager = new ApprovalManager(policyMapper, requestMapper, operLogWriterProvider);
         this.handlerMap = handlers == null ? Map.of() : handlers.stream()
                 .collect(Collectors.toMap(ApprovalTaskHandler::actionType, Function.identity(), (a, b) -> a));
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public ApprovalRequestDO submit(ApprovalSubmitReqVO reqVO) {
         if (!StringUtils.hasText(reqVO.getReason())) {
             throw ErrorCodeConstants.APPROVAL_REASON_REQUIRED.exception();
@@ -112,16 +117,15 @@ public class ApprovalServiceImpl implements ApprovalService {
         entity.setMakerUsername(maker.getUsername());
         entity.setCreator(maker.getUsername());
         entity.setUpdater(maker.getUsername());
-        requestMapper.insert(entity);
 
-        writeAuditSnapshot(maker, "提交复核:" + reqVO.getActionType(),
-                entity.getRequestNo() + " | " + entity.getReason(),
-                entity.getBeforeValue(), null, 0);
-        return requestMapper.selectById(entity.getId());
+        ApprovalRequestDO saved = approvalManager.insertRequestAndAudit(entity, maker, "提交复核:" + reqVO.getActionType());
+        publishApprovalEvent("APPROVAL_PENDING", RealtimeEventCmd.SEV_WARN, saved,
+                "待双人复核：" + saved.getBizTitle(),
+                "经办人 " + maker.getUsername() + " 提交 " + saved.getActionType() + "（" + saved.getReason() + "）");
+        return saved;
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public ApprovalRequestDO approve(ApprovalDecisionReqVO reqVO) {
         ApprovalRequestDO ticket = requireRequest(reqVO.getId());
         enforceTicketScope(ticket);
@@ -134,48 +138,15 @@ public class ApprovalServiceImpl implements ApprovalService {
         if (handler == null) {
             throw ErrorCodeConstants.APPROVAL_HANDLER_NOT_FOUND.exception();
         }
-
-        LocalDateTime now = LocalDateTime.now();
-        int updated = requestMapper.update(null, new LambdaUpdateWrapper<ApprovalRequestDO>()
-                .eq(ApprovalRequestDO::getId, ticket.getId())
-                .eq(ApprovalRequestDO::getStatus, ApprovalStatus.PENDING)
-                .set(ApprovalRequestDO::getStatus, ApprovalStatus.APPROVED)
-                .set(ApprovalRequestDO::getCheckerUserId, checker.getId())
-                .set(ApprovalRequestDO::getCheckerUsername, checker.getUsername())
-                .set(ApprovalRequestDO::getCheckerComment, StringUtils.hasText(reqVO.getComment()) ? reqVO.getComment().trim() : "复核通过")
-                .set(ApprovalRequestDO::getCheckedTime, now)
-                .set(ApprovalRequestDO::getUpdater, checker.getUsername()));
-        if (updated == 0) {
-            throw ErrorCodeConstants.APPROVAL_REQUEST_STATUS_INVALID.exception();
-        }
-
-        ticket.setCheckerUserId(checker.getId());
-        ticket.setCheckerUsername(checker.getUsername());
-        ticket.setCheckerComment(reqVO.getComment());
-        ticket.setCheckedTime(now);
-
-        ApprovalExecutionResult result = ApprovalExecutionContext.runApproved(
-                ticket.getId(), () -> handler.execute(ticket));
-
-        String beforeVal = result != null && StringUtils.hasText(result.getBeforeValueJson())
-                ? result.getBeforeValueJson() : ticket.getBeforeValue();
-        String afterVal = result != null ? result.getAfterValueJson() : null;
-        String summary = result != null ? result.getExecResultSummary() : "已执行";
-
-        requestMapper.update(null, new LambdaUpdateWrapper<ApprovalRequestDO>()
-                .eq(ApprovalRequestDO::getId, ticket.getId())
-                .set(ApprovalRequestDO::getBeforeValue, beforeVal)
-                .set(ApprovalRequestDO::getAfterValue, afterVal)
-                .set(ApprovalRequestDO::getExecResult, truncate(summary, 950)));
-
-        writeAuditSnapshot(checker, "复核通过:" + ticket.getActionType(),
-                ticket.getRequestNo() + " | maker=" + ticket.getMakerUsername() + " | reason=" + ticket.getReason(),
-                beforeVal, afterVal, 0);
-        return requestMapper.selectById(ticket.getId());
+        String comment = StringUtils.hasText(reqVO.getComment()) ? reqVO.getComment().trim() : "复核通过";
+        ApprovalRequestDO updated = approvalManager.approveAndExecuteAtomically(ticket, checker, comment, handler);
+        publishApprovalEvent("APPROVAL_APPROVED", RealtimeEventCmd.SEV_INFO, updated,
+                "复核通过：" + updated.getBizTitle(),
+                "复核人 " + checker.getUsername() + " 已批准 " + updated.getRequestNo());
+        return updated;
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public ApprovalRequestDO reject(ApprovalDecisionReqVO reqVO) {
         ApprovalRequestDO ticket = requireRequest(reqVO.getId());
         enforceTicketScope(ticket);
@@ -185,27 +156,31 @@ public class ApprovalServiceImpl implements ApprovalService {
             throw ErrorCodeConstants.APPROVAL_SELF_REVIEW_FORBIDDEN.exception();
         }
         String comment = StringUtils.hasText(reqVO.getComment()) ? reqVO.getComment().trim() : "复核驳回";
-        LocalDateTime now = LocalDateTime.now();
-        int updated = requestMapper.update(null, new LambdaUpdateWrapper<ApprovalRequestDO>()
-                .eq(ApprovalRequestDO::getId, ticket.getId())
-                .eq(ApprovalRequestDO::getStatus, ApprovalStatus.PENDING)
-                .set(ApprovalRequestDO::getStatus, ApprovalStatus.REJECTED)
-                .set(ApprovalRequestDO::getCheckerUserId, checker.getId())
-                .set(ApprovalRequestDO::getCheckerUsername, checker.getUsername())
-                .set(ApprovalRequestDO::getCheckerComment, comment)
-                .set(ApprovalRequestDO::getCheckedTime, now)
-                .set(ApprovalRequestDO::getUpdater, checker.getUsername()));
-        if (updated == 0) {
-            throw ErrorCodeConstants.APPROVAL_REQUEST_STATUS_INVALID.exception();
+        ApprovalRequestDO updated = approvalManager.rejectRequestAndAudit(ticket, checker, comment);
+        publishApprovalEvent("APPROVAL_REJECTED", RealtimeEventCmd.SEV_WARN, updated,
+                "复核驳回：" + updated.getBizTitle(),
+                "复核人 " + checker.getUsername() + " 驳回 " + updated.getRequestNo() + "：" + comment);
+        return updated;
+    }
+
+    private void publishApprovalEvent(String eventType, String severity, ApprovalRequestDO ticket,
+                                      String title, String detail) {
+        if (eventPublisher == null || ticket == null) {
+            return;
         }
-        writeAuditSnapshot(checker, "复核驳回:" + ticket.getActionType(),
-                ticket.getRequestNo() + " | comment=" + comment,
-                ticket.getBeforeValue(), null, 0);
-        return requestMapper.selectById(ticket.getId());
+        eventPublisher.publishEvent(RealtimeEventCmd.builder()
+                .topic(RealtimeEventCmd.TOPIC_APPROVAL)
+                .eventType(eventType)
+                .severity(severity)
+                .bizNo(ticket.getRequestNo())
+                .orgCode(ticket.getOrgCode())
+                .title(title)
+                .detail(detail)
+                .targetPath("/system/approval")
+                .build());
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public ApprovalRequestDO cancel(ApprovalDecisionReqVO reqVO) {
         ApprovalRequestDO ticket = requireRequest(reqVO.getId());
         SysUserDO maker = requireCurrentUser();
@@ -213,16 +188,7 @@ public class ApprovalServiceImpl implements ApprovalService {
             throw new ServiceException(ErrorCodeConstants.DATA_SCOPE_FORBIDDEN.getCode(), "仅提交人本人可撤销待复核工单");
         }
         String comment = StringUtils.hasText(reqVO.getComment()) ? reqVO.getComment().trim() : "经办人主动撤回";
-        int updated = requestMapper.update(null, new LambdaUpdateWrapper<ApprovalRequestDO>()
-                .eq(ApprovalRequestDO::getId, ticket.getId())
-                .eq(ApprovalRequestDO::getStatus, ApprovalStatus.PENDING)
-                .set(ApprovalRequestDO::getStatus, ApprovalStatus.CANCELLED)
-                .set(ApprovalRequestDO::getCheckerComment, comment)
-                .set(ApprovalRequestDO::getUpdater, maker.getUsername()));
-        if (updated == 0) {
-            throw ErrorCodeConstants.APPROVAL_REQUEST_STATUS_INVALID.exception();
-        }
-        return requestMapper.selectById(ticket.getId());
+        return approvalManager.cancelRequestAtomically(ticket.getId(), maker.getUsername(), comment);
     }
 
     @Override
@@ -255,7 +221,6 @@ public class ApprovalServiceImpl implements ApprovalService {
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public void updatePolicy(ApprovalPolicyUpdateReqVO reqVO) {
         ApprovalPolicyDO policy = policyMapper.selectById(reqVO.getId());
         if (policy == null) {
@@ -268,17 +233,7 @@ public class ApprovalServiceImpl implements ApprovalService {
         String afterJson = String.format(
                 "{\"dualControl\":%d,\"strictDirectBlock\":%d,\"amountThreshold\":%d}",
                 reqVO.getDualControl(), reqVO.getStrictDirectBlock(), reqVO.getAmountThreshold());
-
-        policyMapper.update(null, new LambdaUpdateWrapper<ApprovalPolicyDO>()
-                .eq(ApprovalPolicyDO::getId, reqVO.getId())
-                .set(ApprovalPolicyDO::getDualControl, reqVO.getDualControl())
-                .set(ApprovalPolicyDO::getStrictDirectBlock, reqVO.getStrictDirectBlock())
-                .set(ApprovalPolicyDO::getAmountThreshold, reqVO.getAmountThreshold())
-                .set(reqVO.getRemark() != null, ApprovalPolicyDO::getRemark, reqVO.getRemark())
-                .set(ApprovalPolicyDO::getUpdater, user.getUsername()));
-
-        writeAuditSnapshot(user, "修改复核策略:" + policy.getActionType(),
-                policy.getActionName(), beforeJson, afterJson, 0);
+        approvalManager.updatePolicyAndAudit(policy, reqVO, user, beforeJson, afterJson);
     }
 
     private LambdaQueryWrapper<ApprovalRequestDO> buildScopedQuery(ApprovalPageReqVO reqVO) {
@@ -326,19 +281,5 @@ public class ApprovalServiceImpl implements ApprovalService {
             throw ErrorCodeConstants.USER_NOT_EXISTS.exception();
         }
         return user;
-    }
-
-    private void writeAuditSnapshot(SysUserDO user, String operation, String params,
-                                    String beforeVal, String afterVal, int resultCode) {
-        OperLogWriter writer = operLogWriterProvider.getIfAvailable();
-        if (writer != null) {
-            writer.writeSnapshot(user.getId(), user.getUsername(), "双人复核",
-                    operation, "ApprovalServiceImpl", truncate(params, 1800),
-                    beforeVal, afterVal, resultCode);
-        }
-    }
-
-    private String truncate(String s, int max) {
-        return s != null && s.length() > max ? s.substring(0, max) : s;
     }
 }

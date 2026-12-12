@@ -86,6 +86,8 @@ public class ProductController {
             vo.setClosedEndDate(p.getClosedEndDate());
             vo.setRaiseStartDate(p.getRaiseStartDate());
             vo.setRaiseEndDate(p.getRaiseEndDate());
+            vo.setMinEstablishAmount(p.getMinEstablishAmount());
+            vo.setMinEstablishHolders(p.getMinEstablishHolders());
             vo.setFeePurchase(p.getFeePurchase());
             vo.setFeeRedeem(p.getFeeRedeem());
             vo.setMinPurchaseAmount(p.getMinPurchaseAmount());

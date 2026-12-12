@@ -13,6 +13,7 @@ import com.sam.invest.customer.dal.dataobject.CustomerFundAccountDO;
 import com.sam.invest.customer.dal.mysql.CustomerFundAccountMapper;
 import com.sam.invest.customer.dal.mysql.CustomerMapper;
 import com.sam.invest.customer.enums.ErrorCodeConstants;
+import com.sam.invest.customer.service.manager.CustomerManager;
 import com.sam.invest.system.enums.ApprovalActionType;
 import com.sam.invest.system.service.DataScopeService;
 import com.sam.invest.system.service.approval.ApprovalPolicyChecker;
@@ -20,7 +21,6 @@ import com.sam.invest.system.service.scope.DataScopeInfo;
 import com.sam.invest.system.service.scope.DataScopeServiceImpl;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.time.LocalDate;
@@ -39,6 +39,7 @@ public class CustomerServiceImpl implements CustomerService {
     private final SerialService serialService;
     private final DataScopeService dataScopeService;
     private final ApprovalPolicyChecker approvalPolicyChecker;
+    private final CustomerManager customerManager;
 
     @Override
     public PageResult<CustomerRespVO> getCustomerPage(CustomerPageReqVO pageReqVO) {
@@ -96,7 +97,6 @@ public class CustomerServiceImpl implements CustomerService {
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public Long createCustomer(CustomerSaveReqVO reqVO) {
         if (customerMapper.selectByCertNo(reqVO.getCertType(), reqVO.getCertNo()) != null) {
             throw ErrorCodeConstants.CUSTOMER_CERT_DUPLICATE.exception();
@@ -121,20 +121,20 @@ public class CustomerServiceImpl implements CustomerService {
         if (customer.getProfessionalInvestor() == null) {
             customer.setProfessionalInvestor(0);
         }
-        customerMapper.insert(customer);
-        saveBankAccount(reqVO, customer.getId());
-        return customer.getId();
+        CustomerFundAccountDO initAccount = buildBankAccountEntity(reqVO, null);
+        return customerManager.createCustomerAtomically(customer, initAccount);
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public void updateCustomer(CustomerSaveReqVO reqVO) {
         CustomerDO customer = getValidCustomer(reqVO.getId());
         CustomerDO sameCert = customerMapper.selectByCertNo(reqVO.getCertType(), reqVO.getCertNo());
         if (sameCert != null && !Objects.equals(sameCert.getId(), customer.getId())) {
             throw ErrorCodeConstants.CUSTOMER_CERT_DUPLICATE.exception();
         }
-        if (reqVO.getBankAccount() != null && StringUtils.hasText(reqVO.getBankAccount().getBankAccountNo())) {
+        boolean hasNewBankAccount = reqVO.getBankAccount() != null
+                && StringUtils.hasText(reqVO.getBankAccount().getBankAccountNo());
+        if (hasNewBankAccount) {
             approvalPolicyChecker.checkDirectAllowed(ApprovalActionType.BANK_ACCOUNT_CHANGE, 0L,
                     "变更或新增客户银行账户需经双人复核后生效");
         }
@@ -145,14 +145,11 @@ public class CustomerServiceImpl implements CustomerService {
             customer.setOwnerUserId(reqVO.getOwnerUserId());
         }
         copyFromReq(reqVO, customer);
-        customerMapper.updateById(customer);
-        if (reqVO.getBankAccount() != null && StringUtils.hasText(reqVO.getBankAccount().getBankAccountNo())) {
-            saveBankAccount(reqVO, customer.getId());
-        }
+        CustomerFundAccountDO newBankAccount = hasNewBankAccount ? buildBankAccountEntity(reqVO, customer.getId()) : null;
+        customerManager.updateCustomerAtomically(customer, newBankAccount);
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public void updateCustomerBankAccount(Long customerId, Long fundAccountId,
                                           String bankName, String bankNo,
                                           String bankAccountNo, String bankAccountName) {
@@ -170,44 +167,28 @@ public class CustomerServiceImpl implements CustomerService {
             account.setBalance(0L);
             account.setFrozenBalance(0L);
             account.setStatus(0);
-            fundAccountMapper.insert(account);
+            customerManager.upsertCustomerBankAccountAtomically(account, null, null, null, null, null, getUsernameOrSystem());
             return;
         }
         CustomerFundAccountDO acc = fundAccountMapper.selectById(fundAccountId);
         if (acc == null || !Objects.equals(acc.getCustomerId(), customerId)) {
             throw ErrorCodeConstants.FUND_ACCOUNT_BALANCE_INSUFFICIENT.exception("资金账户不存在或归属不匹配");
         }
-        fundAccountMapper.update(null, new LambdaUpdateWrapper<CustomerFundAccountDO>()
-                .eq(CustomerFundAccountDO::getId, fundAccountId)
-                .set(StringUtils.hasText(bankName), CustomerFundAccountDO::getBankName, bankName)
-                .set(StringUtils.hasText(bankNo), CustomerFundAccountDO::getBankNo, bankNo)
-                .set(StringUtils.hasText(bankAccountNo), CustomerFundAccountDO::getBankAccountNo, bankAccountNo)
-                .set(StringUtils.hasText(bankAccountName), CustomerFundAccountDO::getBankAccountName, bankAccountName)
-                // 卡号/户名变更后重置四要素认证状态，需重新实名核验
-                .set(CustomerFundAccountDO::getVerifyStatus, 0)
-                .set(CustomerFundAccountDO::getUpdater, getUsernameOrSystem()));
+        customerManager.upsertCustomerBankAccountAtomically(null, fundAccountId, bankName, bankNo,
+                bankAccountNo, bankAccountName, getUsernameOrSystem());
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public void updateStatus(Long id, Integer status) {
         getValidCustomer(id);
-        String operator = getUsernameOrSystem();
-        customerMapper.update(null, new LambdaUpdateWrapper<CustomerDO>()
-                .eq(CustomerDO::getId, id)
-                .set(CustomerDO::getStatus, status)
-                .set(CustomerDO::getUpdater, operator));
-        // 冻结客户时同步级联冻结其资金账户，解冻不做级联（由清算岗逐户确认）
-        if (status == 1) {
-            fundAccountMapper.update(null, new LambdaUpdateWrapper<CustomerFundAccountDO>()
-                    .eq(CustomerFundAccountDO::getCustomerId, id)
-                    .set(CustomerFundAccountDO::getStatus, 1)
-                    .set(CustomerFundAccountDO::getUpdater, operator));
-        }
+        customerManager.updateStatusAtomically(id, status, getUsernameOrSystem());
     }
 
-    private void saveBankAccount(CustomerSaveReqVO reqVO, Long customerId) {
+    private CustomerFundAccountDO buildBankAccountEntity(CustomerSaveReqVO reqVO, Long customerId) {
         CustomerSaveReqVO.BankAccount bank = reqVO.getBankAccount();
+        if (bank == null) {
+            return null;
+        }
         CustomerFundAccountDO account = new CustomerFundAccountDO();
         account.setCustomerId(customerId);
         account.setBankName(bank.getBankName());
@@ -218,7 +199,7 @@ public class CustomerServiceImpl implements CustomerService {
         account.setBalance(0L);
         account.setFrozenBalance(0L);
         account.setStatus(0);
-        fundAccountMapper.insert(account);
+        return account;
     }
 
     private void copyFromReq(CustomerSaveReqVO reqVO, CustomerDO customer) {

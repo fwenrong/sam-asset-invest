@@ -171,6 +171,14 @@ sam:
   approval:
     # 是否默认严禁未走双人复核的高风险直连操作（local 默认按策略表开关与金额阈值控制，prod 默认开启）
     strict-direct-block: false
+  alert:
+    # 告警 Webhook 签名密钥（仅通过环境变量注入，勿将真实密钥入库）
+    webhook-secret: ${SAM_ALERT_WEBHOOK_SECRET:}
+    scan-delay-ms: ${SAM_ALERT_SCAN_DELAY_MS:60000}
+    timeout-seconds: 8
+  monitor:
+    gateway-stuck-minutes: ${SAM_MONITOR_GATEWAY_STUCK_MIN:5}
+    unpaid-order-warn-minutes: ${SAM_MONITOR_UNPAID_WARN_MIN:30}
 
 management:
   endpoints:

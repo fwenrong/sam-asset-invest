@@ -44,6 +44,12 @@ public class EodBatchJob {
                 eodBatchService.runStep(EodBatchService.STEP_AUTO_CANCEL_UNPAID, LocalDate.now(), 24, "CRON", "eod-job"));
     }
 
+    @Scheduled(cron = "${sam.eod.raise-settle-cron:0 45 17 * * ?}")
+    public void scheduledRaiseSettle() {
+        lockService.tryRunWithLock("sam:lock:job:eod-raise-settle", 120_000L, () ->
+                eodBatchService.runStep(EodBatchService.STEP_RAISE_SETTLE, LocalDate.now(), null, "CRON", "eod-job"));
+    }
+
     @Scheduled(cron = "${sam.eod.auto-confirm-cron:0 0 18 * * ?}")
     public void scheduledAutoConfirm() {
         LocalDate today = LocalDate.now();

@@ -101,6 +101,21 @@ public class ProductDO extends BaseDO {
     /** 募集期认购资金利息年化利率（成立日折算份额） */
     private BigDecimal raiseInterestRate;
 
+    /** 最低成立募集规模（分，NULL 不限） */
+    private Long minEstablishAmount;
+
+    /** 最低有效认购户数（NULL 不限） */
+    private Integer minEstablishHolders;
+
+    /** 募集失败原因 */
+    private String raiseFailReason;
+
+    /** 清盘基准日 */
+    private LocalDate liquidateDate;
+
+    /** 清盘原因 */
+    private String liquidateReason;
+
     /** 巨额赎回检查开关：0-关闭 1-启用 */
     private Integer hugeRedeemEnabled;
 
@@ -130,7 +145,7 @@ public class ProductDO extends BaseDO {
     @TableField("annualized_7d")
     private BigDecimal annualized7d;
 
-    /** 状态：0-正常 1-暂停申购 2-清算中 3-募集中 */
+    /** 状态：0-正常 1-暂停申购 2-清算中 3-募集中 4-封闭期 5-募集失败 6-已清盘 */
     private Integer status;
 
     private String remark;
@@ -164,6 +179,13 @@ public class ProductDO extends BaseDO {
 
     /** 货币型产品类型值 */
     public static final int TYPE_MONEY = 3;
+    public static final int STATUS_NORMAL = 0;
+    public static final int STATUS_PAUSED = 1;
+    public static final int STATUS_LIQUIDATING = 2;
+    public static final int STATUS_RAISING = 3;
+    public static final int STATUS_CLOSED = 4;
+    public static final int STATUS_RAISE_FAILED = 5;
+    public static final int STATUS_LIQUIDATED = 6;
     /** 巨额赎回策略：超额整单顺延 */
     public static final String HUGE_POLICY_DEFER = "DEFER";
     /** 巨额赎回策略：按比例确认 */
@@ -190,6 +212,13 @@ public class ProductDO extends BaseDO {
     /** 产品在指定日期是否已成立（成立日统一按面值折算认购份额） */
     public boolean isEstablished(LocalDate date) {
         return estDate != null && !estDate.isAfter(date);
+    }
+
+    /** 是否处于清算中或不可再交易的终态（清算中 / 募集失败 / 已清盘） */
+    public boolean isLiquidatingOrFinal() {
+        return Integer.valueOf(STATUS_LIQUIDATING).equals(status)
+                || Integer.valueOf(STATUS_RAISE_FAILED).equals(status)
+                || Integer.valueOf(STATUS_LIQUIDATED).equals(status);
     }
 
     /** 巨额赎回阈值（缺省 10%） */

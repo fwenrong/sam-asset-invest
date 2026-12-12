@@ -30,6 +30,13 @@ public interface SettlementBillMapper extends BaseMapper<SettlementBillDO> {
                 .last("LIMIT 1"));
     }
 
+    default SettlementBillDO selectBySourceRef(Integer sourceType, String sourceRefNo) {
+        return selectOne(new LambdaQueryWrapper<SettlementBillDO>()
+                .eq(SettlementBillDO::getSourceType, sourceType)
+                .eq(SettlementBillDO::getSourceRefNo, sourceRefNo)
+                .last("LIMIT 1"));
+    }
+
     default List<SettlementBillDO> selectListByOrderId(Long orderId) {
         return selectList(new LambdaQueryWrapper<SettlementBillDO>()
                 .eq(SettlementBillDO::getOrderId, orderId));
@@ -51,6 +58,8 @@ public interface SettlementBillMapper extends BaseMapper<SettlementBillDO> {
                   AND f.biz_type = CASE
                     WHEN b.biz_type = 0 THEN 'PURCHASE_DEDUCT'
                     WHEN b.source_type = 1 THEN 'DIVIDEND_INFLOW'
+                    WHEN b.source_type = 2 THEN 'RAISE_FAIL_REFUND'
+                    WHEN b.source_type = 3 THEN 'LIQUIDATE_INFLOW'
                     ELSE 'REDEEM_INFLOW' END
                 WHERE b.deleted = 0 AND b.confirm_time >= #{start} AND b.confirm_time < #{end}
                   AND ((b.biz_type = 0 AND b.status = 'ARRIVED' AND o.fund_account_id IS NOT NULL)

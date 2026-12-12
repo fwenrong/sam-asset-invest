@@ -18,6 +18,7 @@ import com.sam.invest.product.dal.mysql.ProductFeeTierMapper;
 import com.sam.invest.product.dal.mysql.ProductNavMapper;
 import com.sam.invest.product.dal.mysql.ProductMapper;
 import com.sam.invest.product.enums.ErrorCodeConstants;
+import com.sam.invest.product.service.manager.ProductManager;
 import com.sam.invest.system.enums.ApprovalActionType;
 import com.sam.invest.system.service.DataScopeService;
 import com.sam.invest.system.service.TradeCalendarService;
@@ -26,7 +27,6 @@ import com.sam.invest.system.service.scope.DataScopeInfo;
 import com.sam.invest.system.service.scope.DataScopeServiceImpl;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
@@ -51,6 +51,7 @@ public class ProductServiceImpl implements ProductService {
     private final TradeCalendarService tradeCalendarService;
     private final DataScopeService dataScopeService;
     private final ApprovalPolicyChecker approvalPolicyChecker;
+    private final ProductManager productManager;
 
     @Override
     public PageResult<ProductRespVO> getProductPage(ProductPageReqVO pageReqVO) {
@@ -103,7 +104,15 @@ public class ProductServiceImpl implements ProductService {
     @Override
     public List<ProductDO> listActiveProducts() {
         return productMapper.selectList(new LambdaQueryWrapper<ProductDO>()
-                .ne(ProductDO::getStatus, 2)
+                .notIn(ProductDO::getStatus,
+                        ProductDO.STATUS_LIQUIDATING, ProductDO.STATUS_RAISE_FAILED, ProductDO.STATUS_LIQUIDATED)
+                .orderByAsc(ProductDO::getId));
+    }
+
+    @Override
+    public List<ProductDO> listRaisingProducts() {
+        return productMapper.selectList(new LambdaQueryWrapper<ProductDO>()
+                .eq(ProductDO::getStatus, ProductDO.STATUS_RAISING)
                 .orderByAsc(ProductDO::getId));
     }
 
@@ -118,7 +127,6 @@ public class ProductServiceImpl implements ProductService {
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public Long createProduct(ProductSaveReqVO reqVO) {
         if (productMapper.selectByProductCode(reqVO.getProductCode()) != null) {
             throw ErrorCodeConstants.PRODUCT_CODE_DUPLICATE.exception();
@@ -135,8 +143,7 @@ public class ProductServiceImpl implements ProductService {
             product.setRiskLevel("R2");
         }
         applyRuleDefaults(product);
-        productMapper.insert(product);
-        return product.getId();
+        return productManager.createProductAtomically(product);
     }
 
     @Override
@@ -158,61 +165,22 @@ public class ProductServiceImpl implements ProductService {
         String nextOrg = StringUtils.hasText(reqVO.getOrgCode())
                 ? dataScopeService.resolveOrgForWrite(reqVO.getOrgCode())
                 : DataScopeServiceImpl.normalizeOrg(product.getOrgCode());
-        // 定向列更新，禁止整实体回写覆盖并发更新中的净值与状态
-        productMapper.update(null, new LambdaUpdateWrapper<ProductDO>()
-                .eq(ProductDO::getId, product.getId())
-                .set(ProductDO::getOrgCode, nextOrg)
-                .set(ProductDO::getProductCode, reqVO.getProductCode())
-                .set(ProductDO::getName, reqVO.getName())
-                .set(ProductDO::getShortName, reqVO.getShortName())
-                .set(ProductDO::getType, reqVO.getType())
-                .set(ProductDO::getRiskLevel, reqVO.getRiskLevel())
-                .set(reqVO.getForbidMismatch() != null, ProductDO::getForbidMismatch, reqVO.getForbidMismatch())
-                .set(reqVO.getCoolingPeriodHours() != null, ProductDO::getCoolingPeriodHours, reqVO.getCoolingPeriodHours())
-                .set(ProductDO::getManager, reqVO.getManager())
-                .set(ProductDO::getCustodian, reqVO.getCustodian())
-                .set(ProductDO::getFeePurchase, reqVO.getFeePurchase())
-                .set(ProductDO::getFeeRedeem, reqVO.getFeeRedeem())
-                .set(ProductDO::getFeeManagement, reqVO.getFeeManagement())
-                .set(reqVO.getFeeCustodian() != null, ProductDO::getFeeCustodian, reqVO.getFeeCustodian())
-                .set(reqVO.getMinPurchaseAmount() != null, ProductDO::getMinPurchaseAmount, reqVO.getMinPurchaseAmount())
-                .set(reqVO.getMinAddPurchaseAmount() != null, ProductDO::getMinAddPurchaseAmount, reqVO.getMinAddPurchaseAmount())
-                .set(reqVO.getMaxSinglePurchaseAmount() != null, ProductDO::getMaxSinglePurchaseAmount, reqVO.getMaxSinglePurchaseAmount())
-                .set(reqVO.getDailyPurchaseLimit() != null, ProductDO::getDailyPurchaseLimit, reqVO.getDailyPurchaseLimit())
-                .set(reqVO.getMaxHoldingAmount() != null, ProductDO::getMaxHoldingAmount, reqVO.getMaxHoldingAmount())
-                .set(reqVO.getMinRedeemShares() != null, ProductDO::getMinRedeemShares, reqVO.getMinRedeemShares())
-                .set(reqVO.getMinHoldingShares() != null, ProductDO::getMinHoldingShares, reqVO.getMinHoldingShares())
-                .set(ProductDO::getEstDate, reqVO.getEstDate())
-                .set(reqVO.getRaiseStartDate() != null, ProductDO::getRaiseStartDate, reqVO.getRaiseStartDate())
-                .set(reqVO.getRaiseEndDate() != null, ProductDO::getRaiseEndDate, reqVO.getRaiseEndDate())
-                .set(reqVO.getClosedEndDate() != null, ProductDO::getClosedEndDate, reqVO.getClosedEndDate())
-                .set(reqVO.getRaiseInterestRate() != null, ProductDO::getRaiseInterestRate, reqVO.getRaiseInterestRate())
-                .set(reqVO.getHugeRedeemEnabled() != null, ProductDO::getHugeRedeemEnabled, reqVO.getHugeRedeemEnabled())
-                .set(reqVO.getHugeRedeemThreshold() != null, ProductDO::getHugeRedeemThreshold, reqVO.getHugeRedeemThreshold())
-                .set(StringUtils.hasText(reqVO.getHugeRedeemPolicy()), ProductDO::getHugeRedeemPolicy, reqVO.getHugeRedeemPolicy())
-                .set(reqVO.getQuickRedeemEnabled() != null, ProductDO::getQuickRedeemEnabled, reqVO.getQuickRedeemEnabled())
-                .set(reqVO.getQuickRedeemDailyLimit() != null, ProductDO::getQuickRedeemDailyLimit, reqVO.getQuickRedeemDailyLimit())
-                .set(reqVO.getQuickRedeemAdvanceMax() != null, ProductDO::getQuickRedeemAdvanceMax, reqVO.getQuickRedeemAdvanceMax())
-                .set(reqVO.getQuickRedeemAdvanceBalance() != null, ProductDO::getQuickRedeemAdvanceBalance, reqVO.getQuickRedeemAdvanceBalance())
-                .set(ProductDO::getRemark, reqVO.getRemark() == null ? product.getRemark() : reqVO.getRemark())
-                .set(ProductDO::getRaiseBankName, reqVO.getRaiseBankName())
-                .set(ProductDO::getRaiseBankAccountNo, reqVO.getRaiseBankAccountNo())
-                .set(ProductDO::getRaiseBankAccountName, reqVO.getRaiseBankAccountName())
-                .set(ProductDO::getRaiseBankNo, reqVO.getRaiseBankNo())
-                .set(ProductDO::getProductBankName, reqVO.getProductBankName())
-                .set(ProductDO::getProductBankAccountNo, reqVO.getProductBankAccountNo())
-                .set(ProductDO::getProductBankAccountName, reqVO.getProductBankAccountName())
-                .set(ProductDO::getProductBankNo, reqVO.getProductBankNo())
-                .set(ProductDO::getUpdater, getUsernameOrSystem()));
+        String remark = reqVO.getRemark() == null ? product.getRemark() : reqVO.getRemark();
+        productManager.updateProductAtomically(product.getId(), reqVO, nextOrg, remark, getUsernameOrSystem());
     }
 
     @Override
     public void updateStatus(Long id, Integer status) {
-        getValidProduct(id);
-        productMapper.update(null, new LambdaUpdateWrapper<ProductDO>()
-                .eq(ProductDO::getId, id)
-                .set(ProductDO::getStatus, status)
-                .set(ProductDO::getUpdater, getUsernameOrSystem()));
+        ProductDO p = getValidProduct(id);
+        if (p.isLiquidatingOrFinal()) {
+            throw new ServiceException(400, "清算中/募集失败/已清盘产品禁止普通状态切换");
+        }
+        if (Objects.equals(status, ProductDO.STATUS_LIQUIDATING)
+                || Objects.equals(status, ProductDO.STATUS_RAISE_FAILED)
+                || Objects.equals(status, ProductDO.STATUS_LIQUIDATED)) {
+            throw new ServiceException(400, "清算/募集失败/清盘状态请通过对应业务流程推进");
+        }
+        productManager.updateStatusAtomically(id, status, getUsernameOrSystem());
     }
 
     @Override
@@ -256,13 +224,11 @@ public class ProductServiceImpl implements ProductService {
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public void addNav(NavSaveReqVO reqVO) {
         addNav(reqVO, "manual");
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public void addNav(NavSaveReqVO reqVO, String sourceCode) {
         if (reqVO.getNavDate().isAfter(LocalDate.now())) {
             throw ErrorCodeConstants.PRODUCT_NAV_DATE_INVALID.exception();
@@ -271,7 +237,6 @@ public class ProductServiceImpl implements ProductService {
             throw ErrorCodeConstants.PRODUCT_NAV_NOT_TRADING_DAY.exception();
         }
         getValidProduct(reqVO.getProductId());
-        ProductNavDO existing = productNavMapper.selectByProductAndDate(reqVO.getProductId(), reqVO.getNavDate().toString());
         ProductNavDO nav = new ProductNavDO();
         nav.setProductId(reqVO.getProductId());
         nav.setNavDate(reqVO.getNavDate());
@@ -282,37 +247,7 @@ public class ProductServiceImpl implements ProductService {
         nav.setAnnualized7d(reqVO.getAnnualized7d());
         nav.setVersion(1);
         nav.setCorrectedFlag(0);
-        if (existing == null) {
-            productNavMapper.insert(nav);
-        } else {
-            if (!isOfficialSource(sourceCode) || isOfficialSource(existing.getSourceCode())) {
-                throw ErrorCodeConstants.PRODUCT_NAV_DATE_EXISTS.exception();
-            }
-            int updated = productNavMapper.update(null, new LambdaUpdateWrapper<ProductNavDO>()
-                    .eq(ProductNavDO::getId, existing.getId())
-                    .and(w -> w.isNull(ProductNavDO::getSourceCode)
-                            .or().notIn(ProductNavDO::getSourceCode, "manual", "valuation-file"))
-                    .set(ProductNavDO::getSourceCode, sourceCode)
-                    .set(ProductNavDO::getNav, nav.getNav())
-                    .set(ProductNavDO::getNavAcc, nav.getNavAcc())
-                    .set(ProductNavDO::getProfit10k, nav.getProfit10k())
-                    .set(ProductNavDO::getAnnualized7d, nav.getAnnualized7d())
-                    .set(ProductNavDO::getUpdater, getUsernameOrSystem()));
-            if (updated == 0) {
-                throw ErrorCodeConstants.PRODUCT_NAV_DATE_EXISTS.exception();
-            }
-        }
-
-        // 定向列更新：禁止整实体回写（并发下会把读取时的旧 status 覆盖回去）
-        productMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ProductDO>()
-                .eq(ProductDO::getId, reqVO.getProductId())
-                .and(w -> w.isNull(ProductDO::getNavDate).or().le(ProductDO::getNavDate, reqVO.getNavDate()))
-                .set(ProductDO::getNav, reqVO.getNav())
-                .set(ProductDO::getNavAcc, nav.getNavAcc())
-                .set(ProductDO::getNavDate, reqVO.getNavDate())
-                .set(reqVO.getProfit10k() != null, ProductDO::getProfit10k, reqVO.getProfit10k())
-                .set(reqVO.getAnnualized7d() != null, ProductDO::getAnnualized7d, reqVO.getAnnualized7d())
-                .set(ProductDO::getUpdater, getUsernameOrSystem()));
+        productManager.addNavAtomically(reqVO, nav, isOfficialSource(sourceCode), getUsernameOrSystem());
     }
 
     /** 日涨跌幅 = (最新净值 / 上一净值日净值 - 1) × 100 */
@@ -368,6 +303,8 @@ public class ProductServiceImpl implements ProductService {
         product.setRaiseEndDate(reqVO.getRaiseEndDate());
         product.setClosedEndDate(reqVO.getClosedEndDate());
         product.setRaiseInterestRate(reqVO.getRaiseInterestRate());
+        product.setMinEstablishAmount(reqVO.getMinEstablishAmount());
+        product.setMinEstablishHolders(reqVO.getMinEstablishHolders());
         product.setHugeRedeemEnabled(reqVO.getHugeRedeemEnabled());
         product.setHugeRedeemThreshold(reqVO.getHugeRedeemThreshold());
         product.setHugeRedeemPolicy(reqVO.getHugeRedeemPolicy());
@@ -420,6 +357,11 @@ public class ProductServiceImpl implements ProductService {
         vo.setRaiseEndDate(product.getRaiseEndDate());
         vo.setClosedEndDate(product.getClosedEndDate());
         vo.setRaiseInterestRate(product.getRaiseInterestRate());
+        vo.setMinEstablishAmount(product.getMinEstablishAmount());
+        vo.setMinEstablishHolders(product.getMinEstablishHolders());
+        vo.setRaiseFailReason(product.getRaiseFailReason());
+        vo.setLiquidateDate(product.getLiquidateDate());
+        vo.setLiquidateReason(product.getLiquidateReason());
         vo.setHugeRedeemEnabled(product.getHugeRedeemEnabled() == null ? 0 : product.getHugeRedeemEnabled());
         vo.setHugeRedeemThreshold(product.effectiveHugeRedeemThreshold());
         vo.setHugeRedeemPolicy(product.effectiveHugeRedeemPolicy());
@@ -460,40 +402,14 @@ public class ProductServiceImpl implements ProductService {
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public void saveRules(ProductRulesSaveReqVO reqVO) {
         ProductDO product = getValidProduct(reqVO.getProductId());
         validateLimitConsistency(reqVO);
-        String operator = getUsernameOrSystem();
-        productMapper.update(null, new LambdaUpdateWrapper<ProductDO>()
-                .eq(ProductDO::getId, product.getId())
-                .set(ProductDO::getForbidMismatch, reqVO.getForbidMismatch() == null ? 1 : reqVO.getForbidMismatch())
-                .set(reqVO.getCoolingPeriodHours() != null, ProductDO::getCoolingPeriodHours, reqVO.getCoolingPeriodHours())
-                .set(ProductDO::getMinPurchaseAmount, reqVO.getMinPurchaseAmount() == null ? 10000L : reqVO.getMinPurchaseAmount())
-                .set(ProductDO::getMinAddPurchaseAmount, reqVO.getMinAddPurchaseAmount() == null ? 10000L : reqVO.getMinAddPurchaseAmount())
-                .set(ProductDO::getMaxSinglePurchaseAmount, reqVO.getMaxSinglePurchaseAmount())
-                .set(ProductDO::getDailyPurchaseLimit, reqVO.getDailyPurchaseLimit())
-                .set(ProductDO::getMaxHoldingAmount, reqVO.getMaxHoldingAmount())
-                .set(ProductDO::getMinRedeemShares, reqVO.getMinRedeemShares() == null ? BigDecimal.ONE : reqVO.getMinRedeemShares())
-                .set(ProductDO::getMinHoldingShares, reqVO.getMinHoldingShares() == null ? BigDecimal.ZERO : reqVO.getMinHoldingShares())
-                .set(reqVO.getRaiseStartDate() != null, ProductDO::getRaiseStartDate, reqVO.getRaiseStartDate())
-                .set(reqVO.getRaiseEndDate() != null, ProductDO::getRaiseEndDate, reqVO.getRaiseEndDate())
-                .set(reqVO.getClosedEndDate() != null, ProductDO::getClosedEndDate, reqVO.getClosedEndDate())
-                .set(reqVO.getRaiseInterestRate() != null, ProductDO::getRaiseInterestRate, reqVO.getRaiseInterestRate())
-                .set(reqVO.getHugeRedeemEnabled() != null, ProductDO::getHugeRedeemEnabled, reqVO.getHugeRedeemEnabled())
-                .set(reqVO.getHugeRedeemThreshold() != null, ProductDO::getHugeRedeemThreshold, reqVO.getHugeRedeemThreshold())
-                .set(StringUtils.hasText(reqVO.getHugeRedeemPolicy()), ProductDO::getHugeRedeemPolicy, reqVO.getHugeRedeemPolicy())
-                .set(reqVO.getQuickRedeemEnabled() != null, ProductDO::getQuickRedeemEnabled, reqVO.getQuickRedeemEnabled())
-                .set(reqVO.getQuickRedeemDailyLimit() != null, ProductDO::getQuickRedeemDailyLimit, reqVO.getQuickRedeemDailyLimit())
-                .set(reqVO.getQuickRedeemAdvanceMax() != null, ProductDO::getQuickRedeemAdvanceMax, reqVO.getQuickRedeemAdvanceMax())
-                .set(reqVO.getQuickRedeemAdvanceBalance() != null, ProductDO::getQuickRedeemAdvanceBalance, reqVO.getQuickRedeemAdvanceBalance())
-                .set(ProductDO::getUpdater, operator));
-
-        if (reqVO.getFeeTiers() != null) {
+        List<ProductFeeTierDO> entities = List.of();
+        boolean replaceFeeTiers = reqVO.getFeeTiers() != null;
+        if (replaceFeeTiers) {
             validateFeeTiers(reqVO.getFeeTiers());
-            feeTierMapper.delete(new LambdaQueryWrapper<ProductFeeTierDO>()
-                    .eq(ProductFeeTierDO::getProductId, product.getId()));
-            for (ProductFeeTierVO item : reqVO.getFeeTiers()) {
+            entities = reqVO.getFeeTiers().stream().map(item -> {
                 ProductFeeTierDO entity = new ProductFeeTierDO();
                 entity.setProductId(product.getId());
                 entity.setBizType(item.getBizType());
@@ -502,9 +418,10 @@ public class ProductServiceImpl implements ProductService {
                 entity.setFeeRate(item.getFeeRate());
                 entity.setIsPunitive(item.getIsPunitive() != null && item.getIsPunitive() == 1 ? 1 : 0);
                 entity.setRemark(item.getRemark());
-                feeTierMapper.insert(entity);
-            }
+                return entity;
+            }).toList();
         }
+        productManager.saveRulesAtomically(product.getId(), reqVO, entities, replaceFeeTiers, getUsernameOrSystem());
     }
 
     @Override
@@ -542,7 +459,6 @@ public class ProductServiceImpl implements ProductService {
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public void consumeQuickRedeemPool(Long productId, Long amountFen) {
         if (amountFen == null || amountFen <= 0) {
             return;
@@ -551,61 +467,65 @@ public class ProductServiceImpl implements ProductService {
         if (p.getQuickRedeemAdvanceMax() == null) {
             return;
         }
-        int rows = productMapper.deductQuickRedeemPool(productId, amountFen, getUsernameOrSystem());
-        if (rows == 0) {
-            throw ErrorCodeConstants.QUICK_REDEEM_POOL_INSUFFICIENT.exception();
-        }
+        productManager.consumeQuickRedeemPoolAtomically(productId, amountFen, getUsernameOrSystem());
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public void replenishQuickRedeemPool(Long productId, Long amountFen) {
         if (amountFen == null || amountFen <= 0) {
             return;
         }
-        productMapper.replenishQuickRedeemPool(productId, amountFen, getUsernameOrSystem());
+        productManager.replenishQuickRedeemPoolAtomically(productId, amountFen, getUsernameOrSystem());
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public void markEstablished(Long productId, LocalDate establishDate) {
         ProductDO p = getValidProduct(productId);
         LocalDate est = establishDate != null ? establishDate : LocalDate.now();
         int nextStatus = (p.getClosedEndDate() != null && p.getClosedEndDate().isAfter(est)) ? 4 : 0;
-        productMapper.update(null, new LambdaUpdateWrapper<ProductDO>()
-                .eq(ProductDO::getId, productId)
-                .set(ProductDO::getStatus, nextStatus)
-                .set(ProductDO::getEstDate, est)
-                .set(ProductDO::getUpdater, getUsernameOrSystem()));
+        productManager.markEstablishedAtomically(productId, nextStatus, est, getUsernameOrSystem());
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    public void markRaiseFailed(Long productId, String reason, String operator) {
+        getValidProduct(productId);
+        String safeReason = StringUtils.hasText(reason) ? reason.trim() : "未达最低成立门槛募集失败";
+        if (safeReason.length() > 280) {
+            safeReason = safeReason.substring(0, 280);
+        }
+        productManager.markRaiseFailedAtomically(productId, safeReason, operator);
+    }
+
+    @Override
+    public void markLiquidating(Long productId, LocalDate liquidateDate, String reason, String operator) {
+        ProductDO p = getValidProduct(productId);
+        if (Integer.valueOf(ProductDO.STATUS_RAISING).equals(p.getStatus())) {
+            throw new ServiceException(400, "募集中产品请走募集失败退款流程，不可直接发起清盘");
+        }
+        if (Integer.valueOf(ProductDO.STATUS_RAISE_FAILED).equals(p.getStatus())
+                || Integer.valueOf(ProductDO.STATUS_LIQUIDATED).equals(p.getStatus())) {
+            throw new ServiceException(400, "产品已处于终态（募集失败/已清盘），无需重复发起");
+        }
+        LocalDate target = liquidateDate != null ? liquidateDate : LocalDate.now();
+        String safeReason = StringUtils.hasText(reason) ? reason.trim() : "发起产品清盘冻结";
+        if (safeReason.length() > 280) {
+            safeReason = safeReason.substring(0, 280);
+        }
+        productManager.markLiquidatingAtomically(productId, target, safeReason, operator);
+    }
+
+    @Override
+    public void markLiquidated(Long productId, LocalDate liquidateDate, String operator) {
+        getValidProduct(productId);
+        LocalDate target = liquidateDate != null ? liquidateDate : LocalDate.now();
+        productManager.markLiquidatedAtomically(productId, target, operator);
+    }
+
+    @Override
     public void updateMoneyFundYield(Long productId, LocalDate yieldDate,
                                      BigDecimal profit10k, BigDecimal annualized7d) {
-        productMapper.update(null, new LambdaUpdateWrapper<ProductDO>()
-                .eq(ProductDO::getId, productId)
-                .set(ProductDO::getProfit10k, profit10k)
-                .set(ProductDO::getAnnualized7d, annualized7d)
-                .set(ProductDO::getNavDate, yieldDate)
-                .set(ProductDO::getUpdater, getUsernameOrSystem()));
-        ProductNavDO existing = productNavMapper.selectByProductAndDate(productId, yieldDate.toString());
-        if (existing == null) {
-            ProductNavDO nav = new ProductNavDO();
-            nav.setProductId(productId);
-            nav.setNavDate(yieldDate);
-            nav.setNav(BigDecimal.ONE);
-            nav.setNavAcc(BigDecimal.ONE);
-            nav.setProfit10k(profit10k);
-            nav.setAnnualized7d(annualized7d);
-            productNavMapper.insert(nav);
-        } else {
-            productNavMapper.update(null, new LambdaUpdateWrapper<ProductNavDO>()
-                    .eq(ProductNavDO::getId, existing.getId())
-                    .set(ProductNavDO::getProfit10k, profit10k)
-                    .set(ProductNavDO::getAnnualized7d, annualized7d)
-                    .set(ProductNavDO::getUpdater, getUsernameOrSystem()));
-        }
+        productManager.updateMoneyFundYieldAtomically(
+                productId, yieldDate, profit10k, annualized7d, getUsernameOrSystem());
     }
 
     private void applyRuleDefaults(ProductDO product) {
@@ -692,7 +612,6 @@ public class ProductServiceImpl implements ProductService {
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public void updateProductBankAccounts(Long productId,
                                           String raiseBankName, String raiseBankAccountNo,
                                           String raiseBankAccountName, String raiseBankNo,
@@ -701,21 +620,13 @@ public class ProductServiceImpl implements ProductService {
         ProductDO product = getValidProduct(productId);
         approvalPolicyChecker.checkDirectAllowed(ApprovalActionType.BANK_ACCOUNT_CHANGE, 0L,
                 "变更产品募集户/专户银行账户需经双人复核后生效");
-        productMapper.update(null, new LambdaUpdateWrapper<ProductDO>()
-                .eq(ProductDO::getId, product.getId())
-                .set(StringUtils.hasText(raiseBankName), ProductDO::getRaiseBankName, raiseBankName)
-                .set(StringUtils.hasText(raiseBankAccountNo), ProductDO::getRaiseBankAccountNo, raiseBankAccountNo)
-                .set(StringUtils.hasText(raiseBankAccountName), ProductDO::getRaiseBankAccountName, raiseBankAccountName)
-                .set(StringUtils.hasText(raiseBankNo), ProductDO::getRaiseBankNo, raiseBankNo)
-                .set(StringUtils.hasText(productBankName), ProductDO::getProductBankName, productBankName)
-                .set(StringUtils.hasText(productBankAccountNo), ProductDO::getProductBankAccountNo, productBankAccountNo)
-                .set(StringUtils.hasText(productBankAccountName), ProductDO::getProductBankAccountName, productBankAccountName)
-                .set(StringUtils.hasText(productBankNo), ProductDO::getProductBankNo, productBankNo)
-                .set(ProductDO::getUpdater, getUsernameOrSystem()));
+        productManager.updateProductBankAccountsAtomically(product.getId(),
+                raiseBankName, raiseBankAccountNo, raiseBankAccountName, raiseBankNo,
+                productBankName, productBankAccountNo, productBankAccountName, productBankNo,
+                getUsernameOrSystem());
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public ProductNavDO applyApprovedNavCorrection(Long productId, LocalDate navDate,
                                                  BigDecimal newNav, BigDecimal newNavAcc,
                                                  String reason, String operator) {
@@ -729,24 +640,7 @@ public class ProductServiceImpl implements ProductService {
         int nextVersion = (existing.getVersion() == null ? 1 : existing.getVersion()) + 1;
         BigDecimal resolvedNavAcc = newNavAcc != null ? newNavAcc : newNav;
         String op = StringUtils.hasText(operator) ? operator : getUsernameOrSystem();
-        int updated = productNavMapper.update(null, new LambdaUpdateWrapper<ProductNavDO>()
-                .eq(ProductNavDO::getId, existing.getId())
-                .set(ProductNavDO::getNav, newNav)
-                .set(ProductNavDO::getNavAcc, resolvedNavAcc)
-                .set(ProductNavDO::getVersion, nextVersion)
-                .set(ProductNavDO::getCorrectedFlag, 1)
-                .set(ProductNavDO::getCorrectionReason, reason)
-                .set(ProductNavDO::getUpdater, op));
-        if (updated == 0) {
-            throw new ServiceException(409, "正式净值更正更新失败，请重试");
-        }
-        productMapper.update(null, new LambdaUpdateWrapper<ProductDO>()
-                .eq(ProductDO::getId, product.getId())
-                .and(w -> w.isNull(ProductDO::getNavDate).or().le(ProductDO::getNavDate, navDate))
-                .set(ProductDO::getNav, newNav)
-                .set(ProductDO::getNavAcc, resolvedNavAcc)
-                .set(ProductDO::getNavDate, navDate)
-                .set(ProductDO::getUpdater, op));
-        return productNavMapper.selectById(existing.getId());
+        return productManager.applyApprovedNavCorrectionAtomically(
+                product.getId(), existing.getId(), navDate, newNav, resolvedNavAcc, nextVersion, reason, op);
     }
 }

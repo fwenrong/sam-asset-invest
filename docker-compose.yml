@@ -1,4 +1,4 @@
-# 一键启动：MySQL 8.4 + SAM 后端
+# 一键启动：MySQL 8.4 + Redis 7 + SAM 后端（首次启动自动执行 db/init/ 初始化 DDL 与 DML）
 #   docker compose up -d
 #   后端: http://127.0.0.1:48080/swagger-ui/index.html
 #   前端: cd web && npm install && npm run dev -- --port 5175
@@ -15,11 +15,23 @@ services:
       - "3306:3306"
     volumes:
       - sam-mysql-data:/var/lib/mysql
+      - ./sam-server/src/main/resources/db/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-psam_dev_only"]
       interval: 5s
       timeout: 3s
       retries: 20
+
+  redis:
+    image: redis:7-alpine
+    container_name: sam-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
   backend:
     build: .
@@ -27,10 +39,14 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     environment:
-      SAM_DB_URL: jdbc:mysql://mysql:3306/sam_invest?characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true&createDatabaseIfNotExist=true
+      SAM_DB_URL: jdbc:mysql://mysql:3306/sam_invest?characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true&createDatabaseIfNotExist=true&rewriteBatchedStatements=true&cachePrepStmts=true&prepStmtCacheSize=250&prepStmtCacheSqlLimit=2048&useServerPrepStmts=true
       SAM_DB_USERNAME: root
       SAM_DB_PASSWORD: sam_dev_only
+      SAM_REDIS_HOST: redis
+      SAM_REDIS_PORT: "6379"
     ports:
       - "48080:48080"
 

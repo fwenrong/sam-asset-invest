@@ -29,6 +29,10 @@ public class ProductRulesSaveReqVO {
     private LocalDate raiseEndDate;
     private LocalDate closedEndDate;
     private BigDecimal raiseInterestRate;
+    @Min(value = 0, message = "最低成立规模不能为负")
+    private Long minEstablishAmount;
+    @Min(value = 0, message = "最低有效认购户数不能为负")
+    private Integer minEstablishHolders;
     private Integer hugeRedeemEnabled;
     private BigDecimal hugeRedeemThreshold;
     private String hugeRedeemPolicy;

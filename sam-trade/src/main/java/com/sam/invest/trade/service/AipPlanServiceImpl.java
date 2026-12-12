@@ -20,16 +20,16 @@ import com.sam.invest.trade.controller.vo.OrderCreateReqVO;
 import com.sam.invest.trade.controller.vo.OrderRespVO;
 import com.sam.invest.trade.dal.dataobject.AipExecLogDO;
 import com.sam.invest.trade.dal.dataobject.AipPlanDO;
+import com.sam.invest.trade.dal.dataobject.RiskBlacklistDO;
 import com.sam.invest.trade.dal.mysql.AipExecLogMapper;
 import com.sam.invest.trade.dal.mysql.AipPlanMapper;
 import com.sam.invest.trade.enums.ErrorCodeConstants;
+import com.sam.invest.trade.service.manager.AipPlanManager;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionDefinition;
-import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
 import java.time.DayOfWeek;
@@ -47,6 +47,7 @@ import java.util.Set;
  */
 @Slf4j
 @Service
+@RequiredArgsConstructor
 public class AipPlanServiceImpl implements AipPlanService {
 
     private static final String STATUS_ACTIVE = "ACTIVE";
@@ -65,33 +66,10 @@ public class AipPlanServiceImpl implements AipPlanService {
     private final TradeCalendarService tradeCalendarService;
     private final SerialService serialService;
     private final DistributedLockService lockService;
-    private final TransactionTemplate requiresNewTx;
+    private final AipPlanManager aipPlanManager;
 
-    public AipPlanServiceImpl(AipPlanMapper aipPlanMapper,
-                              AipExecLogMapper aipExecLogMapper,
-                              TradeOrderService tradeOrderService,
-                              CustomerService customerService,
-                              ProductService productService,
-                              CustomerFundAccountService fundAccountService,
-                              TradeRiskRuleHelper riskRuleHelper,
-                              TradeCalendarService tradeCalendarService,
-                              SerialService serialService,
-                              DistributedLockService lockService,
-                              PlatformTransactionManager transactionManager) {
-        this.aipPlanMapper = aipPlanMapper;
-        this.aipExecLogMapper = aipExecLogMapper;
-        this.tradeOrderService = tradeOrderService;
-        this.customerService = customerService;
-        this.productService = productService;
-        this.fundAccountService = fundAccountService;
-        this.riskRuleHelper = riskRuleHelper;
-        this.tradeCalendarService = tradeCalendarService;
-        this.serialService = serialService;
-        this.lockService = lockService;
-        TransactionTemplate tmpl = new TransactionTemplate(transactionManager);
-        tmpl.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-        this.requiresNewTx = tmpl;
-    }
+    @Autowired(required = false)
+    private RiskControlService riskControlService;
 
     @Override
     public PageResult<AipPlanDO> getPlanPage(Long customerId, String status, String keyword, int pageNo, int pageSize) {
@@ -119,15 +97,21 @@ public class AipPlanServiceImpl implements AipPlanService {
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public AipPlanDO createPlan(AipPlanCreateReqVO reqVO) {
         CustomerDO customer = customerService.getValidCustomer(reqVO.getCustomerId());
         if (customer.getStatus() != 0) {
             throw new ServiceException(400, "客户已冻结，禁止开通定投计划");
         }
+        if (riskControlService != null) {
+            RiskBlacklistDO bl = riskControlService.findActiveBlacklistHit(customer, null);
+            if (bl != null) {
+                throw ErrorCodeConstants.RISK_BLACKLIST_HIT.exception(
+                        "命中风控黑名单[" + bl.getBlacklistNo() + "]：" + bl.getReason());
+            }
+        }
         ProductDO product = productService.getValidProduct(reqVO.getProductId());
         if (product.getStatus() != 0) {
-            throw new ServiceException(400, product.getStatus() == 2 ? "该产品清算中，禁止定投" : "该产品已暂停申购，禁止定投");
+            throw new ServiceException(400, product.isLiquidatingOrFinal() ? "该产品处于清算中或已终止，禁止定投" : "该产品已暂停申购，禁止定投");
         }
         TradeRiskRuleHelper.RiskCheckOutcome risk = riskRuleHelper.evaluateSuitability(
                 customer, product, Boolean.TRUE.equals(reqVO.getConfirmRiskMismatch()));
@@ -181,51 +165,28 @@ public class AipPlanServiceImpl implements AipPlanService {
         plan.setFailCount(0);
         plan.setConfirmRiskMismatch(Boolean.TRUE.equals(reqVO.getConfirmRiskMismatch()) ? 1 : 0);
         plan.setRemark(reqVO.getRemark());
-        aipPlanMapper.insert(plan);
-        return plan;
+        return aipPlanManager.createPlanAtomically(plan);
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public void pausePlan(Long id) {
         getValidPlan(id);
-        int rows = aipPlanMapper.update(null, new LambdaUpdateWrapper<AipPlanDO>()
-                .eq(AipPlanDO::getId, id)
-                .eq(AipPlanDO::getStatus, STATUS_ACTIVE)
-                .set(AipPlanDO::getStatus, STATUS_PAUSED));
-        if (rows == 0) {
-            throw ErrorCodeConstants.AIP_STATUS_INVALID.exception("仅定投中状态的计划可暂停");
-        }
+        aipPlanManager.pausePlanAtomically(id);
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public void resumePlan(Long id) {
         AipPlanDO plan = getValidPlan(id);
         LocalDate todayTrading = tradeCalendarService.nextOrSameTradingDay(LocalDate.now());
         LocalDate nextDate = plan.getNextExecDate() != null && !plan.getNextExecDate().isBefore(todayTrading)
                 ? plan.getNextExecDate() : todayTrading;
-        int rows = aipPlanMapper.update(null, new LambdaUpdateWrapper<AipPlanDO>()
-                .eq(AipPlanDO::getId, id)
-                .eq(AipPlanDO::getStatus, STATUS_PAUSED)
-                .set(AipPlanDO::getStatus, STATUS_ACTIVE)
-                .set(AipPlanDO::getNextExecDate, nextDate));
-        if (rows == 0) {
-            throw ErrorCodeConstants.AIP_STATUS_INVALID.exception("仅已暂停状态的计划可恢复");
-        }
+        aipPlanManager.resumePlanAtomically(id, nextDate);
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public void terminatePlan(Long id) {
         getValidPlan(id);
-        int rows = aipPlanMapper.update(null, new LambdaUpdateWrapper<AipPlanDO>()
-                .eq(AipPlanDO::getId, id)
-                .in(AipPlanDO::getStatus, STATUS_ACTIVE, STATUS_PAUSED)
-                .set(AipPlanDO::getStatus, STATUS_TERMINATED));
-        if (rows == 0) {
-            throw ErrorCodeConstants.AIP_STATUS_INVALID.exception("计划已终止，无需重复操作");
-        }
+        aipPlanManager.terminatePlanAtomically(id);
     }
 
     @Override
@@ -314,64 +275,16 @@ public class AipPlanServiceImpl implements AipPlanService {
                     orderReq.setClientReqId("AIP-" + plan.getPlanNo() + "-N" + attemptNo + "-" + execTradingDate);
 
                     try {
-                        // 1. 独立事务创建申购单（风控、限额、实时冻结资金）
-                        OrderRespVO order = requiresNewTx.execute(st -> tradeOrderService.createOrder(orderReq));
+                        // 1. 直接委托交易服务独立完成风控、限额锁与最小原子下单提交
+                        OrderRespVO order = tradeOrderService.createOrder(orderReq);
                         String okMsg = "定投扣款成功，已冻结资金并生成申购单 " + order.getOrderNo();
-                        return requiresNewTx.execute(st -> recordSuccess(plan, execTradingDate, nextExec, order, okMsg));
+                        return aipPlanManager.recordSuccessNewTx(plan, execTradingDate, nextExec, order, okMsg);
                     } catch (Exception ex) {
                         // 2. 扣款失败隔离：在全新事务写 FAILED 日志并顺延下一周期，不破坏外层批处理
                         String errMsg = truncate(ex.getMessage(), 195);
-                        return requiresNewTx.execute(st -> recordFailure(plan, execTradingDate, nextExec, errMsg));
+                        return aipPlanManager.recordFailureNewTx(plan, execTradingDate, nextExec, errMsg);
                     }
                 });
-    }
-
-    private AipExecLogDO recordSuccess(AipPlanDO plan, LocalDate execDate, LocalDate nextExec,
-                                       OrderRespVO order, String msg) {
-        int nextTotal = (plan.getTotalCount() == null ? 0 : plan.getTotalCount()) + 1;
-        long nextAmt = (plan.getTotalAmount() == null ? 0L : plan.getTotalAmount()) + plan.getAmount();
-        aipPlanMapper.update(null, new LambdaUpdateWrapper<AipPlanDO>()
-                .eq(AipPlanDO::getId, plan.getId())
-                .set(AipPlanDO::getTotalCount, nextTotal)
-                .set(AipPlanDO::getTotalAmount, nextAmt)
-                .set(AipPlanDO::getFailCount, 0)
-                .set(AipPlanDO::getLastExecDate, execDate)
-                .set(AipPlanDO::getNextExecDate, nextExec)
-                .set(AipPlanDO::getLastExecStatus, "SUCCESS")
-                .set(AipPlanDO::getLastExecMsg, truncate(msg, 195)));
-
-        AipExecLogDO logDO = new AipExecLogDO();
-        logDO.setPlanId(plan.getId());
-        logDO.setPlanNo(plan.getPlanNo());
-        logDO.setExecDate(execDate);
-        logDO.setStatus("SUCCESS");
-        logDO.setOrderId(order.getId());
-        logDO.setOrderNo(order.getOrderNo());
-        logDO.setAmount(plan.getAmount());
-        logDO.setMessage(truncate(msg, 195));
-        aipExecLogMapper.insert(logDO);
-        return logDO;
-    }
-
-    private AipExecLogDO recordFailure(AipPlanDO plan, LocalDate execDate, LocalDate nextExec, String errMsg) {
-        int nextFail = (plan.getFailCount() == null ? 0 : plan.getFailCount()) + 1;
-        aipPlanMapper.update(null, new LambdaUpdateWrapper<AipPlanDO>()
-                .eq(AipPlanDO::getId, plan.getId())
-                .set(AipPlanDO::getFailCount, nextFail)
-                .set(AipPlanDO::getLastExecDate, execDate)
-                .set(AipPlanDO::getNextExecDate, nextExec)
-                .set(AipPlanDO::getLastExecStatus, "FAILED")
-                .set(AipPlanDO::getLastExecMsg, errMsg));
-
-        AipExecLogDO logDO = new AipExecLogDO();
-        logDO.setPlanId(plan.getId());
-        logDO.setPlanNo(plan.getPlanNo());
-        logDO.setExecDate(execDate);
-        logDO.setStatus("FAILED");
-        logDO.setAmount(plan.getAmount());
-        logDO.setMessage(errMsg);
-        aipExecLogMapper.insert(logDO);
-        return logDO;
     }
 
     private int normalizeCycleValue(String cycleType, Integer rawVal) {

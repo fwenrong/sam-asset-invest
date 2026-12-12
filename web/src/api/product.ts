@@ -53,6 +53,11 @@ export interface ProductRow {
   raiseEndDate?: string
   closedEndDate?: string
   raiseInterestRate?: string
+  minEstablishAmount?: string
+  minEstablishHolders?: number
+  raiseFailReason?: string
+  liquidateDate?: string
+  liquidateReason?: string
   hugeRedeemEnabled?: number
   hugeRedeemThreshold?: string
   hugeRedeemPolicy?: string
@@ -62,7 +67,7 @@ export interface ProductRow {
   quickRedeemAdvanceBalance?: string
   profit10k?: string
   annualized7d?: string
-  status: number // 0 正常 1 暂停申购 2 清算中 3 募集中 4 封闭期
+  status: number // 0 正常 1 暂停申购 2 清算中 3 募集中 4 封闭期 5 募集失败 6 已清盘
   remark?: string
   createTime: string
   /** 募集账户（缴款入金）：开户行 */
@@ -112,6 +117,8 @@ export interface ProductSave {
   raiseEndDate?: string
   closedEndDate?: string
   raiseInterestRate?: string
+  minEstablishAmount?: number
+  minEstablishHolders?: number
   hugeRedeemEnabled?: number
   hugeRedeemThreshold?: string
   hugeRedeemPolicy?: string
@@ -172,6 +179,8 @@ export interface ProductRulesSave {
   raiseEndDate?: string
   closedEndDate?: string
   raiseInterestRate?: number
+  minEstablishAmount?: number | null
+  minEstablishHolders?: number | null
   hugeRedeemEnabled?: number
   hugeRedeemThreshold?: number
   hugeRedeemPolicy?: string

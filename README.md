@@ -83,7 +83,7 @@ web/                   Vue3 前端（/api 代理到后端 48080）
 2. **状态机**：订单（SUBMIT→PAID→CONFIRMED→REGISTERED / COMPLETED，任意非终态可 CANCELLED）与清算单据（PENDING→ARRIVED / TRANSFERRED→COMPLETED）每次转移必须走「条件更新守卫」（`UPDATE ... WHERE status = 期望原态`，影响行数 0 即并发冲突）并追加 `*_log` 日志。分红方案状态链同理（`claimStatus`）。
 3. **持仓原子性**：一切持仓变更必须先 `lockOrCreateHolding`（`SELECT ... FOR UPDATE`）行锁，锁序恒为 **持仓行 → 订单行**；台账分录的 `after_shares` 必须在行锁内计算。
 4. **批量处理不包整体事务**：`batchConfirm` 逐单独立事务 + 每单 try/catch（整体事务下内层异常会标记 rollback-only，捕获后提交仍抛 `UnexpectedRollbackException`），并保留 CONFIRMED 未登记的恢复扫描。
-5. **单号**：一律走 `SerialService`（`biz_serial` 号段表，事务内行锁步进），禁止 count+1。**号段行初始化/漂移后必须与存量最大号对齐**（参见 V9 迁移）——号段值落后于业务表会重放撞号。
+5. **单号**：一律走 `SerialService`（`biz_serial` 号段表，事务内行锁步进），禁止 count+1。**号段行初始化/漂移后必须与存量最大号对齐**（参见 [02_init_dml.sql](sam-server/src/main/resources/db/init/02_init_dml.sql)）——号段值落后于业务表会重放撞号。
 6. **幂等**：下单携带 `client_req_id`（唯一约束兜底，重复提交返回既有订单）；缴款/返款单、分红明细以唯一键防重。
 7. **禁止整实体回写**：并发下会把读取时的旧状态覆盖回去；更新必须定向列（LambdaUpdateWrapper set）。
 8. **聚合优先**：跨行统计（日终核对、清算 KPI）用 SQL `GROUP BY`，禁止全表加载进内存。
@@ -94,7 +94,7 @@ web/                   Vue3 前端（/api 代理到后端 48080）
 
 本地运行需要 JDK 25、Maven 3.9+、MySQL 8.4、Redis 和 Node 20.19+。
 
-先在 MySQL 创建 `sam_invest`，在该库依次执行 [建表脚本](sam-server/src/main/resources/db/init/01_init_ddl.sql)和[初始化数据脚本](sam-server/src/main/resources/db/init/02_init_dml.sql)。初始化数据包含演示账号与虚构主数据。后端启动时，Flyway 对已初始化的库建立基线，并执行 `db/migration/` 下后续发布的增量脚本。连接参数见 [application.yaml](sam-server/src/main/resources/application.yaml)。
+先在 MySQL 创建 `sam_invest`，在该库依次执行 [建表脚本](sam-server/src/main/resources/db/init/01_init_ddl.sql)和[初始化数据脚本](sam-server/src/main/resources/db/init/02_init_dml.sql)（全量表结构与初始数据已全部整理合入 `db/init/`）。初始化数据包含演示账号与虚构主数据。后端启动时，Flyway 对已初始化的库建立基线，后续新发布版本增量脚本可放于 `db/migration/`。连接参数见 [application.yaml](sam-server/src/main/resources/application.yaml)。
 
 ```bash
 # 后端
@@ -107,12 +107,10 @@ cd web && npm install
 npm run dev -- --port 5175                          # http://localhost:5175（/api 代理到 48080）
 ```
 
-Docker Compose 提供 MySQL 和后端。启动 MySQL 后，在容器数据库执行同样的初始化脚本。通过 Compose 的 `backend.environment` 注入容器可访问的 `SAM_REDIS_HOST` 和 `SAM_REDIS_PORT`，再启动后端。
+Docker Compose 已内置 MySQL 8.4（启动自动挂载 `db/init/` 初始化）、Redis 7 与后端服务，可直接一键拉起：
 
 ```bash
-docker compose up -d mysql
-# 初始化数据库，并配置容器可访问的 Redis 后执行下一条命令
-docker compose up -d backend
+docker compose up -d
 # 后端: http://127.0.0.1:48080/swagger-ui/index.html
 # 前端: cd web && npm install && npm run dev -- --port 5175
 ```
@@ -133,10 +131,13 @@ docker compose up -d backend
 ## 验证脚本
 
 ```bash
-node scripts/concurrency-test.mjs   # 11 项并发断言：单号唯一/幂等/超额赎回竞态/分红双发/批量失败隔离/日终核对
-node scripts/load-test.mjs          # 50 并发下单 + 150 单确认登记吞吐
-node scripts/p0-settlement-test.mjs # HTTP 受理后断开、正式净值与 OFD 回盘、对账防重和日终差异
-node scripts/p03-p04-test.mjs       # TraceId/Prometheus/风控证据快照、RSA2网关防重放、外接TA 01->02/03/04及持仓快照
+node scripts/verify-all.mjs          # 一键自动化编排：静态审计 + 空库 db/init 初始化 + 启动服务端 + 全量 P0/P1/并发/压测（CI 同源）
+node scripts/concurrency-test.mjs    # 11 项并发断言：单号唯一/幂等/超额赎回竞态/分红双发/批量失败隔离/日终核对
+node scripts/load-test.mjs           # 50 并发下单 + 150 单确认登记吞吐
+node scripts/p0-settlement-test.mjs  # HTTP 受理后断开、正式净值与 OFD 回盘、对账防重和日终差异
+node scripts/p03-p04-test.mjs        # TraceId/Prometheus/风控证据快照、RSA2网关防重放、外接TA 01->02/03/04及持仓快照
+node scripts/p1-monitor-risk-export-test.mjs # SSE 断线游标补拉、盘中异常与签名告警、风控规则版本/黑名单及导出审计中心
+node scripts/p2-lifecycle-test.mjs   # 募集门槛与到期失败自动本息退款、二阶段产品清盘冻结/双人复核/份额归零与返款闭环
 powershell -ExecutionPolicy Bypass -File scripts/backup-restore-drill.ps1 # MySQL + Redis 备份与隔离恢复核对（Linux 用 .sh）
 ```
 

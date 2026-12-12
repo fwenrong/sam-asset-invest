@@ -52,6 +52,7 @@ web/（前端，独立 npm 工程）
 7. **统计**：跨行聚合用 SQL GROUP BY（参照 `ShareLedgerEntryMapper.aggregateShares` / `SettlementBillMapper.aggregateByBizStatus`），禁止全表加载
 8. **外部依赖接口化**。沿用 `BankGatewayAdapter`、`NavSource`、`FeeCalculator`。银行适配器接入时验证渠道幂等、异步回执和对账行为，净值适配器接入时验证来源和适用净值日。
 9. **错误码分段**：每模块独立 `ErrorCodeConstants`，按模块分段（system 1-002、customer 1-003、product 1-004、trade 1-005、settlement 1-006、holding 1-007、ta 1-008、dividend 1-009）
+10. **Service / Manager 分层与最小原子事务原则**：`service.manager.*Manager` 作为**最小原子数据库事务**的唯一载体（`@Transactional` / `PROPAGATION_REQUIRES_NEW` 仅出现在 `*Manager` 与基础设施 `SerialService`）；禁止在 `*ServiceImpl`、`ExportCenterService`、`*PortImpl` 内直接持有事务模板或 `@Transactional`。所有前置参数校验与组装、权限检查、分布式锁获取、Redis 访问（`TradeCalendarService`、防重放 Nonce）以及外部 HTTP 调用（`BankGatewayAdapter`、`NavSource`、Webhook 推送、四要素核验）必须在事务外完成，参数准备就绪后再调用 `*Manager` 执行最小原子事务提交（在 `Manager` 内仅做行锁/条件状态更新守卫与必要的关联落库）。
 
 ## 数据库迁移（Flyway）
 
@@ -87,6 +88,7 @@ web/（前端，独立 npm 工程）
 1. **JDK 25 全量构建**：`mvn -s mvn-settings.xml -DskipTests clean install`（前端：`cd web && npm run build`）
 2. **JDK 25 真实启动验证**：确认本地 MySQL 8.4 已初始化且 Redis 可连通，再执行 `java -jar sam-server/target/sam-server.jar`（确认 Flyway 校验或迁移成功，日志输出 `Started InvestServerApplication`）
 3. **脚本回归全绿**：
+   - 推荐一键全链路编排（静态审计 + 空库 `db/init/` 初始化 + 启动服务端 + 全量 P0/P1/并发/压测）：`node scripts/verify-all.mjs`（按需加 `SAM_RUN_BACKUP_DRILL=true` 并指定 `SAM_REDIS_PORT`）
    - `node scripts/concurrency-test.mjs`（11 项断言：20 并发下单唯一、幂等重放、超额赎回竞态、分红双发竞态、批量失败隔离、日终核对零差异）
    - `node scripts/load-test.mjs`（50 并发下单 + 150 单确认登记吞吐）
    - 涉及清算、正式净值或日终对账时，在新演示库运行 `node scripts/p0-settlement-test.mjs`。并发和负载脚本使用已录入申请日正式净值的演示库。

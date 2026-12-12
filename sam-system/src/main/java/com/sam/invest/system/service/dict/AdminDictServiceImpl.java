@@ -13,10 +13,10 @@ import com.sam.invest.system.dal.mysql.SysDictDataMapper;
 import com.sam.invest.system.dal.mysql.SysDictTypeMapper;
 import com.sam.invest.system.enums.ErrorCodeConstants;
 import com.sam.invest.system.service.AdminDictService;
+import com.sam.invest.system.service.manager.SystemAdminManager;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.util.List;
@@ -36,6 +36,7 @@ public class AdminDictServiceImpl implements AdminDictService {
 
     private final SysDictTypeMapper typeMapper;
     private final SysDictDataMapper dataMapper;
+    private final SystemAdminManager systemAdminManager;
 
     @Override
     public PageResult<SysDictTypeDO> getTypePage(DictTypePageReqVO pageReqVO) {
@@ -81,7 +82,6 @@ public class AdminDictServiceImpl implements AdminDictService {
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public void deleteType(Long id) {
         requireType(id);
         Long dataCount = dataMapper.selectCount(new LambdaQueryWrapper<SysDictDataDO>()
@@ -89,7 +89,7 @@ public class AdminDictServiceImpl implements AdminDictService {
         if (dataCount != null && dataCount > 0) {
             throw ErrorCodeConstants.DICT_TYPE_HAS_DATA.exception();
         }
-        typeMapper.deleteById(id);
+        systemAdminManager.deleteDictTypeAtomically(id);
     }
 
     @Override

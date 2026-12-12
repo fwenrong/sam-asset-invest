@@ -1,16 +1,16 @@
 package com.sam.invest.settlement.service.gateway;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.sam.invest.common.exception.ServiceException;
 import com.sam.invest.common.pojo.PageResult;
+import com.sam.invest.common.realtime.RealtimeEventCmd;
 import com.sam.invest.common.sequence.SerialService;
 import com.sam.invest.customer.dal.dataobject.CustomerDO;
 import com.sam.invest.customer.dal.mysql.CustomerMapper;
 import com.sam.invest.customer.port.BankCardVerifyPort;
 import com.sam.invest.customer.port.CustomerFundGatewayPort;
-import com.sam.invest.customer.service.CustomerFundAccountService;
+import com.sam.invest.settlement.controller.flow.vo.BankReconcileImportReqVO;
 import com.sam.invest.settlement.controller.gateway.vo.BankGatewayChannelSaveReqVO;
 import com.sam.invest.settlement.dal.dataobject.BankCardVerifyLogDO;
 import com.sam.invest.settlement.dal.dataobject.BankGatewayChannelDO;
@@ -23,18 +23,14 @@ import com.sam.invest.settlement.gateway.BankGatewayAdapter;
 import com.sam.invest.settlement.gateway.GatewayCryptoUtil;
 import com.sam.invest.settlement.gateway.SamGatewayProperties;
 import com.sam.invest.settlement.service.BankReconcileService;
-import com.sam.invest.settlement.service.SettlementService;
-import com.sam.invest.settlement.controller.flow.vo.BankReconcileImportReqVO;
+import com.sam.invest.settlement.service.manager.BankGatewayManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.dao.DuplicateKeyException;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -71,11 +67,10 @@ public class BankGatewayServiceImpl implements BankGatewayService, BankCardVerif
     private final SamGatewayProperties properties;
     private final List<BankGatewayAdapter> adapters;
     private final JsonMapper jsonMapper;
-    private final ObjectProvider<SettlementService> settlementServiceProvider;
-    private final ObjectProvider<CustomerFundAccountService> fundAccountServiceProvider;
     private final ObjectProvider<BankReconcileService> reconcileServiceProvider;
     private final ObjectProvider<StringRedisTemplate> redisTemplateProvider;
-    private final PlatformTransactionManager transactionManager;
+    private final ApplicationEventPublisher eventPublisher;
+    private final BankGatewayManager bankGatewayManager;
 
     @Override
     public List<BankGatewayChannelDO> listChannels() {
@@ -83,25 +78,12 @@ public class BankGatewayServiceImpl implements BankGatewayService, BankCardVerif
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public BankGatewayChannelDO updateChannel(BankGatewayChannelSaveReqVO reqVO) {
         BankGatewayChannelDO exists = channelMapper.selectByChannelCode(reqVO.getChannelCode());
         if (exists == null) {
             throw new ServiceException(404, "网关通道不存在：" + reqVO.getChannelCode());
         }
-        String op = getUsernameOrSystem();
-        channelMapper.update(null, new LambdaUpdateWrapper<BankGatewayChannelDO>()
-                .eq(BankGatewayChannelDO::getId, exists.getId())
-                .set(reqVO.getEnabled() != null, BankGatewayChannelDO::getEnabled, reqVO.getEnabled())
-                .set(reqVO.getAsyncMode() != null, BankGatewayChannelDO::getAsyncMode, reqVO.getAsyncMode())
-                .set(reqVO.getPriority() != null, BankGatewayChannelDO::getPriority, reqVO.getPriority())
-                .set(reqVO.getEndpointUrl() != null, BankGatewayChannelDO::getEndpointUrl, Objects.toString(reqVO.getEndpointUrl(), "").trim())
-                .set(reqVO.getMerchantId() != null, BankGatewayChannelDO::getMerchantId, Objects.toString(reqVO.getMerchantId(), "").trim())
-                .set(StringUtils.hasText(reqVO.getSignType()), BankGatewayChannelDO::getSignType, reqVO.getSignType() != null ? reqVO.getSignType().trim().toUpperCase() : null)
-                .set(StringUtils.hasText(reqVO.getStatementPath()), BankGatewayChannelDO::getStatementPath, reqVO.getStatementPath() != null ? reqVO.getStatementPath().trim() : null)
-                .set(reqVO.getRemark() != null, BankGatewayChannelDO::getRemark, Objects.toString(reqVO.getRemark(), "").trim())
-                .set(BankGatewayChannelDO::getUpdater, op));
-        return channelMapper.selectById(exists.getId());
+        return bankGatewayManager.updateChannelAtomically(exists.getId(), reqVO, getUsernameOrSystem());
     }
 
     @Override
@@ -127,7 +109,6 @@ public class BankGatewayServiceImpl implements BankGatewayService, BankCardVerif
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public GatewaySubmitOutcome submitBillOrder(SettlementBillDO bill, String bizType, String channelCode, String remark) {
         BankGatewayChannelDO channel = resolveChannel(channelCode, bizType, bill.getBankName());
         BankGatewayAdapter adapter = resolveAdapter(channel.getProviderType());
@@ -154,7 +135,7 @@ public class BankGatewayServiceImpl implements BankGatewayService, BankCardVerif
 
         if ("HTTP_REST".equals(channel.getProviderType())) {
             txn.setStatus("PREPARED");
-            gatewayTxnMapper.insert(txn);
+            bankGatewayManager.insertBillGatewayTxnAtomically(txn);
             return new GatewaySubmitOutcome(channel.getChannelCode(), channel.getChannelName(),
                     txn.getGatewayTxnNo(), null, true, "资金指令已保存，等待通道发送");
         }
@@ -166,10 +147,6 @@ public class BankGatewayServiceImpl implements BankGatewayService, BankCardVerif
         txn.setRequestPayload(truncate(res.rawPayload(), 1500));
 
         if (!res.accepted() || "REJECTED".equals(res.resultStatus())) {
-            txn.setStatus("FAILED");
-            txn.setFailReason(res.failReason());
-            txn.setSettledTime(LocalDateTime.now());
-            gatewayTxnMapper.insert(txn);
             throw new ServiceException(400, "通道受理失败：" + (StringUtils.hasText(res.failReason()) ? res.failReason() : "通道拒绝"));
         }
 
@@ -178,7 +155,7 @@ public class BankGatewayServiceImpl implements BankGatewayService, BankCardVerif
             txn.setStatus("SUCCESS");
             txn.setSettledTime(LocalDateTime.now());
         }
-        gatewayTxnMapper.insert(txn);
+        bankGatewayManager.insertBillGatewayTxnAtomically(txn);
 
         return new GatewaySubmitOutcome(
                 channel.getChannelCode(),
@@ -213,7 +190,6 @@ public class BankGatewayServiceImpl implements BankGatewayService, BankCardVerif
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public CapitalTransferResult submitCustomerCapital(CapitalTransferRequest req) {
         CapitalTransferResult existing = findByClientReqId(req.clientReqId(), req.bizType(), req.fundAccountId(), req.amountFen());
         if (existing != null) {
@@ -250,7 +226,7 @@ public class BankGatewayServiceImpl implements BankGatewayService, BankCardVerif
                 throw new ServiceException(400, "外部资金指令必须携带客户端幂等键");
             }
             txn.setStatus("PREPARED");
-            BankGatewayTxnDO inserted = safeInsertGatewayTxn(txn);
+            BankGatewayTxnDO inserted = bankGatewayManager.safeInsertGatewayTxnAtomically(txn);
             if (inserted != txn) {
                 return replayCapital(inserted, req.bizType(), req.fundAccountId(), req.amountFen());
             }
@@ -265,10 +241,6 @@ public class BankGatewayServiceImpl implements BankGatewayService, BankCardVerif
         txn.setRequestPayload(truncate(res.rawPayload(), 1500));
 
         if (!res.accepted() || "REJECTED".equals(res.resultStatus())) {
-            txn.setStatus("FAILED");
-            txn.setFailReason(res.failReason());
-            txn.setSettledTime(LocalDateTime.now());
-            safeInsertGatewayTxn(txn);
             throw new ServiceException(400, "通道受理失败：" + (StringUtils.hasText(res.failReason()) ? res.failReason() : "通道拒绝"));
         }
 
@@ -277,7 +249,7 @@ public class BankGatewayServiceImpl implements BankGatewayService, BankCardVerif
             txn.setStatus("SUCCESS");
             txn.setSettledTime(LocalDateTime.now());
         }
-        BankGatewayTxnDO inserted = safeInsertGatewayTxn(txn);
+        BankGatewayTxnDO inserted = bankGatewayManager.safeInsertGatewayTxnAtomically(txn);
         if (!Objects.equals(inserted.getGatewayTxnNo(), txn.getGatewayTxnNo())) {
             return replayCapital(inserted, req.bizType(), req.fundAccountId(), req.amountFen());
         }
@@ -294,25 +266,19 @@ public class BankGatewayServiceImpl implements BankGatewayService, BankCardVerif
 
     @Scheduled(fixedDelayString = "${sam.gateway.recovery-delay-ms:15000}")
     public void recoverGatewayInstructions() {
-        TransactionTemplate tx = new TransactionTemplate(transactionManager);
         for (BankGatewayTxnDO txn : gatewayTxnMapper.selectPreparedBatch(5)) {
             try {
                 BankGatewayChannelDO channel = channelMapper.selectByChannelCode(txn.getChannelCode());
                 if (channel == null || !Integer.valueOf(1).equals(channel.getEnabled())
                         || !"HTTP_REST".equals(channel.getProviderType())) {
                     log.warn("[gatewayDispatch] txn={} channel unavailable", txn.getGatewayTxnNo());
-                    touchPending(txn, "PREPARED");
+                    bankGatewayManager.touchPendingAtomically(txn.getId(), "PREPARED");
                     continue;
                 }
                 BankGatewayAdapter adapter = resolveAdapter(channel.getProviderType());
                 adapter.validateSubmission(channel);
                 CustomerDO customer = txn.getCustomerId() == null ? null : customerMapper.selectById(txn.getCustomerId());
-                int claimed = gatewayTxnMapper.update(null, new LambdaUpdateWrapper<BankGatewayTxnDO>()
-                        .eq(BankGatewayTxnDO::getId, txn.getId())
-                        .eq(BankGatewayTxnDO::getStatus, "PREPARED")
-                        .set(BankGatewayTxnDO::getStatus, "PROCESSING")
-                        .set(BankGatewayTxnDO::getSubmittedTime, LocalDateTime.now()));
-                if (claimed == 0) {
+                if (bankGatewayManager.claimPreparedAtomically(txn.getId()) == 0) {
                     continue;
                 }
                 BankGatewayAdapter.GatewaySubmitResult response = adapter.submitTransfer(
@@ -320,14 +286,12 @@ public class BankGatewayServiceImpl implements BankGatewayService, BankCardVerif
                 if (!response.accepted() || "REJECTED".equals(response.resultStatus())
                         || "FINAL_SUCCESS".equals(response.resultStatus())) {
                     String terminal = response.accepted() && "FINAL_SUCCESS".equals(response.resultStatus()) ? "SUCCESS" : "FAILED";
-                    tx.executeWithoutResult(status -> applyTerminalOutcome(txn.getGatewayTxnNo(), response.providerTxnNo(),
-                            terminal, response.failReason(), response.rawPayload(), "GATEWAY_SUBMIT"));
-                } else {
-                    gatewayTxnMapper.update(null, new LambdaUpdateWrapper<BankGatewayTxnDO>()
-                            .eq(BankGatewayTxnDO::getId, txn.getId())
-                            .eq(BankGatewayTxnDO::getStatus, "PROCESSING")
-                            .set(StringUtils.hasText(response.providerTxnNo()), BankGatewayTxnDO::getProviderTxnNo,
-                                    response.providerTxnNo()));
+                    Map<String, Object> outcome = bankGatewayManager.applyTerminalOutcomeAtomically(
+                            txn.getGatewayTxnNo(), response.providerTxnNo(), terminal,
+                            response.failReason(), response.rawPayload(), "GATEWAY_SUBMIT");
+                    publishOutcomeEventIfFresh(outcome);
+                } else if (StringUtils.hasText(response.providerTxnNo())) {
+                    bankGatewayManager.updateProviderTxnNoAtomically(txn.getId(), response.providerTxnNo());
                 }
             } catch (Exception ex) {
                 log.warn("[gatewayDispatch] txn={} needs status check ({})", txn.getGatewayTxnNo(),
@@ -337,15 +301,7 @@ public class BankGatewayServiceImpl implements BankGatewayService, BankCardVerif
         pollProcessingTransactions(null, 5);
     }
 
-    private void touchPending(BankGatewayTxnDO txn, String status) {
-        gatewayTxnMapper.update(null, new LambdaUpdateWrapper<BankGatewayTxnDO>()
-                .eq(BankGatewayTxnDO::getId, txn.getId())
-                .eq(BankGatewayTxnDO::getStatus, status)
-                .set(BankGatewayTxnDO::getUpdateTime, LocalDateTime.now()));
-    }
-
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public VerifyResult verifyFourFactor(VerifyRequest req) {
         BankGatewayChannelDO channel = resolveChannel(req.channelCode(), "VERIFY4", req.bankName());
         BankGatewayAdapter adapter = resolveAdapter(channel.getProviderType());
@@ -373,13 +329,12 @@ public class BankGatewayServiceImpl implements BankGatewayService, BankCardVerif
         logRow.setVerifyTime(LocalDateTime.now());
         logRow.setCreator(getUsernameOrSystem());
         logRow.setUpdater(getUsernameOrSystem());
-        verifyLogMapper.insert(logRow);
+        bankGatewayManager.insertVerifyLogAtomically(logRow);
 
         return new VerifyResult(res.passed(), channel.getChannelCode(), res.traceNo(), res.failReason(), verifyNo);
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> handleWebhookCallback(String channelCode, String timestamp, String signature,
                                                      String nonce, String rawBody) {
         BankGatewayChannelDO channel = channelMapper.selectByChannelCode(channelCode);
@@ -398,7 +353,10 @@ public class BankGatewayServiceImpl implements BankGatewayService, BankCardVerif
         String providerTxnNo = root.path("providerTxnNo").asString("");
         String status = root.path("status").asString("");
         String failReason = root.path("failReason").asString("");
-        return applyTerminalOutcome(gatewayTxnNo, providerTxnNo, status, failReason, rawBody, "WEBHOOK:" + channelCode);
+        Map<String, Object> res = bankGatewayManager.applyTerminalOutcomeAtomically(
+                gatewayTxnNo, providerTxnNo, status, failReason, rawBody, "WEBHOOK:" + channelCode);
+        publishOutcomeEventIfFresh(res);
+        return res;
     }
 
     @Override
@@ -453,7 +411,6 @@ public class BankGatewayServiceImpl implements BankGatewayService, BankCardVerif
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> manualTriggerCallback(String gatewayTxnNo, String targetStatus, String failReason) {
         BankGatewayTxnDO txn = gatewayTxnMapper.selectByGatewayTxnNo(gatewayTxnNo);
         if (txn == null) {
@@ -465,13 +422,15 @@ public class BankGatewayServiceImpl implements BankGatewayService, BankCardVerif
         }
         String op = getUsernameOrSystem();
         String payload = "{\"manualSimulation\":true,\"operator\":\"" + op + "\",\"status\":\"" + targetStatus + "\"}";
-        return applyTerminalOutcome(gatewayTxnNo, txn.getProviderTxnNo(), targetStatus, failReason, payload, "MANUAL_SIM:" + op);
+        Map<String, Object> res = bankGatewayManager.applyTerminalOutcomeAtomically(
+                gatewayTxnNo, txn.getProviderTxnNo(), targetStatus, failReason, payload, "MANUAL_SIM:" + op);
+        publishOutcomeEventIfFresh(res);
+        return res;
     }
 
     @Override
     public Map<String, Object> pollProcessingTransactions(String channelCode, int limit) {
         List<BankGatewayTxnDO> list = gatewayTxnMapper.selectProcessingBatch(channelCode, limit <= 0 ? 50 : limit);
-        TransactionTemplate tx = new TransactionTemplate(transactionManager);
         int polled = 0;
         int settledSuccess = 0;
         int settledBounced = 0;
@@ -488,24 +447,21 @@ public class BankGatewayServiceImpl implements BankGatewayService, BankCardVerif
                 }
                 BankGatewayAdapter adapter = resolveAdapter(channel.getProviderType());
                 BankGatewayAdapter.GatewayQueryResult q = adapter.queryStatus(channel, txn);
-                String st = normalizeTerminalStatus(q.status());
+                String st = BankGatewayManager.normalizeTerminalStatus(q.status());
                 SamGatewayProperties.ChannelSecretConfig config = properties.getChannelConfig(txn.getChannelCode());
                 if ("NOT_FOUND".equals(st) && "HTTP_REST".equals(channel.getProviderType())
                         && config != null && config.isIdempotentSubmit()) {
-                    gatewayTxnMapper.update(null, new LambdaUpdateWrapper<BankGatewayTxnDO>()
-                            .eq(BankGatewayTxnDO::getId, txn.getId())
-                            .eq(BankGatewayTxnDO::getStatus, "PROCESSING")
-                            .eq(BankGatewayTxnDO::getSubmittedTime, txn.getSubmittedTime())
-                            .lt(BankGatewayTxnDO::getSubmittedTime, LocalDateTime.now()
-                                    .minusSeconds(Math.max(30L, properties.getTimeoutSeconds() * 2L)))
-                            .set(BankGatewayTxnDO::getStatus, "PREPARED"));
+                    LocalDateTime cutoff = LocalDateTime.now().minusSeconds(Math.max(30L, properties.getTimeoutSeconds() * 2L));
+                    bankGatewayManager.resetStaleProcessingToPreparedAtomically(
+                            txn.getId(), txn.getSubmittedTime(), cutoff);
                 }
                 if (!"SUCCESS".equals(st) && !"BOUNCED".equals(st) && !"FAILED".equals(st)) {
                     stillProcessing++;
                     continue;
                 }
-                Map<String, Object> outcome = tx.execute(status -> applyTerminalOutcome(
-                        txn.getGatewayTxnNo(), q.providerTxnNo(), st, q.failReason(), q.rawPayload(), "ACTIVE_POLL"));
+                Map<String, Object> outcome = bankGatewayManager.applyTerminalOutcomeAtomically(
+                        txn.getGatewayTxnNo(), q.providerTxnNo(), st, q.failReason(), q.rawPayload(), "ACTIVE_POLL");
+                publishOutcomeEventIfFresh(outcome);
                 if (outcome == null || Boolean.TRUE.equals(outcome.get("idempotent"))) {
                     continue;
                 }
@@ -518,7 +474,7 @@ public class BankGatewayServiceImpl implements BankGatewayService, BankCardVerif
                 failed++;
                 log.warn("[pollProcessing] txn={} poll error: {}", txn.getGatewayTxnNo(), ex.getClass().getSimpleName());
             } finally {
-                touchPending(txn, "PROCESSING");
+                bankGatewayManager.touchPendingAtomically(txn.getId(), "PROCESSING");
             }
         }
         Map<String, Object> res = new HashMap<>();
@@ -538,33 +494,14 @@ public class BankGatewayServiceImpl implements BankGatewayService, BankCardVerif
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public boolean settleMatchedBillGatewayTxn(Long billId, String bankTxnNo, String source) {
         if (billId == null) {
             return false;
         }
-        BankGatewayTxnDO openTxn = gatewayTxnMapper.selectOne(new LambdaQueryWrapper<BankGatewayTxnDO>()
-                .eq(BankGatewayTxnDO::getRefId, billId)
-                .in(BankGatewayTxnDO::getBizType, "BILL_PAYOUT", "BILL_WITHHOLD")
-                .in(BankGatewayTxnDO::getStatus, "PREPARED", "PROCESSING")
-                .orderByDesc(BankGatewayTxnDO::getId)
-                .last("LIMIT 1"));
-        if (openTxn == null) {
-            return false;
-        }
-        int updated = gatewayTxnMapper.update(null, new LambdaUpdateWrapper<BankGatewayTxnDO>()
-                .eq(BankGatewayTxnDO::getId, openTxn.getId())
-                .in(BankGatewayTxnDO::getStatus, "PREPARED", "PROCESSING")
-                .set(BankGatewayTxnDO::getStatus, "SUCCESS")
-                .set(StringUtils.hasText(bankTxnNo), BankGatewayTxnDO::getProviderTxnNo, bankTxnNo)
-                .set(BankGatewayTxnDO::getCallbackPayload, "{\"matchedByBankFlow\":\"" + source + "\"}")
-                .set(BankGatewayTxnDO::getSettledTime, LocalDateTime.now())
-                .set(BankGatewayTxnDO::getUpdater, source));
-        return updated > 0;
+        return bankGatewayManager.settleMatchedBillGatewayTxnAtomically(billId, bankTxnNo, source);
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public boolean tryMatchBankStatementForGatewayTxn(String summaryOrTxnNo, Long bankAmountFen, String bankTxnNo,
                                                        Integer direction, String counterAccountNo) {
         if (!StringUtils.hasText(summaryOrTxnNo) || bankAmountFen == null) {
@@ -584,93 +521,32 @@ public class BankGatewayServiceImpl implements BankGatewayService, BankCardVerif
                 || (StringUtils.hasText(counterAccountNo) && !Objects.equals(txn.getBankAccountNo(), counterAccountNo))) {
             return false;
         }
-        Map<String, Object> outcome = applyTerminalOutcome(txn.getGatewayTxnNo(), bankTxnNo, "SUCCESS", null,
-                null, "BANK_RECONCILE");
+        Map<String, Object> outcome = bankGatewayManager.applyTerminalOutcomeAtomically(
+                txn.getGatewayTxnNo(), bankTxnNo, "SUCCESS", null, null, "BANK_RECONCILE");
+        publishOutcomeEventIfFresh(outcome);
         return "SUCCESS".equals(outcome.get("status"));
     }
 
-    private Map<String, Object> applyTerminalOutcome(String gatewayTxnNo, String providerTxnNo, String targetStatus,
-                                                     String failReason, String payload, String source) {
-        String webhookChannel = source.startsWith("WEBHOOK:") ? source.substring("WEBHOOK:".length()) : null;
-        BankGatewayTxnDO txn = StringUtils.hasText(gatewayTxnNo)
-                ? gatewayTxnMapper.selectByGatewayTxnNo(gatewayTxnNo.trim())
-                : (StringUtils.hasText(providerTxnNo) ? gatewayTxnMapper.selectOne(new LambdaQueryWrapper<BankGatewayTxnDO>()
-                        .eq(BankGatewayTxnDO::getProviderTxnNo, providerTxnNo.trim())
-                        .eq(webhookChannel != null, BankGatewayTxnDO::getChannelCode, webhookChannel)) : null);
-        if (txn == null || (webhookChannel != null && !webhookChannel.equals(txn.getChannelCode()))) {
-            throw new ServiceException(404, "未找到匹配的网关流水：" + (gatewayTxnNo != null ? gatewayTxnNo : providerTxnNo));
+    private void publishOutcomeEventIfFresh(Map<String, Object> res) {
+        if (res == null || Boolean.TRUE.equals(res.get("idempotent"))) {
+            return;
         }
-        if (!"PROCESSING".equals(txn.getStatus()) && !"PREPARED".equals(txn.getStatus())) {
-            return terminalReplay(txn, targetStatus);
-        }
-
-        String finalStatus = normalizeTerminalStatus(targetStatus);
-        if (!"SUCCESS".equals(finalStatus) && !"BOUNCED".equals(finalStatus) && !"FAILED".equals(finalStatus)) {
-            throw new ServiceException(400, "非法回调状态：" + targetStatus);
-        }
-
-        String finalReason = "SUCCESS".equals(finalStatus) ? null
-                : (StringUtils.hasText(failReason) ? failReason.trim() : "银行通道退票或交易失败");
-        LocalDateTime now = LocalDateTime.now();
-
-        int updated = gatewayTxnMapper.update(null, new LambdaUpdateWrapper<BankGatewayTxnDO>()
-                .eq(BankGatewayTxnDO::getId, txn.getId())
-                .in(BankGatewayTxnDO::getStatus, "PROCESSING", "PREPARED")
-                .set(BankGatewayTxnDO::getStatus, finalStatus)
-                .set(StringUtils.hasText(providerTxnNo), BankGatewayTxnDO::getProviderTxnNo, providerTxnNo)
-                .set(BankGatewayTxnDO::getFailReason, finalReason)
-                .set(BankGatewayTxnDO::getCallbackPayload, truncate(payload, 2000))
-                .set(BankGatewayTxnDO::getNotifyCount, (txn.getNotifyCount() == null ? 0 : txn.getNotifyCount()) + 1)
-                .set(BankGatewayTxnDO::getSettledTime, now)
-                .set(BankGatewayTxnDO::getUpdater, source));
-        if (updated == 0) {
-            BankGatewayTxnDO current = gatewayTxnMapper.selectOne(new LambdaQueryWrapper<BankGatewayTxnDO>()
-                    .eq(BankGatewayTxnDO::getId, txn.getId()).last("FOR UPDATE"));
-            if (current != null && !"PROCESSING".equals(current.getStatus()) && !"PREPARED".equals(current.getStatus())) {
-                return terminalReplay(current, targetStatus);
-            }
-            throw new ServiceException(409, "网关流水状态并发变更，请刷新重试");
-        }
-
+        String finalStatus = Objects.toString(res.get("status"), "");
         boolean success = "SUCCESS".equals(finalStatus);
-        if ("BILL_PAYOUT".equals(txn.getBizType()) || "BILL_WITHHOLD".equals(txn.getBizType())) {
-            SettlementService settleSvc = settlementServiceProvider.getObject();
-            if (success) {
-                String pNo = StringUtils.hasText(providerTxnNo) ? providerTxnNo : txn.getGatewayTxnNo();
-                settleSvc.completeBillFromGateway(txn.getRefId(), pNo, source);
-            } else {
-                settleSvc.bounceBillFromGateway(txn.getRefId(), finalReason);
-            }
-        } else if ("CUSTOMER_RECHARGE".equals(txn.getBizType()) || "CUSTOMER_WITHDRAW".equals(txn.getBizType())) {
-            fundAccountServiceProvider.getObject().settleAsyncCapitalOrder(
-                    txn.getBizType(),
-                    txn.getFundAccountId(),
-                    txn.getAmount(),
-                    txn.getGatewayTxnNo(),
-                    txn.getChannelCode(),
-                    success,
-                    finalReason
-            );
-        }
-
-        Map<String, Object> result = new HashMap<>();
-        result.put("idempotent", false);
-        result.put("gatewayTxnNo", txn.getGatewayTxnNo());
-        result.put("status", finalStatus);
-        result.put("bizType", txn.getBizType());
-        result.put("refNo", txn.getRefNo());
-        result.put("failReason", finalReason);
-        return result;
-    }
-
-    private Map<String, Object> terminalReplay(BankGatewayTxnDO txn, String reportedStatus) {
-        boolean conflict = !txn.getStatus().equals(normalizeTerminalStatus(reportedStatus));
-        if (conflict) {
-            log.warn("[gatewayTerminal] conflicting result txn={}, recorded={}, reported={}", txn.getGatewayTxnNo(),
-                    txn.getStatus(), normalizeTerminalStatus(reportedStatus));
-        }
-        return Map.of("idempotent", true, "conflict", conflict, "gatewayTxnNo", txn.getGatewayTxnNo(),
-                "status", txn.getStatus(), "bizType", txn.getBizType());
+        String gatewayTxnNo = Objects.toString(res.get("gatewayTxnNo"), "");
+        String bizType = Objects.toString(res.get("bizType"), "");
+        String refNo = Objects.toString(res.get("refNo"), "");
+        String finalReason = Objects.toString(res.get("failReason"), "");
+        eventPublisher.publishEvent(RealtimeEventCmd.builder()
+                .topic(RealtimeEventCmd.TOPIC_SETTLE)
+                .eventType("GATEWAY_" + finalStatus)
+                .severity(success ? RealtimeEventCmd.SEV_INFO : RealtimeEventCmd.SEV_CRITICAL)
+                .bizNo(gatewayTxnNo)
+                .orgCode("HQ")
+                .title((success ? "银行通道完成：" : "银行通道异常(" + finalStatus + ")：") + gatewayTxnNo)
+                .detail(bizType + " / " + refNo + (StringUtils.hasText(finalReason) ? " · " + finalReason : ""))
+                .targetPath("/settlement")
+                .build());
     }
 
     private void verifyWebhookSecurity(BankGatewayChannelDO channel, String timestamp, String signature,
@@ -773,39 +649,9 @@ public class BankGatewayServiceImpl implements BankGatewayService, BankCardVerif
                 .orElseThrow(() -> new ServiceException(500, "缺少通道适配器实现：" + providerType));
     }
 
-    private BankGatewayTxnDO safeInsertGatewayTxn(BankGatewayTxnDO txn) {
-        try {
-            gatewayTxnMapper.insert(txn);
-            return txn;
-        } catch (DuplicateKeyException ex) {
-            if (StringUtils.hasText(txn.getClientReqId())) {
-                BankGatewayTxnDO existing = gatewayTxnMapper.selectOne(new LambdaQueryWrapper<BankGatewayTxnDO>()
-                        .eq(BankGatewayTxnDO::getClientReqId, txn.getClientReqId())
-                        .last("FOR UPDATE"));
-                if (existing != null) {
-                    return existing;
-                }
-            }
-            throw ex;
-        }
-    }
-
     private String nextGatewayTxnNo() {
         String key = serialService.dateKey("GW");
         return key + serialService.nextFormatted(key, 8);
-    }
-
-    private static String normalizeTerminalStatus(String raw) {
-        if (!StringUtils.hasText(raw)) {
-            return "PROCESSING";
-        }
-        return switch (raw.trim().toUpperCase()) {
-            case "SUCCESS", "ARRIVED", "COMPLETED", "OK" -> "SUCCESS";
-            case "BOUNCED", "RETURNED", "REFUND", "REFUNDED" -> "BOUNCED";
-            case "FAILED", "FAIL", "REJECTED", "ERROR" -> "FAILED";
-            case "PROCESSING", "PENDING", "ACCEPTED" -> "PROCESSING";
-            default -> raw.trim().toUpperCase();
-        };
     }
 
     private static String truncate(String s, int max) {

@@ -62,8 +62,20 @@ public interface TradeOrderService {
     TradeOrderDO splitDeferredRedeemOrder(TradeOrderDO sourceOrder, java.math.BigDecimal deferredShares,
                                           java.time.LocalDate targetTradeDate, String operator);
 
-    /** 查询指定产品已缴款认购订单列表（基金成立折算用） */
+    /** 查询指定产品已缴款认购订单列表（基金成立折算/募集失败退款用） */
     List<TradeOrderDO> findPaidSubscriptions(Long productId);
+
+    /** 查询指定产品所有待处理 SUBMIT 订单（募集失败撤单 / 发起清盘清理未缴款单） */
+    List<TradeOrderDO> findSubmitOrdersByProduct(Long productId);
+
+    /** 查询指定产品尚未结束（SUBMIT/PAID/CONFIRMED）的在途订单（产品清盘前校验用） */
+    List<TradeOrderDO> findNonFinalOrdersByProduct(Long productId);
+
+    /** 募集失败单笔自动撤单解冻（按 REQUIRES_NEW 隔离执行，适用于 SUBMIT 订单） */
+    void cancelOrderNewTx(Long orderId, String reason, String operator);
+
+    /** 募集失败已缴款认购单标记退款取消（PAID → CANCELLED，记录取消原因与日志） */
+    void markRaiseFailRefunded(Long orderId, String operator, String remark);
 
     /** 查询指定产品某受理日待确认普通赎回订单与净赎回份额统计 */
     List<TradeOrderDO> findDaySubmitRedeems(Long productId, java.time.LocalDate applyDate);

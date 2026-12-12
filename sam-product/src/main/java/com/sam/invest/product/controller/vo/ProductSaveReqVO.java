@@ -39,13 +39,15 @@ public class ProductSaveReqVO {
     /** 越级申购冷静期小时数（0=不启用，推荐24） */
     private Integer coolingPeriodHours;
 
-    /** 产品状态：0-正常 1-暂停申购 2-清算中 3-募集中 4-封闭期（新建默认0） */
+    /** 产品状态：0-正常 1-暂停申购 2-清算中 3-募集中 4-封闭期 5-募集失败 6-已清盘（新建默认0） */
     private Integer status;
 
     private LocalDate raiseStartDate;
     private LocalDate raiseEndDate;
     private LocalDate closedEndDate;
     private BigDecimal raiseInterestRate;
+    private Long minEstablishAmount;
+    private Integer minEstablishHolders;
     private Integer hugeRedeemEnabled;
     private BigDecimal hugeRedeemThreshold;
     private String hugeRedeemPolicy;

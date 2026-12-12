@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.sam.invest.common.exception.ServiceException;
 import com.sam.invest.common.lock.DistributedLockService;
 import com.sam.invest.common.pojo.PageResult;
+import com.sam.invest.common.realtime.RealtimeEventCmd;
 import com.sam.invest.common.sequence.SerialService;
 import com.sam.invest.common.util.MoneyUtil;
 import com.sam.invest.common.util.SerialNoGenerator;
@@ -26,6 +27,8 @@ import com.sam.invest.trade.controller.vo.OrderLogRespVO;
 import com.sam.invest.trade.controller.vo.OrderPageReqVO;
 import com.sam.invest.trade.controller.vo.OrderPreviewRespVO;
 import com.sam.invest.trade.controller.vo.OrderRespVO;
+import com.sam.invest.trade.dal.dataobject.RiskBlacklistDO;
+import com.sam.invest.trade.dal.dataobject.RiskRuleVersionDO;
 import com.sam.invest.trade.dal.dataobject.TradeOrderDO;
 import com.sam.invest.trade.dal.dataobject.TradeOrderLogDO;
 import com.sam.invest.trade.dal.mysql.FundSwitchOrderMapper;
@@ -34,17 +37,15 @@ import com.sam.invest.trade.dal.mysql.TradeOrderMapper;
 import com.sam.invest.trade.enums.ErrorCodeConstants;
 import com.sam.invest.trade.enums.OrderActionEnum;
 import com.sam.invest.trade.enums.OrderStatusEnum;
-import com.sam.invest.trade.event.OrderCancelledEvent;
+import com.sam.invest.trade.service.manager.TradeOrderManager;
 import com.sam.invest.trade.service.port.TradeFastRedeemPort;
 import com.sam.invest.trade.service.port.TradeHoldingPort;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.slf4j.MDC;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.context.annotation.Lazy;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
@@ -66,6 +67,7 @@ import static com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem;
  */
 @Slf4j
 @Service
+@RequiredArgsConstructor
 public class TradeOrderServiceImpl implements TradeOrderService {
 
     private static final int BIZ_TYPE_PURCHASE = 0;
@@ -79,48 +81,16 @@ public class TradeOrderServiceImpl implements TradeOrderService {
     private final ProductService productService;
     private final FeeCalculator feeCalculator;
     private final TradeHoldingPort holdingPort;
-    private final TradeFastRedeemPort fastRedeemPort;
     private final TradeRiskRuleHelper riskRuleHelper;
     private final SerialService serialService;
     private final TradeCalendarService tradeCalendarService;
     private final DistributedLockService lockService;
     private final ApplicationEventPublisher eventPublisher;
-    private final TransactionTemplate txTemplate;
     private final DataScopeService dataScopeService;
+    private final TradeOrderManager tradeOrderManager;
 
-    public TradeOrderServiceImpl(TradeOrderMapper orderMapper,
-                                 TradeOrderLogMapper orderLogMapper,
-                                 FundSwitchOrderMapper switchOrderMapper,
-                                 CustomerService customerService,
-                                 CustomerFundAccountService fundAccountService,
-                                 ProductService productService,
-                                 FeeCalculator feeCalculator,
-                                 TradeHoldingPort holdingPort,
-                                 @Lazy TradeFastRedeemPort fastRedeemPort,
-                                 TradeRiskRuleHelper riskRuleHelper,
-                                 SerialService serialService,
-                                 TradeCalendarService tradeCalendarService,
-                                 DistributedLockService lockService,
-                                 ApplicationEventPublisher eventPublisher,
-                                 PlatformTransactionManager transactionManager,
-                                 DataScopeService dataScopeService) {
-        this.orderMapper = orderMapper;
-        this.orderLogMapper = orderLogMapper;
-        this.switchOrderMapper = switchOrderMapper;
-        this.customerService = customerService;
-        this.fundAccountService = fundAccountService;
-        this.productService = productService;
-        this.feeCalculator = feeCalculator;
-        this.holdingPort = holdingPort;
-        this.fastRedeemPort = fastRedeemPort;
-        this.riskRuleHelper = riskRuleHelper;
-        this.serialService = serialService;
-        this.tradeCalendarService = tradeCalendarService;
-        this.lockService = lockService;
-        this.eventPublisher = eventPublisher;
-        this.txTemplate = new TransactionTemplate(transactionManager);
-        this.dataScopeService = dataScopeService;
-    }
+    @Autowired(required = false)
+    private RiskControlService riskControlService;
 
     @Override
     public OrderPreviewRespVO previewOrder(OrderCreateReqVO reqVO) {
@@ -153,12 +123,12 @@ public class TradeOrderServiceImpl implements TradeOrderService {
                     + reqVO.getCustomerId() + ":" + reqVO.getProductId();
             return lockService.executeWithLock(lockKey, 10_000L, 30_000L,
                     "同客户同产品限额核算中，请稍后重试",
-                    () -> txTemplate.execute(st -> createOrderInTx(reqVO)));
+                    () -> prepareAndCommitOrder(reqVO));
         }
-        return txTemplate.execute(st -> createOrderInTx(reqVO));
+        return prepareAndCommitOrder(reqVO);
     }
 
-    private OrderRespVO createOrderInTx(OrderCreateReqVO reqVO) {
+    private OrderRespVO prepareAndCommitOrder(OrderCreateReqVO reqVO) {
         if (StringUtils.hasText(reqVO.getClientReqId())) {
             TradeOrderDO existed = orderMapper.selectByClientReqId(reqVO.getClientReqId());
             if (existed != null) {
@@ -176,12 +146,24 @@ public class TradeOrderServiceImpl implements TradeOrderService {
                 ? applyDate
                 : tradeCalendarService.addTradingDays(applyDate, 1);
 
-        // 统一风控预检（客户/产品状态、15:00截点、封闭期/认购/冷静期、适当性、限额、费率试算）
         EvaluationResult eval = evaluateOrder(reqVO, customer, product, submitMoment, applyDate, true);
+        OrderPreviewRespVO preview = eval.preview();
+        boolean riskMismatchConfirmed = "MISMATCH_CONFIRMABLE".equals(preview.getRiskCheckStatus())
+                && Boolean.TRUE.equals(reqVO.getConfirmRiskMismatch());
+        String resolvedOrg = StringUtils.hasText(product.getOrgCode()) ? product.getOrgCode() : customer.getOrgCode();
+        String normOrg = DataScopeServiceImpl.normalizeOrg(resolvedOrg);
+        String evidenceJson = buildRiskEvidenceJson(
+                customer, product, preview, riskMismatchConfirmed, applyDate, confirmDate,
+                eval.activeRule(), eval.blacklistHit());
         if (eval.blockingException() != null) {
+            if (riskControlService != null && shouldPersistBlockEvidence(eval)) {
+                riskControlService.recordEvidence(
+                        reqVO.getBizType(), customer, product, null, null,
+                        eval.activeRule(), "BLOCK", eval.blacklistHit() != null,
+                        eval.blockingException().getMessage(), evidenceJson, normOrg, getUsernameOrSystem());
+            }
             throw eval.blockingException();
         }
-        OrderPreviewRespVO preview = eval.preview();
         int redeemMode = reqVO.getBizType() == BIZ_TYPE_PURCHASE
                 ? 0
                 : (reqVO.getRedeemMode() == null ? 0 : reqVO.getRedeemMode());
@@ -207,10 +189,10 @@ public class TradeOrderServiceImpl implements TradeOrderService {
         order.setLargeRedeemAction(reqVO.getLargeRedeemAction() != null ? reqVO.getLargeRedeemAction() : 0);
         order.setHugeFlag(0);
 
-        // 适当性越级确认冷静期（产品开启 coolingPeriodHours > 0 且客户签署确认）
-        int coolingHours = product.getCoolingPeriodHours() == null ? 0 : product.getCoolingPeriodHours();
-        boolean riskMismatchConfirmed = "MISMATCH_CONFIRMABLE".equals(preview.getRiskCheckStatus())
-                && Boolean.TRUE.equals(reqVO.getConfirmRiskMismatch());
+        int productCooling = product.getCoolingPeriodHours() == null ? 0 : product.getCoolingPeriodHours();
+        int ruleCooling = eval.activeRule() != null && eval.activeRule().getDefaultCoolingHours() != null
+                ? eval.activeRule().getDefaultCoolingHours() : 0;
+        int coolingHours = Math.max(productCooling, ruleCooling);
         if (reqVO.getBizType() == BIZ_TYPE_PURCHASE && riskMismatchConfirmed && coolingHours > 0) {
             order.setCoolingUntil(submitMoment.plusHours(coolingHours));
             order.setCallbackConfirmed(1);
@@ -231,90 +213,51 @@ public class TradeOrderServiceImpl implements TradeOrderService {
         }
         order.setRemark(remark);
         order.setClientReqId(reqVO.getClientReqId());
-        String resolvedOrg = StringUtils.hasText(product.getOrgCode()) ? product.getOrgCode() : customer.getOrgCode();
-        order.setOrgCode(DataScopeServiceImpl.normalizeOrg(resolvedOrg));
-        order.setRiskEvidenceJson(buildRiskEvidenceJson(customer, product, preview, riskMismatchConfirmed, applyDate, confirmDate));
+        order.setOrgCode(normOrg);
+        order.setRiskEvidenceJson(evidenceJson);
         order.setOrderNo(nextOrderNo(reqVO.getBizType()));
-        try {
-            orderMapper.insert(order);
-        } catch (DuplicateKeyException ex) {
-            // 并发同幂等键：另一请求已建单，返回既有订单
-            if (StringUtils.hasText(reqVO.getClientReqId())) {
-                TradeOrderDO existed = orderMapper.selectByClientReqId(reqVO.getClientReqId());
-                if (existed != null) {
-                    return getOrderDetail(existed.getId());
-                }
-            }
-            throw ex;
-        }
 
-        // 实时账户联动冻结 / T+0快赎即时到账
-        if (reqVO.getBizType() == BIZ_TYPE_PURCHASE) {
-            Long fundAccId = fundAccountService.freezeForPurchase(
-                    customer.getId(), reqVO.getFundAccountId(), initialAmount, order.getOrderNo());
-            orderMapper.update(null, new LambdaUpdateWrapper<TradeOrderDO>()
-                    .eq(TradeOrderDO::getId, order.getId())
-                    .set(TradeOrderDO::getFundAccountId, fundAccId));
-        } else if (redeemMode == 3) {
-            CustomerFundAccountDO targetAcc = fundAccountService.getPrimaryActiveAccount(
-                    customer.getId(), reqVO.getFundAccountId());
-            if (targetAcc == null) {
+        CustomerFundAccountDO targetAcc = null;
+        if (reqVO.getBizType() == BIZ_TYPE_REDEEM) {
+            targetAcc = fundAccountService.getPrimaryActiveAccount(customer.getId(), reqVO.getFundAccountId());
+            if (redeemMode == 3 && targetAcc == null) {
                 throw com.sam.invest.customer.enums.ErrorCodeConstants.FUND_ACCOUNT_BALANCE_INSUFFICIENT.exception(
                         "客户暂无正常状态的资金账户，无法接受 T+0 快赎到账");
             }
-            BigDecimal fastShares = preview.getEstimatedShares();
-            String op = getUsernameOrSystem();
-            TradeFastRedeemPort.FastRedeemOutcome out = fastRedeemPort.executeFastRedeem(
-                    order, product, targetAcc.getId(), fastShares, applyDate, op);
-            orderMapper.update(null, new LambdaUpdateWrapper<TradeOrderDO>()
-                    .eq(TradeOrderDO::getId, order.getId())
-                    .set(TradeOrderDO::getFundAccountId, targetAcc.getId())
-                    .set(TradeOrderDO::getShares, out.shares())
-                    .set(TradeOrderDO::getFrozenShares, BigDecimal.ZERO)
-                    .set(TradeOrderDO::getNav, out.nav())
-                    .set(TradeOrderDO::getAmount, out.amountFen())
-                    .set(TradeOrderDO::getFee, 0L)
-                    .set(TradeOrderDO::getAppliedFeeRate, BigDecimal.ZERO)
-                    .set(TradeOrderDO::getFeeRemark, "货币基金T+0快赎实时到账"));
-            advanceStatusInternal(order, OrderActionEnum.QUICK_REDEEM, op,
-                    "T+0快赎垫资实时到账，确认号：" + out.confirmNo());
-            return getOrderDetail(order.getId());
-        } else if (redeemMode == 2) {
-            BigDecimal freezeShares = holdingPort.freezeFullAvailableForRedeem(customer.getId(), product.getId());
-            long estAmount = Math.max(1L, MoneyUtil.toFen(freezeShares.multiply(product.getNav())));
-            CustomerFundAccountDO targetAcc = fundAccountService.getPrimaryActiveAccount(
-                    customer.getId(), reqVO.getFundAccountId());
-            orderMapper.update(null, new LambdaUpdateWrapper<TradeOrderDO>()
-                    .eq(TradeOrderDO::getId, order.getId())
-                    .set(TradeOrderDO::getFrozenShares, freezeShares)
-                    .set(TradeOrderDO::getShares, freezeShares)
-                    .set(TradeOrderDO::getAmount, estAmount)
-                    .set(targetAcc != null, TradeOrderDO::getFundAccountId, targetAcc != null ? targetAcc.getId() : null));
-        } else {
-            BigDecimal freezeShares = preview.getEstimatedShares();
-            holdingPort.freezeForRedeem(
-                    customer.getId(), product.getId(), freezeShares,
-                    product.getMinRedeemShares(), product.getMinHoldingShares());
-            CustomerFundAccountDO targetAcc = fundAccountService.getPrimaryActiveAccount(
-                    customer.getId(), reqVO.getFundAccountId());
-            orderMapper.update(null, new LambdaUpdateWrapper<TradeOrderDO>()
-                    .eq(TradeOrderDO::getId, order.getId())
-                    .set(TradeOrderDO::getFrozenShares, freezeShares)
-                    .set(TradeOrderDO::getShares, freezeShares)
-                    .set(TradeOrderDO::getAmount, initialAmount)
-                    .set(targetAcc != null, TradeOrderDO::getFundAccountId, targetAcc != null ? targetAcc.getId() : null));
         }
 
         String submitLogRemark = Boolean.TRUE.equals(preview.getAfterCutOff()) || !applyDate.equals(submitMoment.toLocalDate())
                 ? preview.getCutOffNotice()
                 : (order.getCallbackConfirmed() == 1
                         ? "已签署风险确认并进入" + coolingHours + "小时冷静期（待回访确认）" : null);
-        insertLog(order, null, OrderStatusEnum.SUBMIT, OrderActionEnum.SUBMIT, getUsernameOrSystem(), submitLogRemark);
-        return getOrderDetail(order.getId());
+        String operator = getUsernameOrSystem();
+
+        TradeOrderManager.CommitOrderResult commitRes = tradeOrderManager.commitOrderAtomically(
+                order, product, reqVO.getFundAccountId(), targetAcc,
+                preview.getEstimatedShares(), applyDate, operator, submitLogRemark);
+
+        if (!commitRes.duplicateHit() && !(reqVO.getBizType() == BIZ_TYPE_REDEEM && redeemMode == 3)) {
+            if (riskControlService != null) {
+                riskControlService.recordEvidence(
+                        reqVO.getBizType(), customer, product, order.getId(), order.getOrderNo(),
+                        eval.activeRule(), riskMismatchConfirmed ? "WARN" : "PASS", false,
+                        preview.getRiskCheckMessage(), evidenceJson, normOrg, operator);
+            }
+            eventPublisher.publishEvent(RealtimeEventCmd.builder()
+                    .topic(RealtimeEventCmd.TOPIC_TRADE)
+                    .eventType("ORDER_CREATED")
+                    .severity(riskMismatchConfirmed ? RealtimeEventCmd.SEV_WARN : RealtimeEventCmd.SEV_INFO)
+                    .bizNo(order.getOrderNo())
+                    .orgCode(order.getOrgCode())
+                    .title((reqVO.getBizType() == BIZ_TYPE_PURCHASE ? "新申购委托：" : "新赎回委托：") + order.getOrderNo())
+                    .detail(customer.getName() + " · " + product.getName() + " · ¥" + MoneyUtil.toYuanPlain(initialAmount))
+                    .targetPath("/trade")
+                    .build());
+        }
+        return getOrderDetail(commitRes.orderId());
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public void cancelOrder(OrderCancelReqVO reqVO) {
         TradeOrderDO order = getValidOrder(reqVO.getId());
         boolean inCoolingPaid = OrderStatusEnum.PAID.name().equals(order.getStatus())
@@ -323,34 +266,21 @@ public class TradeOrderServiceImpl implements TradeOrderService {
             throw ErrorCodeConstants.ORDER_STATUS_TRANSFER_INVALID.exception();
         }
         String operator = getUsernameOrSystem();
-        // 遵守全局锁序：持仓行 / 资金行 → 订单条件更新，并发下若状态已变更则回滚
-        if (order.getBizType() == BIZ_TYPE_REDEEM
-                && order.getFrozenShares() != null
-                && order.getFrozenShares().compareTo(BigDecimal.ZERO) > 0) {
-            holdingPort.unfreezeForRedeem(order.getCustomerId(), order.getProductId(), order.getFrozenShares());
-        } else if (order.getBizType() == BIZ_TYPE_PURCHASE && order.getFundAccountId() != null) {
-            if (inCoolingPaid) {
-                fundAccountService.creditInflow(order.getCustomerId(), order.getFundAccountId(),
-                        "COOLING_REFUND", order.getAmount(), order.getOrderNo(), null,
-                        "冷静期内无损强制撤单退还本金：" + order.getOrderNo());
-            } else {
-                fundAccountService.unfreezeForPurchase(order.getFundAccountId(), order.getAmount(),
-                        order.getOrderNo(), "撤单解冻资金：" + order.getOrderNo());
-            }
-        }
-        // 定向设置撤单原因并推进状态（内部条件更新守卫防并发）
-        TradeOrderDO updated = advanceStatusInternal(order, OrderActionEnum.CANCEL, operator, reqVO.getReason());
-        if (StringUtils.hasText(reqVO.getReason())) {
-            orderMapper.update(null, new LambdaUpdateWrapper<TradeOrderDO>()
-                    .eq(TradeOrderDO::getId, updated.getId())
-                    .set(TradeOrderDO::getCancelReason, reqVO.getReason()));
-        }
-        eventPublisher.publishEvent(new OrderCancelledEvent(
-                updated.getId(), updated.getOrderNo(), updated.getBizType(), operator));
+        tradeOrderManager.cancelOrderAtomically(order, inCoolingPaid, reqVO.getReason(), operator);
+        eventPublisher.publishEvent(RealtimeEventCmd.builder()
+                .topic(RealtimeEventCmd.TOPIC_TRADE)
+                .eventType("ORDER_CANCELLED")
+                .severity(RealtimeEventCmd.SEV_WARN)
+                .bizNo(order.getOrderNo())
+                .orgCode(order.getOrgCode())
+                .title("交易撤单：" + order.getOrderNo())
+                .detail(order.getCustomerName() + " · " + order.getProductName()
+                        + (StringUtils.hasText(reqVO.getReason()) ? " · " + reqVO.getReason() : ""))
+                .targetPath("/trade")
+                .build());
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public OrderRespVO confirmCallback(Long orderId, boolean pass, String remark) {
         TradeOrderDO order = getValidOrder(orderId);
         if (!Integer.valueOf(1).equals(order.getCallbackConfirmed())) {
@@ -358,57 +288,33 @@ public class TradeOrderServiceImpl implements TradeOrderService {
         }
         String operator = getUsernameOrSystem();
         if (pass) {
-            int updated = orderMapper.update(null, new LambdaUpdateWrapper<TradeOrderDO>()
-                    .eq(TradeOrderDO::getId, orderId)
-                    .eq(TradeOrderDO::getCallbackConfirmed, 1)
-                    .set(TradeOrderDO::getCallbackConfirmed, 2)
-                    .set(TradeOrderDO::getCallbackTime, java.time.LocalDateTime.now())
-                    .set(TradeOrderDO::getCallbackOperator, operator)
-                    .set(TradeOrderDO::getUpdater, operator));
-            if (updated == 0) {
-                throw ErrorCodeConstants.ORDER_STATUS_TRANSFER_INVALID.exception("回访确认状态已被并发修改");
-            }
-            OrderStatusEnum cur = OrderStatusEnum.valueOf(order.getStatus());
-            insertLog(order, cur, cur, OrderActionEnum.CALLBACK_CONFIRM, operator,
-                    StringUtils.hasText(remark) ? remark : "风险越级冷静期回访确认通过");
+            tradeOrderManager.confirmCallbackPassAtomically(order, operator, remark);
             return getOrderDetail(orderId);
         }
-        // 回访未通过：执行无损撤销并退还/解冻资金
-        orderMapper.update(null, new LambdaUpdateWrapper<TradeOrderDO>()
-                .eq(TradeOrderDO::getId, orderId)
-                .eq(TradeOrderDO::getCallbackConfirmed, 1)
-                .set(TradeOrderDO::getCallbackConfirmed, 3)
-                .set(TradeOrderDO::getCallbackTime, java.time.LocalDateTime.now())
-                .set(TradeOrderDO::getCallbackOperator, operator)
-                .set(TradeOrderDO::getUpdater, operator));
-        OrderCancelReqVO cancelReq = new OrderCancelReqVO();
-        cancelReq.setId(orderId);
-        cancelReq.setReason(StringUtils.hasText(remark) ? "回访拒绝无损撤单：" + remark : "冷静期回访未通过无损撤单");
-        cancelOrder(cancelReq);
+        String cancelReason = StringUtils.hasText(remark) ? "回访拒绝无损撤单：" + remark : "冷静期回访未通过无损撤单";
+        tradeOrderManager.rejectCallbackAndCancelAtomically(order, operator, cancelReason);
+        eventPublisher.publishEvent(RealtimeEventCmd.builder()
+                .topic(RealtimeEventCmd.TOPIC_TRADE)
+                .eventType("ORDER_CANCELLED")
+                .severity(RealtimeEventCmd.SEV_WARN)
+                .bizNo(order.getOrderNo())
+                .orgCode(order.getOrgCode())
+                .title("交易撤单：" + order.getOrderNo())
+                .detail(order.getCustomerName() + " · " + order.getProductName() + " · " + cancelReason)
+                .targetPath("/trade")
+                .build());
         return getOrderDetail(orderId);
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public void markOrderHugeDeferred(Long orderId, LocalDate newApplyDate, LocalDate newConfirmDate,
                                       Integer hugeFlag, String operator, String logRemark) {
         TradeOrderDO order = getValidOrder(orderId);
-        int rows = orderMapper.update(null, new LambdaUpdateWrapper<TradeOrderDO>()
-                .eq(TradeOrderDO::getId, orderId)
-                .eq(TradeOrderDO::getStatus, OrderStatusEnum.SUBMIT.name())
-                .set(newApplyDate != null, TradeOrderDO::getApplyDate, newApplyDate)
-                .set(newConfirmDate != null, TradeOrderDO::getConfirmDate, newConfirmDate)
-                .set(newApplyDate != null, TradeOrderDO::getDeferredDate, newApplyDate)
-                .set(TradeOrderDO::getHugeFlag, hugeFlag)
-                .set(TradeOrderDO::getUpdater, operator));
-        if (rows == 0) {
-            throw ErrorCodeConstants.ORDER_STATUS_TRANSFER_INVALID.exception();
-        }
-        insertLog(order, OrderStatusEnum.SUBMIT, OrderStatusEnum.SUBMIT, OrderActionEnum.HUGE_REDEEM, operator, logRemark);
+        tradeOrderManager.markOrderHugeDeferredAtomically(
+                order, newApplyDate, newConfirmDate, hugeFlag, operator, logRemark);
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public TradeOrderDO splitDeferredRedeemOrder(TradeOrderDO sourceOrder, BigDecimal deferredShares,
                                                  LocalDate targetTradeDate, String operator) {
         TradeOrderDO sub = new TradeOrderDO();
@@ -438,15 +344,38 @@ public class TradeOrderServiceImpl implements TradeOrderService {
         sub.setCallbackConfirmed(0);
         sub.setLargeRedeemAction(sourceOrder.getLargeRedeemAction() != null ? sourceOrder.getLargeRedeemAction() : 0);
         sub.setRemark("巨额赎回按比例确认剩余部分顺延");
-        orderMapper.insert(sub);
-        insertLog(sub, null, OrderStatusEnum.SUBMIT, OrderActionEnum.HUGE_REDEEM, operator,
-                "由原单 " + sourceOrder.getOrderNo() + " 按比例确认后余下 " + deferredShares + " 份顺延生成");
-        return sub;
+        return tradeOrderManager.insertSplitDeferredOrderAtomically(
+                sub, sourceOrder.getOrderNo(), deferredShares, operator);
     }
 
     @Override
     public List<TradeOrderDO> findPaidSubscriptions(Long productId) {
         return orderMapper.selectPaidSubscriptionsByProduct(productId);
+    }
+
+    @Override
+    public List<TradeOrderDO> findSubmitOrdersByProduct(Long productId) {
+        return orderMapper.selectSubmitOrdersByProduct(productId);
+    }
+
+    @Override
+    public List<TradeOrderDO> findNonFinalOrdersByProduct(Long productId) {
+        return orderMapper.selectNonFinalOrdersByProduct(productId);
+    }
+
+    @Override
+    public void cancelOrderNewTx(Long orderId, String reason, String operator) {
+        TradeOrderDO order = getValidOrder(orderId);
+        if (!OrderStatusEnum.SUBMIT.name().equals(order.getStatus())) {
+            return;
+        }
+        tradeOrderManager.cancelOrderNewTxAtomically(order, reason, operator);
+    }
+
+    @Override
+    public void markRaiseFailRefunded(Long orderId, String operator, String remark) {
+        TradeOrderDO order = getValidOrder(orderId);
+        tradeOrderManager.markOrderRaiseFailRefundedAtomically(order, operator, remark);
     }
 
     @Override
@@ -475,23 +404,13 @@ public class TradeOrderServiceImpl implements TradeOrderService {
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public void markOrderReversed(Long orderId, String operator, String remark) {
         TradeOrderDO order = getValidOrder(orderId);
         OrderStatusEnum from = OrderStatusEnum.valueOf(order.getStatus());
         if (from == OrderStatusEnum.CANCELLED) {
             throw ErrorCodeConstants.ORDER_ALREADY_FINAL.exception("订单已撤销/冲正，不可重复冲正");
         }
-        int updated = orderMapper.update(null, new LambdaUpdateWrapper<TradeOrderDO>()
-                .eq(TradeOrderDO::getId, orderId)
-                .eq(TradeOrderDO::getStatus, from.name())
-                .set(TradeOrderDO::getStatus, OrderStatusEnum.CANCELLED.name())
-                .set(TradeOrderDO::getCancelReason, remark)
-                .set(TradeOrderDO::getUpdater, operator));
-        if (updated == 0) {
-            throw ErrorCodeConstants.ORDER_STATUS_TRANSFER_INVALID.exception();
-        }
-        insertLog(order, from, OrderStatusEnum.CANCELLED, OrderActionEnum.REVERSE, operator, remark);
+        tradeOrderManager.markOrderReversedAtomically(order, from, operator, remark);
     }
 
     @Override
@@ -526,31 +445,9 @@ public class TradeOrderServiceImpl implements TradeOrderService {
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public TradeOrderDO advanceStatus(Long orderId, OrderActionEnum action, String operator, String remark) {
         TradeOrderDO order = getValidOrder(orderId);
-        return advanceStatusInternal(order, action, operator, remark);
-    }
-
-    private TradeOrderDO advanceStatusInternal(TradeOrderDO order, OrderActionEnum action, String operator, String remark) {
-        Long orderId = order.getId();
-        OrderStatusEnum from = OrderStatusEnum.valueOf(order.getStatus());
-        OrderStatusEnum to = targetOf(order, from, action);
-
-        // 条件更新做并发守卫：状态已被并发修改时影响行数为 0
-        LambdaUpdateWrapper<TradeOrderDO> guard = new LambdaUpdateWrapper<TradeOrderDO>()
-                .eq(TradeOrderDO::getId, orderId)
-                .eq(TradeOrderDO::getStatus, from.name())
-                .set(TradeOrderDO::getStatus, to.name())
-                .set(TradeOrderDO::getUpdater, operator);
-        int updated = orderMapper.update(null, guard);
-        if (updated == 0) {
-            log.warn("[advanceStatus] concurrent guard hit, orderId={}, action={}, from={}", orderId, action, from);
-            throw ErrorCodeConstants.ORDER_STATUS_TRANSFER_INVALID.exception();
-        }
-        order.setStatus(to.name());
-        insertLog(order, from, to, action, operator, remark);
-        return order;
+        return tradeOrderManager.advanceStatusAtomically(order, action, operator, remark);
     }
 
     @Override
@@ -617,80 +514,10 @@ public class TradeOrderServiceImpl implements TradeOrderService {
                 .set(TradeOrderDO::getUpdater, getUsernameOrSystem()));
     }
 
-    /** 状态机转移表：action × bizType → 目标状态 */
-    private OrderStatusEnum targetOf(TradeOrderDO order, OrderStatusEnum from, OrderActionEnum action) {
-        boolean purchase = order.getBizType() == BIZ_TYPE_PURCHASE;
-        return switch (action) {
-            case SUBMIT -> OrderStatusEnum.SUBMIT;
-            case PAY_CONFIRM -> {
-                if (!purchase || from != OrderStatusEnum.SUBMIT) {
-                    throw ErrorCodeConstants.ORDER_STATUS_TRANSFER_INVALID.exception();
-                }
-                yield OrderStatusEnum.PAID;
-            }
-            case SHARE_CONFIRM -> {
-                if (purchase && from == OrderStatusEnum.PAID
-                        || !purchase && from == OrderStatusEnum.SUBMIT) {
-                    yield OrderStatusEnum.CONFIRMED;
-                }
-                throw ErrorCodeConstants.ORDER_STATUS_TRANSFER_INVALID.exception();
-            }
-            case REGISTER -> {
-                if (!purchase || from != OrderStatusEnum.CONFIRMED) {
-                    throw ErrorCodeConstants.ORDER_STATUS_TRANSFER_INVALID.exception();
-                }
-                yield OrderStatusEnum.REGISTERED;
-            }
-            case PAYOUT_DONE -> {
-                if (purchase || from != OrderStatusEnum.CONFIRMED) {
-                    throw ErrorCodeConstants.ORDER_STATUS_TRANSFER_INVALID.exception();
-                }
-                yield OrderStatusEnum.COMPLETED;
-            }
-            case QUICK_REDEEM -> {
-                if (purchase || from != OrderStatusEnum.SUBMIT) {
-                    throw ErrorCodeConstants.ORDER_STATUS_TRANSFER_INVALID.exception();
-                }
-                yield OrderStatusEnum.COMPLETED;
-            }
-            case CALLBACK_CONFIRM, HUGE_REDEEM -> from;
-            case REVERSE -> {
-                if (from == OrderStatusEnum.CANCELLED) {
-                    throw ErrorCodeConstants.ORDER_ALREADY_FINAL.exception();
-                }
-                yield OrderStatusEnum.CANCELLED;
-            }
-            case CANCEL -> {
-                if (from.isFinal()) {
-                    throw ErrorCodeConstants.ORDER_ALREADY_FINAL.exception();
-                }
-                // 冷静期内已缴款订单允许无损撤单退款；常规场景仅待确认/待缴款 SUBMIT 允许撤单
-                boolean coolingPaid = from == OrderStatusEnum.PAID && Integer.valueOf(1).equals(order.getCallbackConfirmed());
-                if (from != OrderStatusEnum.SUBMIT && !coolingPaid) {
-                    throw ErrorCodeConstants.ORDER_STATUS_TRANSFER_INVALID.exception();
-                }
-                yield OrderStatusEnum.CANCELLED;
-            }
-        };
-    }
-
     /** 订单号：SG/SH + yyMMdd + 8 位流水（号段服务原子发号，支撑每日千万级单量） */
     private String nextOrderNo(int bizType) {
         String prefix = (bizType == BIZ_TYPE_PURCHASE ? "SG" : "SH") + SerialNoGenerator.datePrefix();
         return prefix + serialService.nextFormatted(prefix, 8);
-    }
-
-    private void insertLog(TradeOrderDO order, OrderStatusEnum from, OrderStatusEnum to,
-                           OrderActionEnum action, String operator, String remark) {
-        TradeOrderLogDO logDO = new TradeOrderLogDO();
-        logDO.setOrderId(order.getId());
-        logDO.setOrderNo(order.getOrderNo());
-        logDO.setFromStatus(from == null ? null : from.name());
-        logDO.setToStatus(to.name());
-        logDO.setAction(action.getCode());
-        logDO.setOperator(operator);
-        logDO.setRemark(remark);
-        orderLogMapper.insert(logDO);
     }
 
     private OrderRespVO toRespVO(TradeOrderDO order) {
@@ -738,10 +565,12 @@ public class TradeOrderServiceImpl implements TradeOrderService {
     }
 
     private String buildRiskEvidenceJson(CustomerDO customer, ProductDO product, OrderPreviewRespVO preview,
-                                         boolean riskMismatchConfirmed, LocalDate applyDate, LocalDate confirmDate) {
+                                         boolean riskMismatchConfirmed, LocalDate applyDate, LocalDate confirmDate,
+                                         RiskRuleVersionDO activeRule, RiskBlacklistDO blacklistHit) {
         try {
             Map<String, Object> ev = new java.util.LinkedHashMap<>();
             ev.put("capturedAt", LocalDateTime.now().toString());
+            ev.put("traceId", MDC.get("traceId"));
             ev.put("customerRiskLevel", customer.getRiskLevel());
             ev.put("customerRiskExpireDate", customer.getRiskExpireDate() != null ? customer.getRiskExpireDate().toString() : null);
             ev.put("professionalInvestor", customer.getProfessionalInvestor());
@@ -755,10 +584,40 @@ public class TradeOrderServiceImpl implements TradeOrderService {
             ev.put("feeRemark", preview.getFeeRemark());
             ev.put("applyDate", applyDate != null ? applyDate.toString() : null);
             ev.put("confirmDate", confirmDate != null ? confirmDate.toString() : null);
+            if (activeRule != null) {
+                ev.put("riskRuleCode", activeRule.getRuleCode());
+                ev.put("riskRuleVersionId", activeRule.getId());
+                ev.put("riskRuleVersionNo", activeRule.getVersionNo());
+                ev.put("globalSingleLimitFen", activeRule.getSingleOrderLimitFen());
+                ev.put("globalDailyLimitFen", activeRule.getDailyCustLimitFen());
+                ev.put("globalForbidCrossRisk", activeRule.getForbidCrossRisk());
+                ev.put("blacklistBlockMode", activeRule.getBlacklistBlockMode());
+            }
+            ev.put("blacklistHit", blacklistHit != null);
+            if (blacklistHit != null) {
+                ev.put("blacklistNo", blacklistHit.getBlacklistNo());
+                ev.put("blacklistTargetType", blacklistHit.getTargetType());
+                ev.put("blacklistReason", blacklistHit.getReason());
+            }
             return tools.jackson.databind.json.JsonMapper.builder().build().writeValueAsString(ev);
         } catch (Exception ex) {
             return "{}";
         }
+    }
+
+    private static boolean shouldPersistBlockEvidence(EvaluationResult eval) {
+        if (eval.blacklistHit() != null) {
+            return true;
+        }
+        int code = eval.blockingException().getCode();
+        return code == ErrorCodeConstants.RISK_MISMATCH.getCode()
+                || code == ErrorCodeConstants.RISK_ASSESS_EXPIRED.getCode()
+                || code == ErrorCodeConstants.RISK_BLACKLIST_HIT.getCode()
+                || code == ErrorCodeConstants.RISK_GLOBAL_SINGLE_LIMIT.getCode()
+                || code == ErrorCodeConstants.RISK_GLOBAL_DAILY_LIMIT.getCode()
+                || code == ErrorCodeConstants.ORDER_EXCEED_SINGLE_LIMIT.getCode()
+                || code == ErrorCodeConstants.ORDER_EXCEED_DAILY_LIMIT.getCode()
+                || code == ErrorCodeConstants.ORDER_EXCEED_HOLDING_LIMIT.getCode();
     }
 
     private OrderLogRespVO toLogVO(TradeOrderLogDO logDO) {
@@ -897,12 +756,29 @@ public class TradeOrderServiceImpl implements TradeOrderService {
         }
 
         ServiceException blockEx = null;
+        RiskRuleVersionDO activeRule = riskControlService != null
+                ? riskControlService.getActiveRule(RiskControlService.DEFAULT_RULE_CODE) : null;
+        RiskBlacklistDO blacklistHit = riskControlService != null
+                ? riskControlService.findActiveBlacklistHit(customer, fundAcc) : null;
+
+        // 0. 黑名单硬拦截（按生效风控规则 blacklistBlockMode 控制全交易拦截或仅限申购拦截）
+        if (blacklistHit != null && (isPurchase
+                || (activeRule != null && "ALL".equalsIgnoreCase(activeRule.getBlacklistBlockMode())))) {
+            blockEx = ErrorCodeConstants.RISK_BLACKLIST_HIT.exception(
+                    "命中风控黑名单[" + blacklistHit.getBlacklistNo() + "/" + blacklistHit.getTargetType() + "]：" + blacklistHit.getReason());
+        }
 
         // 1. 客户与产品基础/募集期/封闭期状态校验
-        if (customer.getStatus() != 0) {
+        if (blockEx != null) {
+            // 已命中黑名单硬拦截
+        } else if (customer.getStatus() != 0) {
             blockEx = new ServiceException(400, "客户已冻结，禁止交易");
         } else if (product.getStatus() == 2) {
             blockEx = new ServiceException(400, "该产品清算中，禁止交易");
+        } else if (product.getStatus() == 5) {
+            blockEx = new ServiceException(400, "该产品已募集失败，禁止交易");
+        } else if (product.getStatus() == 6) {
+            blockEx = new ServiceException(400, "该产品已清盘终止，禁止交易");
         } else if (product.getStatus() == 4 || product.isInClosedPeriod(applyDate)) {
             blockEx = ErrorCodeConstants.PRODUCT_CLOSED_PERIOD.exception(
                     product.getClosedEndDate() != null
@@ -918,7 +794,7 @@ public class TradeOrderServiceImpl implements TradeOrderService {
             blockEx = new ServiceException(400, "该产品已暂停申购");
         }
 
-        // 2. 风险适当性核验（统一复用 TradeRiskRuleHelper，仅申购校验；赎回保障客户随时离场权）
+        // 2. 风险适当性核验（统一复用 TradeRiskRuleHelper + 全局规则版本跨级禁止开关）
         if (!isPurchase) {
             p.setRiskCheckStatus("MATCH");
             p.setRiskCheckMessage("赎回交易免受风险适当性限制");
@@ -927,7 +803,13 @@ public class TradeOrderServiceImpl implements TradeOrderService {
                     customer, product, Boolean.TRUE.equals(reqVO.getConfirmRiskMismatch()));
             p.setRiskCheckStatus(risk.status());
             p.setRiskCheckMessage(risk.message());
-            if (blockEx == null && risk.exception() != null) {
+            boolean globalCrossBlock = activeRule != null && Integer.valueOf(1).equals(activeRule.getForbidCrossRisk())
+                    && ("MISMATCH_CONFIRMABLE".equals(risk.status()) || "MISMATCH_BLOCKED".equals(risk.status()));
+            if (blockEx == null && globalCrossBlock) {
+                p.setRiskCheckStatus("MISMATCH_BLOCKED");
+                blockEx = ErrorCodeConstants.RISK_MISMATCH.exception(
+                        "生效风控规则 v" + activeRule.getVersionNo() + " 已开启全平台禁止跨风险等级申购");
+            } else if (blockEx == null && risk.exception() != null) {
                 if (!"MISMATCH_CONFIRMABLE".equals(risk.status()) || enforceConfirmMismatch) {
                     blockEx = risk.exception();
                 }
@@ -950,11 +832,25 @@ public class TradeOrderServiceImpl implements TradeOrderService {
                 blockEx = ErrorCodeConstants.ORDER_BELOW_MIN_PURCHASE.exception(
                         (additional ? "低于最低追加申购金额 ¥" : "低于最低首次申购金额 ¥")
                                 + MoneyUtil.toYuanPlain(minPurchase));
+            } else if (activeRule != null && activeRule.getSingleOrderLimitFen() != null
+                    && amount > activeRule.getSingleOrderLimitFen()) {
+                blockEx = ErrorCodeConstants.RISK_GLOBAL_SINGLE_LIMIT.exception(
+                        "超过全局风控规则 v" + activeRule.getVersionNo() + " 单笔申购上限 ¥"
+                                + MoneyUtil.toYuanPlain(activeRule.getSingleOrderLimitFen()));
             } else if (product.getMaxSinglePurchaseAmount() != null
                     && amount > product.getMaxSinglePurchaseAmount()) {
                 blockEx = ErrorCodeConstants.ORDER_EXCEED_SINGLE_LIMIT.exception(
                         "超过单笔申购上限 ¥" + MoneyUtil.toYuanPlain(product.getMaxSinglePurchaseAmount()));
-            } else if (product.getDailyPurchaseLimit() != null) {
+            } else if (activeRule != null && activeRule.getDailyCustLimitFen() != null) {
+                long todaySum = nonNull(orderMapper.sumDailyPurchaseAmount(customer.getId(), product.getId(), applyDate))
+                        + nonNull(switchOrderMapper.sumDailySwitchInAmount(customer.getId(), product.getId(), applyDate));
+                if (todaySum + amount > activeRule.getDailyCustLimitFen()) {
+                    blockEx = ErrorCodeConstants.RISK_GLOBAL_DAILY_LIMIT.exception(
+                            "超过全局风控规则 v" + activeRule.getVersionNo() + " 当日累计上限 ¥"
+                                    + MoneyUtil.toYuanPlain(activeRule.getDailyCustLimitFen()));
+                }
+            }
+            if (blockEx == null && product.getDailyPurchaseLimit() != null) {
                 long todaySum = nonNull(orderMapper.sumDailyPurchaseAmount(customer.getId(), product.getId(), applyDate))
                         + nonNull(switchOrderMapper.sumDailySwitchInAmount(customer.getId(), product.getId(), applyDate));
                 if (todaySum + amount > product.getDailyPurchaseLimit()) {
@@ -1026,7 +922,7 @@ public class TradeOrderServiceImpl implements TradeOrderService {
 
         p.setPass(blockEx == null);
         p.setBlockReason(blockEx == null ? null : blockEx.getMessage());
-        return new EvaluationResult(p, blockEx);
+        return new EvaluationResult(p, blockEx, activeRule, blacklistHit);
     }
 
     private static BigDecimal nonNullDecimal(BigDecimal v) {
@@ -1037,6 +933,7 @@ public class TradeOrderServiceImpl implements TradeOrderService {
         return v == null ? 0L : v;
     }
 
-    private record EvaluationResult(OrderPreviewRespVO preview, ServiceException blockingException) {
+    private record EvaluationResult(OrderPreviewRespVO preview, ServiceException blockingException,
+                                    RiskRuleVersionDO activeRule, RiskBlacklistDO blacklistHit) {
     }
 }

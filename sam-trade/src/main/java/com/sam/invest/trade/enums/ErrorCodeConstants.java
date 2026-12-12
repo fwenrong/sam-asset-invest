@@ -30,7 +30,13 @@ public enum ErrorCodeConstants implements ErrorCode {
     COOLING_PERIOD_ACTIVE(1_005_000_018, "订单处于风险越级冷静期或待回访确认，暂不可确认份额"),
     PRODUCT_CLOSED_PERIOD(1_005_000_019, "产品处于封闭期，暂不允许常规申购、赎回或转换"),
     QUICK_REDEEM_NOT_SUPPORTED(1_005_000_020, "该产品不支持 T+0 快速赎回"),
-    QUICK_REDEEM_LIMIT_EXCEEDED(1_005_000_021, "超过单客户单日 T+0 快速赎回限额");
+    QUICK_REDEEM_LIMIT_EXCEEDED(1_005_000_021, "超过单客户单日 T+0 快速赎回限额"),
+    RISK_BLACKLIST_HIT(1_005_000_022, "命中交易风控/反洗钱黑名单，禁止发起当前交易"),
+    RISK_GLOBAL_SINGLE_LIMIT(1_005_000_023, "超过全局风控规则单笔申购金额上限"),
+    RISK_GLOBAL_DAILY_LIMIT(1_005_000_024, "超过全局风控规则单客户当日累计申购上限"),
+    RISK_RULE_NOT_EXISTS(1_005_000_025, "风控规则版本不存在"),
+    RISK_RULE_STATUS_INVALID(1_005_000_026, "当前风控规则版本状态不允许该操作"),
+    BLACKLIST_NOT_EXISTS(1_005_000_027, "黑名单记录不存在");
 
     private final int code;
     private final String msg;

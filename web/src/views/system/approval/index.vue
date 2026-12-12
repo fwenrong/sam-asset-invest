@@ -25,6 +25,7 @@ const ACTION_LABEL: Record<string, string> = {
   TA_REVERSAL_ADJUST: 'TA 错账冲正/调账',
   BANK_ACCOUNT_CHANGE: '客户/产品银行账户变更',
   DIVIDEND_LARGE_PAY: '大额分红派息发放',
+  PRODUCT_LIQUIDATE: '产品清盘结算与返还',
 }
 
 const STATUS_LABEL: Record<string, string> = {

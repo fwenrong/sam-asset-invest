@@ -20,6 +20,7 @@ import {
   INSTITUTIONAL_CHART_COLORS,
 } from '@/styles/chart-theme'
 import { fenToYuan, fenToYuanNumber } from '@/utils/money'
+import { subscribeRealtimeSse, type SseSubscription } from '@/api/realtime'
 
 const userStore = useUserStore()
 const router = useRouter()
@@ -28,6 +29,7 @@ const summary = ref<DashboardSummary | null>(null)
 const events = ref<RecentEvent[]>([])
 const charts: echarts.ECharts[] = []
 let eventsTimer: number | undefined
+let sseSub: SseSubscription | null = null
 
 const NAV_LINE_COLORS = [
   ...INSTITUTIONAL_CHART_COLORS,
@@ -248,6 +250,18 @@ onMounted(async () => {
   render()
   loadEvents()
   eventsTimer = window.setInterval(loadEvents, 30000)
+  sseSub = subscribeRealtimeSse({
+    onEvent(ev) {
+      const mappedType = ev.topic === 'SETTLE' ? 'settle' : ev.eventType?.includes('REDEEM') ? 'redeem' : 'purchase'
+      const next: RecentEvent = {
+        time: ev.createTime,
+        text: `${ev.title}${ev.detail ? ` · ${ev.detail}` : ''}`,
+        type: mappedType,
+      }
+      events.value = [next, ...events.value].slice(0, 12)
+      getSummary().then((s) => (summary.value = s)).catch(() => {})
+    },
+  })
   window.addEventListener('resize', handleResize)
 })
 
@@ -255,6 +269,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', handleResize)
   charts.forEach((c) => c.dispose())
   if (eventsTimer) window.clearInterval(eventsTimer)
+  sseSub?.close()
 })
 </script>
 

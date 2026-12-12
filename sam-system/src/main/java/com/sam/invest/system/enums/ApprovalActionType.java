@@ -20,4 +20,6 @@ public final class ApprovalActionType {
     public static final String BANK_ACCOUNT_CHANGE = "BANK_ACCOUNT_CHANGE";
     /** 大额现金分红派息发放 */
     public static final String DIVIDEND_LARGE_PAY = "DIVIDEND_LARGE_PAY";
+    /** 产品清盘结算与资金返还 */
+    public static final String PRODUCT_LIQUIDATE = "PRODUCT_LIQUIDATE";
 }

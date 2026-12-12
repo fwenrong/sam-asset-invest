@@ -17,16 +17,16 @@ import com.sam.invest.system.service.TradeCalendarService;
 import com.sam.invest.trade.controller.vo.SwitchCreateReqVO;
 import com.sam.invest.trade.controller.vo.SwitchPreviewRespVO;
 import com.sam.invest.trade.dal.dataobject.FundSwitchOrderDO;
+import com.sam.invest.trade.dal.dataobject.RiskBlacklistDO;
 import com.sam.invest.trade.dal.mysql.FundSwitchOrderMapper;
 import com.sam.invest.trade.dal.mysql.TradeOrderMapper;
 import com.sam.invest.trade.enums.ErrorCodeConstants;
+import com.sam.invest.trade.service.manager.FundSwitchManager;
 import com.sam.invest.trade.service.port.TradeHoldingPort;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.dao.DuplicateKeyException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
@@ -40,6 +40,7 @@ import java.util.Objects;
  */
 @Slf4j
 @Service
+@RequiredArgsConstructor
 public class FundSwitchServiceImpl implements FundSwitchService {
 
     private static final String STATUS_SUBMIT = "SUBMIT";
@@ -57,31 +58,10 @@ public class FundSwitchServiceImpl implements FundSwitchService {
     private final TradeCalendarService tradeCalendarService;
     private final SerialService serialService;
     private final DistributedLockService lockService;
-    private final TransactionTemplate txTemplate;
+    private final FundSwitchManager fundSwitchManager;
 
-    public FundSwitchServiceImpl(FundSwitchOrderMapper switchOrderMapper,
-                                 TradeOrderMapper orderMapper,
-                                 CustomerService customerService,
-                                 ProductService productService,
-                                 TradeHoldingPort holdingPort,
-                                 TradeRiskRuleHelper riskRuleHelper,
-                                 FeeCalculator feeCalculator,
-                                 TradeCalendarService tradeCalendarService,
-                                 SerialService serialService,
-                                 DistributedLockService lockService,
-                                 PlatformTransactionManager transactionManager) {
-        this.switchOrderMapper = switchOrderMapper;
-        this.orderMapper = orderMapper;
-        this.customerService = customerService;
-        this.productService = productService;
-        this.holdingPort = holdingPort;
-        this.riskRuleHelper = riskRuleHelper;
-        this.feeCalculator = feeCalculator;
-        this.tradeCalendarService = tradeCalendarService;
-        this.serialService = serialService;
-        this.lockService = lockService;
-        this.txTemplate = new TransactionTemplate(transactionManager);
-    }
+    @Autowired(required = false)
+    private RiskControlService riskControlService;
 
     @Override
     public SwitchPreviewRespVO previewSwitch(SwitchCreateReqVO reqVO) {
@@ -118,12 +98,12 @@ public class FundSwitchServiceImpl implements FundSwitchService {
             String lockKey = "sam:lock:trade:limit:" + reqVO.getCustomerId() + ":" + reqVO.getToProductId();
             return lockService.executeWithLock(lockKey, 10_000L, 30_000L,
                     "同客户目标产品限额核算中，请稍后重试",
-                    () -> txTemplate.execute(st -> createSwitchInTx(reqVO)));
+                    () -> prepareAndCommitSwitch(reqVO));
         }
-        return txTemplate.execute(st -> createSwitchInTx(reqVO));
+        return prepareAndCommitSwitch(reqVO);
     }
 
-    private FundSwitchOrderDO createSwitchInTx(SwitchCreateReqVO reqVO) {
+    private FundSwitchOrderDO prepareAndCommitSwitch(SwitchCreateReqVO reqVO) {
         if (StringUtils.hasText(reqVO.getClientReqId())) {
             FundSwitchOrderDO existed = switchOrderMapper.selectByClientReqId(reqVO.getClientReqId());
             if (existed != null) {
@@ -142,18 +122,6 @@ public class FundSwitchServiceImpl implements FundSwitchService {
         }
 
         int switchMode = reqVO.getSwitchMode() == null ? 0 : reqVO.getSwitchMode();
-        BigDecimal frozenShares;
-        if (switchMode == 1) {
-            frozenShares = holdingPort.freezeFullAvailableForRedeem(customer.getId(), fromProduct.getId());
-            if (frozenShares.compareTo(BigDecimal.ZERO) <= 0) {
-                throw ErrorCodeConstants.HOLDING_AVAILABLE_INSUFFICIENT.exception("当前可用持仓份额为 0，无法全额转出");
-            }
-        } else {
-            frozenShares = reqVO.getSwitchShares().setScale(SHARES_SCALE, RoundingMode.HALF_UP);
-            holdingPort.freezeForRedeem(customer.getId(), fromProduct.getId(), frozenShares,
-                    fromProduct.getMinRedeemShares(), fromProduct.getMinHoldingShares());
-        }
-
         LocalDate confirmDate = tradeCalendarService.addTradingDays(applyDate, 1);
         FundSwitchOrderDO order = new FundSwitchOrderDO();
         order.setSwitchNo(nextSwitchNo());
@@ -166,8 +134,8 @@ public class FundSwitchServiceImpl implements FundSwitchService {
         order.setToProductCode(toProduct.getProductCode());
         order.setToProductName(toProduct.getName());
         order.setSwitchMode(switchMode);
-        order.setSwitchShares(frozenShares);
-        order.setFrozenShares(frozenShares);
+        order.setSwitchShares(reqVO.getSwitchShares());
+        order.setFrozenShares(reqVO.getSwitchShares());
         order.setApplyDate(applyDate);
         order.setConfirmDate(confirmDate);
         order.setOutAmount(eval.preview().getEstimatedOutAmount());
@@ -179,40 +147,19 @@ public class FundSwitchServiceImpl implements FundSwitchService {
         order.setStatus(STATUS_SUBMIT);
         order.setRemark(reqVO.getRemark());
         order.setClientReqId(StringUtils.hasText(reqVO.getClientReqId()) ? reqVO.getClientReqId() : null);
-        try {
-            switchOrderMapper.insert(order);
-        } catch (DuplicateKeyException ex) {
-            if (StringUtils.hasText(reqVO.getClientReqId())) {
-                FundSwitchOrderDO dup = switchOrderMapper.selectByClientReqId(reqVO.getClientReqId());
-                if (dup != null) {
-                    throw ex; // 触发回滚并避免重复冻结；前端重试会直接命中幂等查库
-                }
-            }
-            throw ex;
-        }
-        return order;
+
+        return fundSwitchManager.createSwitchAtomically(
+                order, switchMode, fromProduct.getMinRedeemShares(), fromProduct.getMinHoldingShares(),
+                reqVO.getClientReqId());
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public void cancelSwitch(Long id, String reason) {
         FundSwitchOrderDO order = getValidSwitch(id);
         if (!STATUS_SUBMIT.equals(order.getStatus())) {
             throw ErrorCodeConstants.SWITCH_STATUS_INVALID.exception();
         }
-        int rows = switchOrderMapper.update(null, new LambdaUpdateWrapper<FundSwitchOrderDO>()
-                .eq(FundSwitchOrderDO::getId, id)
-                .eq(FundSwitchOrderDO::getStatus, STATUS_SUBMIT)
-                .set(FundSwitchOrderDO::getStatus, STATUS_CANCELLED)
-                .set(FundSwitchOrderDO::getFrozenShares, BigDecimal.ZERO)
-                .set(FundSwitchOrderDO::getCancelReason, StringUtils.hasText(reason) ? reason : "人工撤单"));
-        if (rows == 0) {
-            throw ErrorCodeConstants.SWITCH_STATUS_INVALID.exception();
-        }
-        BigDecimal frozen = order.getFrozenShares();
-        if (frozen != null && frozen.compareTo(BigDecimal.ZERO) > 0) {
-            holdingPort.unfreezeForRedeem(order.getCustomerId(), order.getFromProductId(), frozen);
-        }
+        fundSwitchManager.cancelSwitchAtomically(order, reason);
     }
 
     @Override
@@ -250,24 +197,8 @@ public class FundSwitchServiceImpl implements FundSwitchService {
     public void markConfirmed(Long switchId, LocalDate confirmDate, BigDecimal fromNav, BigDecimal toNav,
                               Long outAmount, Long outFee, Long inFee, Long inNetAmount,
                               BigDecimal inShares, String feeRemark, String operator) {
-        int rows = switchOrderMapper.update(null, new LambdaUpdateWrapper<FundSwitchOrderDO>()
-                .eq(FundSwitchOrderDO::getId, switchId)
-                .eq(FundSwitchOrderDO::getStatus, STATUS_SUBMIT)
-                .set(FundSwitchOrderDO::getStatus, STATUS_CONFIRMED)
-                .set(FundSwitchOrderDO::getFrozenShares, BigDecimal.ZERO)
-                .set(FundSwitchOrderDO::getConfirmDate, confirmDate)
-                .set(FundSwitchOrderDO::getFromNav, fromNav)
-                .set(FundSwitchOrderDO::getToNav, toNav)
-                .set(FundSwitchOrderDO::getOutAmount, outAmount)
-                .set(FundSwitchOrderDO::getOutFee, outFee)
-                .set(FundSwitchOrderDO::getInFee, inFee)
-                .set(FundSwitchOrderDO::getInNetAmount, inNetAmount)
-                .set(FundSwitchOrderDO::getInShares, inShares)
-                .set(FundSwitchOrderDO::getFeeRemark, feeRemark)
-                .set(FundSwitchOrderDO::getUpdater, operator));
-        if (rows == 0) {
-            throw ErrorCodeConstants.SWITCH_STATUS_INVALID.exception();
-        }
+        fundSwitchManager.markConfirmedAtomically(
+                switchId, confirmDate, fromNav, toNav, outAmount, outFee, inFee, inNetAmount, inShares, feeRemark, operator);
     }
 
     private EvaluationResult evaluateSwitch(SwitchCreateReqVO reqVO, CustomerDO customer,
@@ -322,18 +253,27 @@ public class FundSwitchServiceImpl implements FundSwitchService {
         p.setFeeRemark(feeRemark);
 
         ServiceException blockEx = null;
-        if (customer.getStatus() != 0) {
+        if (riskControlService != null) {
+            RiskBlacklistDO bl = riskControlService.findActiveBlacklistHit(customer, null);
+            if (bl != null) {
+                blockEx = ErrorCodeConstants.RISK_BLACKLIST_HIT.exception(
+                        "命中风控黑名单[" + bl.getBlacklistNo() + "]：" + bl.getReason());
+            }
+        }
+        if (blockEx != null) {
+            // 黑名单拦截
+        } else if (customer.getStatus() != 0) {
             blockEx = new ServiceException(400, "客户已冻结，禁止基金转换");
         } else if (Objects.equals(fromProduct.getId(), toProduct.getId())) {
             blockEx = ErrorCodeConstants.SWITCH_SAME_PRODUCT.exception();
-        } else if (fromProduct.getStatus() == 2) {
-            blockEx = new ServiceException(400, "转出产品清算中，禁止转换");
+        } else if (fromProduct.isLiquidatingOrFinal()) {
+            blockEx = new ServiceException(400, "转出产品处于清算中或已终止，禁止转换");
         } else if (fromProduct.getStatus() == 3 || fromProduct.getStatus() == 4 || fromProduct.isInClosedPeriod(applyDate)) {
             blockEx = new ServiceException(400, "转出产品处于募集期或封闭期，禁止基金转换");
         } else if (toProduct.getStatus() == 4 || toProduct.isInClosedPeriod(applyDate)) {
             blockEx = new ServiceException(400, "转入产品处于封闭期，禁止基金转换");
         } else if (toProduct.getStatus() != 0) {
-            blockEx = new ServiceException(400, toProduct.getStatus() == 2 ? "转入产品清算中，禁止转换" : "转入产品已暂停申购/处于募集期，禁止转入");
+            blockEx = new ServiceException(400, toProduct.isLiquidatingOrFinal() ? "转入产品处于清算中或已终止，禁止转换" : "转入产品已暂停申购/处于募集期，禁止转入");
         } else if (fromProduct.getNav() == null || fromProduct.getNav().compareTo(BigDecimal.ZERO) <= 0
                 || toProduct.getNav() == null || toProduct.getNav().compareTo(BigDecimal.ZERO) <= 0) {
             blockEx = new ServiceException(400, "转出或转入产品净值无效，暂不可转换");

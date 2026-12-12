@@ -1,10 +1,15 @@
 package com.sam.invest.ta.controller;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
+import cn.dev33.satoken.annotation.SaMode;
 import com.sam.invest.common.operlog.OperLog;
 import com.sam.invest.common.pojo.CommonResult;
 import com.sam.invest.common.pojo.PageParam;
 import com.sam.invest.common.pojo.PageResult;
+import com.sam.invest.system.controller.approval.vo.ApprovalSubmitReqVO;
+import com.sam.invest.system.dal.dataobject.ApprovalRequestDO;
+import com.sam.invest.system.enums.ApprovalActionType;
+import com.sam.invest.system.service.ApprovalService;
 import com.sam.invest.ta.dal.dataobject.EodBatchLogDO;
 import com.sam.invest.ta.dal.dataobject.HugeRedeemDecisionDO;
 import com.sam.invest.ta.dal.dataobject.MoneyFundAccrualDO;
@@ -25,6 +30,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -40,6 +46,8 @@ public class TaController {
     private final TaService taService;
     private final EodBatchService eodBatchService;
     private final OfdExchangeService ofdExchangeService;
+    private final ApprovalService approvalService;
+    private final JsonMapper jsonMapper = JsonMapper.builder().build();
 
     @Operation(summary = "T+1 批量确认登记")
     @SaCheckPermission("ta:confirm")
@@ -121,6 +129,79 @@ public class TaController {
             @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate establishDate) {
         return CommonResult.success(taService.establishIpo(productId, establishDate,
                 com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
+    }
+
+    @Operation(summary = "募集进度与最低成立门槛检查汇总")
+    @SaCheckPermission("product:query")
+    @GetMapping("/ipo/raise-summary")
+    public CommonResult<Map<String, Object>> getRaiseSummary(@RequestParam("productId") Long productId) {
+        return CommonResult.success(taService.getRaiseSummary(productId));
+    }
+
+    @Operation(summary = "募集失败自动退款（未缴款自动撤单解冻、已缴款本息原路退回资金账户并置为募集失败）")
+    @SaCheckPermission(value = {"ta:confirm", "product:save"}, mode = SaMode.OR)
+    @OperLog(module = "份额登记", operation = "募集失败自动退款")
+    @PostMapping("/ipo/fail")
+    public CommonResult<Map<String, Object>> failIpo(
+            @RequestParam("productId") Long productId,
+            @RequestParam(value = "reason", required = false) String reason,
+            @RequestParam(value = "refundDate", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate refundDate) {
+        return CommonResult.success(taService.failIpoAndRefund(productId, reason, refundDate,
+                com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
+    }
+
+    @Operation(summary = "发起产品清盘冻结（置为清算中 status=2、禁止新交易并自动撤销待缴款/待确认单）")
+    @SaCheckPermission(value = {"product:save", "ta:confirm"}, mode = SaMode.OR)
+    @OperLog(module = "产品管理", operation = "发起产品清盘冻结")
+    @PostMapping("/liquidation/initiate")
+    public CommonResult<Map<String, Object>> initiateLiquidation(
+            @RequestParam("productId") Long productId,
+            @RequestParam(value = "liquidateDate", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate liquidateDate,
+            @RequestParam(value = "reason", required = false) String reason) {
+        return CommonResult.success(taService.initiateLiquidation(productId, liquidateDate, reason,
+                com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
+    }
+
+    @Operation(summary = "产品清盘资产结算试算预览（校验在途订单、统计持有人数与预计返款额）")
+    @SaCheckPermission(value = {"product:query", "ta:query"}, mode = SaMode.OR)
+    @GetMapping("/liquidation/preview")
+    public CommonResult<Map<String, Object>> previewLiquidation(
+            @RequestParam("productId") Long productId,
+            @RequestParam(value = "liquidateNav", required = false) BigDecimal liquidateNav) {
+        return CommonResult.success(taService.previewLiquidation(productId, liquidateNav));
+    }
+
+    @Operation(summary = "提交产品清盘结算双人复核工单（PRODUCT_LIQUIDATE）")
+    @SaCheckPermission(value = {"product:save", "ta:confirm"}, mode = SaMode.OR)
+    @OperLog(module = "份额登记", operation = "提交产品清盘复核")
+    @PostMapping("/liquidation/submit")
+    public CommonResult<ApprovalRequestDO> submitLiquidationApproval(@RequestBody Map<String, Object> body) {
+        ApprovalSubmitReqVO req = new ApprovalSubmitReqVO();
+        req.setActionType(ApprovalActionType.PRODUCT_LIQUIDATE);
+        req.setReason(body.get("reason") != null && !String.valueOf(body.get("reason")).isBlank()
+                ? String.valueOf(body.get("reason")) : "申请执行产品清盘全额资产返还");
+        try {
+            req.setPayloadJson(jsonMapper.writeValueAsString(body));
+        } catch (Exception ex) {
+            throw new com.sam.invest.common.exception.ServiceException(400, "清盘复核参数序列化失败");
+        }
+        return CommonResult.success(approvalService.submit(req));
+    }
+
+    @Operation(summary = "执行产品清盘资产结算（受双人复核严格策略保护）")
+    @SaCheckPermission("ta:confirm")
+    @OperLog(module = "份额登记", operation = "执行产品清盘结算")
+    @PostMapping("/liquidation/execute")
+    public CommonResult<Map<String, Object>> executeLiquidation(
+            @RequestParam("productId") Long productId,
+            @RequestParam(value = "liquidateDate", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate liquidateDate,
+            @RequestParam(value = "liquidateNav", required = false) BigDecimal liquidateNav) {
+        String op = com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem();
+        return CommonResult.success(taService.executeLiquidation(
+                productId, liquidateDate, liquidateNav, null, op, op));
     }
 
     @Operation(summary = "巨额赎回触发检测")

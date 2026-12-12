@@ -1,7 +1,6 @@
 package com.sam.invest.system.service.bank;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.extension.toolkit.Db;
 import com.sam.invest.system.controller.bank.vo.BankBranchVO;
 import com.sam.invest.system.controller.bank.vo.BankHeadVO;
 import com.sam.invest.system.dal.dataobject.BankBranchDO;
@@ -9,11 +8,11 @@ import com.sam.invest.system.dal.dataobject.BankSyncLogDO;
 import com.sam.invest.system.dal.mysql.BankBranchMapper;
 import com.sam.invest.system.dal.mysql.BankSyncLogMapper;
 import com.sam.invest.system.service.BankBranchService;
+import com.sam.invest.system.service.manager.SystemAdminManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.net.URI;
@@ -58,6 +57,7 @@ public class BankBranchServiceImpl implements BankBranchService {
 
     private final BankBranchMapper branchMapper;
     private final BankSyncLogMapper syncLogMapper;
+    private final SystemAdminManager systemAdminManager;
 
     @Value("${sam.bank.sync.url:https://ebank.cgbchina.com.cn/corporbank/superEbankNoDownload.jsp?pms=true}")
     private String syncUrl;
@@ -130,7 +130,6 @@ public class BankBranchServiceImpl implements BankBranchService {
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public String importText(String content, String triggerType) {
         long start = System.currentTimeMillis();
         String[] lines = content.split("\r?\n");
@@ -207,18 +206,18 @@ public class BankBranchServiceImpl implements BankBranchService {
             }
         }
 
-        if (!inserts.isEmpty()) {
-            Db.saveBatch(inserts, 2000);
-        }
-        if (!updates.isEmpty()) {
-            Db.updateBatchById(updates, 2000);
-        }
-        if (!disables.isEmpty()) {
-            Db.updateBatchById(disables, 2000);
-        }
         int cost = (int) (System.currentTimeMillis() - start);
-        saveLog(version, triggerType, parsed.size(), inserts.size(), updates.size(), disables.size(), true,
-                "增量同步完成", cost);
+        BankSyncLogDO logRow = new BankSyncLogDO();
+        logRow.setVersion(version);
+        logRow.setTriggerType(triggerType);
+        logRow.setTotalRows(parsed.size());
+        logRow.setInsertedCount(inserts.size());
+        logRow.setUpdatedCount(updates.size());
+        logRow.setDisabledCount(disables.size());
+        logRow.setSuccess(1);
+        logRow.setMessage("增量同步完成");
+        logRow.setCostMs(cost);
+        systemAdminManager.applyBankBranchDiffAtomically(inserts, updates, disables, logRow);
         log.info("[applySnapshot] version={}, total={}, inserted={}, updated={}, disabled={}, cost={}ms",
                 version, parsed.size(), inserts.size(), updates.size(), disables.size(), cost);
         return inserts.size() + updates.size() + disables.size();

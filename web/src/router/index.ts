@@ -69,6 +69,16 @@ const router = createRouter({
           meta: { title: '份额登记' },
         },
         {
+          path: 'monitor',
+          component: () => import('@/views/monitor/index.vue'),
+          meta: { title: '盘中监控台' },
+        },
+        {
+          path: 'export',
+          component: () => import('@/views/export/index.vue'),
+          meta: { title: '对账单与凭证导出' },
+        },
+        {
           path: 'system/user',
           component: () => import('@/views/system/user/index.vue'),
           meta: { title: '用户管理' },
@@ -102,6 +112,11 @@ const router = createRouter({
           path: 'system/approval',
           component: () => import('@/views/system/approval/index.vue'),
           meta: { title: '双人复核中心' },
+        },
+        {
+          path: 'system/risk-control',
+          component: () => import('@/views/system/risk-control/index.vue'),
+          meta: { title: '风控规则与黑名单' },
         },
         {
           path: 'profile',

@@ -13,9 +13,9 @@ import com.sam.invest.system.dal.mysql.SysRoleMenuMapper;
 import com.sam.invest.system.dal.mysql.SysUserRoleMapper;
 import com.sam.invest.system.enums.ErrorCodeConstants;
 import com.sam.invest.system.service.AdminMenuService;
+import com.sam.invest.system.service.manager.SystemAdminManager;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.util.Comparator;
@@ -41,6 +41,7 @@ public class AdminMenuServiceImpl implements AdminMenuService {
     private final SysUserRoleMapper userRoleMapper;
     private final SysRoleMenuMapper roleMenuMapper;
     private final SysRoleMapper roleMapper;
+    private final SystemAdminManager systemAdminManager;
 
     @Override
     public List<MenuTreeRespVO> getMenuTree() {
@@ -125,7 +126,6 @@ public class AdminMenuServiceImpl implements AdminMenuService {
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public void deleteMenu(Long id) {
         SysMenuDO exists = menuMapper.selectById(id);
         if (exists == null) {
@@ -136,9 +136,7 @@ public class AdminMenuServiceImpl implements AdminMenuService {
         if (children != null && children > 0) {
             throw ErrorCodeConstants.MENU_HAS_CHILDREN.exception();
         }
-        // 连带清理授权关系（关联表无逻辑删除位，物理删），避免残留指向已删菜单的死授权
-        roleMenuMapper.delete(new LambdaQueryWrapper<SysRoleMenuDO>().eq(SysRoleMenuDO::getMenuId, id));
-        menuMapper.deleteById(id);
+        systemAdminManager.deleteMenuAtomically(id);
     }
 
     /** 父节点校验：根节点 parent=0 合法，其余必须存在且为目录/菜单（按钮不能作父级） */

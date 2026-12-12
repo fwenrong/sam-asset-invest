@@ -35,6 +35,9 @@ public enum OrderActionEnum {
     /** 错账红冲调账（TA 确认记录冲正） */
     REVERSE("reverse", "冲正调账"),
 
+    /** 募集失败自动退款（PAID/SUBMIT → CANCELLED） */
+    RAISE_FAIL_REFUND("raise_fail_refund", "募集失败退款"),
+
     /** 撤单（交易岗，非终态 → CANCELLED） */
     CANCEL("cancel", "撤单");
 

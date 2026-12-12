@@ -43,6 +43,11 @@ public class ProductRespVO {
     private LocalDate raiseEndDate;
     private LocalDate closedEndDate;
     private BigDecimal raiseInterestRate;
+    private Long minEstablishAmount;
+    private Integer minEstablishHolders;
+    private String raiseFailReason;
+    private LocalDate liquidateDate;
+    private String liquidateReason;
     private Integer hugeRedeemEnabled;
     private BigDecimal hugeRedeemThreshold;
     private String hugeRedeemPolicy;

@@ -17,12 +17,22 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-      - name: Verify Flyway migration ordering & no leaked secrets
+      - name: Verify db/init scripts, optional migrations & no leaked secrets
         run: |
-          ls -1 sam-server/src/main/resources/db/migration/V*.sql
-          ! grep -rnE "密码|password\s*:\s*[^$\{\s\"]+" sam-server/src/main/resources/*.yaml
+          test -s sam-server/src/main/resources/db/init/01_init_ddl.sql
+          test -s sam-server/src/main/resources/db/init/02_init_dml.sql
+          if ls sam-server/src/main/resources/db/migration/V*.sql >/dev/null 2>&1; then
+            ls -1 sam-server/src/main/resources/db/migration/V*.sql | sort -V
+          fi
+          ! grep -rnE "密码|^\s*password\s*:\s*[^$\{\s\"']+" sam-server/src/main/resources/*.yaml
       - name: Build & Run Unit Tests (Maven)
         run: mvn -s mvn-settings.xml -B clean install
+      - name: Upload server fat JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: sam-server-jar
+          path: sam-server/target/sam-server.jar
+          retention-days: 1
 
   frontend:
     name: Frontend type-check & build
@@ -40,3 +50,61 @@ jobs:
         run: npm ci || npm install
       - name: Type check & build
         run: npm run build
+
+  e2e-integration:
+    name: Full E2E integration & backup drill (MySQL 8.4 + Redis)
+    needs: backend
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: sam_ci_root_password
+          MYSQL_DATABASE: sam_invest
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -psam_ci_root_password"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=20
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Download server artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: sam-server-jar
+          path: sam-server/target
+      - name: Install MySQL & Redis client tools
+        run: sudo apt-get update && sudo apt-get install -y mysql-client redis-tools
+      - name: Run full clean-init E2E, concurrency, load & backup-restore drill
+        env:
+          SAM_DB_HOST: 127.0.0.1
+          SAM_DB_PORT: 3306
+          SAM_DB_USER: root
+          SAM_DB_PASSWORD: sam_ci_root_password
+          SAM_DB_NAME: sam_invest
+          SAM_REDIS_HOST: 127.0.0.1
+          SAM_REDIS_PORT: 6379
+          SAM_RESET_DB: "true"
+          SAM_DROP_DB_AFTER: "false"
+          SAM_RUN_BACKUP_DRILL: "true"
+        run: node scripts/verify-all.mjs

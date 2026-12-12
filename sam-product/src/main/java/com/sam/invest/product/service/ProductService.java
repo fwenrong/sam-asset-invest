@@ -71,6 +71,18 @@ public interface ProductService {
     /** 募集期基金成立：将募集中状态推进为正常开放（若设置了未来封闭期则进入封闭期） */
     void markEstablished(Long productId, java.time.LocalDate establishDate);
 
+    /** 查询所有处于募集中状态（status=3）的产品（供日终募集期结束检查使用） */
+    List<ProductDO> listRaisingProducts();
+
+    /** 标记募集失败：仅募集中（status=3）可推进至募集失败（status=5） */
+    void markRaiseFailed(Long productId, String reason, String operator);
+
+    /** 发起产品清盘冻结：非终态/非募集产品推进至清算中（status=2） */
+    void markLiquidating(Long productId, java.time.LocalDate liquidateDate, String reason, String operator);
+
+    /** 完成产品清盘归档：清算中（status=2）推进至已清盘（status=6），规模清零 */
+    void markLiquidated(Long productId, java.time.LocalDate liquidateDate, String operator);
+
     /** 更新货币基金最新万份收益、七日年化与净值日期 */
     void updateMoneyFundYield(Long productId, java.time.LocalDate yieldDate,
                               java.math.BigDecimal profit10k, java.math.BigDecimal annualized7d);

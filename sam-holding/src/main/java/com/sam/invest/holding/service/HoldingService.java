@@ -43,6 +43,9 @@ public interface HoldingService {
     /** 红冲调账按确认编号/后进先出扣减持仓批次 */
     void deductLotForReversal(Long customerId, Long productId, String confirmNo, BigDecimal sharesToRemove);
 
+    /** 清盘结算：持仓行锁内校验无冻结在途份额并清零总份额、持仓成本与剩余持有批次 */
+    void clearHoldingForLiquidation(com.sam.invest.holding.dal.dataobject.HoldingDO locked, String operator);
+
     /** FIFO 试算或实际扣减持仓批次并计算赎回费（含持有期阶梯与惩罚性费率） */
     TradeHoldingPort.RedeemFeeEstimate calcOrConsumeRedeemLots(ProductDO product, Long customerId,
                                                                  Long amountFen, BigDecimal redeemShares,

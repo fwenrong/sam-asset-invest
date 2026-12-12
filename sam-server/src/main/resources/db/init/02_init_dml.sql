@@ -2,8 +2,8 @@
 -- SAM（Smart Asset Manage / 汇盈通）金融机构基金运营系统 —— 上线初始化 DML 脚本
 --
 -- 说明：
---   1. 由 Flyway 迁移脚本 V1 ~ V7 及系统基线初始化数据合并整理而成。
---   2. 所有金额字段均已按 V10 迁移口径统一折算为「分」（BIGINT），不再沿用元口径。
+--   1. 由基础基线数据及 Flyway 增量脚本 V1 ~ V5 初始化部分合并整理而成。
+--   2. 所有金额字段均统一以「分」（BIGINT）存储，不再沿用元口径。
 --   3. 需先执行同目录 01_init_ddl.sql 建表后再执行本脚本。
 --   4. 银行联行号基础数据（bank_branch）体量较大，由应用层 bank_sync 引导或人工导入维护，
 --      不包含在本静态初始化脚本内。
@@ -97,7 +97,14 @@ INSERT INTO `sys_menu` (`id`, `name`, `permission`, `type`, `parent_id`, `path`,
 (49, '提交/查看复核',  'system:approval:submit', 'B', 48, NULL, NULL, NULL, 1, 0, 'system', 'system'),
 (50, '执行双人复核',   'system:approval:check',  'B', 48, NULL, NULL, NULL, 2, 0, 'system', 'system'),
 (51, '管理复核策略',   'system:approval:policy', 'B', 48, NULL, NULL, NULL, 3, 0, 'system', 'system'),
-(52, '正式净值更正',   'product:nav:correct',    'B', 3,  NULL, NULL, NULL, 4, 0, 'system', 'system');
+(52, '正式净值更正',   'product:nav:correct',    'B', 3,  NULL, NULL, NULL, 4, 0, 'system', 'system'),
+(53, '盘中监控台',     'monitor:intraday:view',  'M', 0,  '/monitor',             'monitor/index',             'Monitor',            8, 0, 'system', 'system'),
+(54, '告警处置与规则', 'monitor:alert:manage',   'B', 53, NULL,                   NULL,                        NULL,                 1, 0, 'system', 'system'),
+(55, '导出记录查询',   'export:center:query',    'B', 56, NULL,                   NULL,                        NULL,                 1, 0, 'system', 'system'),
+(56, '对账单与凭证导出', 'export:center:query',  'M', 0,  '/export',              'export/index',              'Download',           9, 0, 'system', 'system'),
+(57, '生成导出文件',   'export:center:run',      'B', 56, NULL,                   NULL,                        NULL,                 2, 0, 'system', 'system'),
+(58, '风控规则与黑名单', 'trade:risk:query',     'M', 9,  '/system/risk-control', 'system/risk-control/index', 'WarnTriangleFilled', 8, 0, 'system', 'system'),
+(59, '维护风控规则与黑名单', 'trade:risk:manage', 'B', 58, NULL,                  NULL,                        NULL,                 1, 0, 'system', 'system');
 
 -- ============================================================================
 -- 三、角色菜单授权矩阵（来源：V2 + V7 + V13）
@@ -107,29 +114,29 @@ INSERT INTO `sys_menu` (`id`, `name`, `permission`, `type`, `parent_id`, `path`,
 INSERT INTO `sys_role_menu` (`role_id`, `menu_id`)
 SELECT 1, `id` FROM `sys_menu` WHERE `deleted` = 0;
 
--- 交易岗（trade_ops）：工作台 + 客户/产品查询 + 交易全操作 + 持仓查询
+-- 交易岗（trade_ops）：工作台 + 客户/产品查询 + 交易全操作 + 持仓查询 + 监控/导出/风控查看
 INSERT INTO `sys_role_menu` (`role_id`, `menu_id`)
 SELECT 2, `id` FROM `sys_menu`
 WHERE `deleted` = 0
-  AND (`id` IN (1, 2, 3, 4, 5, 45)
-       OR `permission` IN ('customer:query', 'product:query', 'trade:query', 'trade:save', 'trade:cancel', 'trade:aip:query', 'trade:aip:save', 'holding:query', 'system:approval:list', 'system:approval:submit'));
+  AND (`id` IN (1, 2, 3, 4, 5, 45, 53, 56, 58)
+       OR `permission` IN ('customer:query', 'product:query', 'trade:query', 'trade:save', 'trade:cancel', 'trade:aip:query', 'trade:aip:save', 'holding:query', 'system:approval:list', 'system:approval:submit', 'monitor:intraday:view', 'export:center:query', 'export:center:run', 'trade:risk:query'));
 
--- 清算岗（settle_ops）：工作台 + 客户/产品查询 + 交易查询 + 持仓查询 + 清算全操作（含流水匹配）
+-- 清算岗（settle_ops）：工作台 + 客户/产品查询 + 交易查询 + 持仓查询 + 清算全操作 + 监控告警处置/导出
 INSERT INTO `sys_role_menu` (`role_id`, `menu_id`)
 SELECT 3, `id` FROM `sys_menu`
 WHERE `deleted` = 0
-  AND (`id` IN (1, 2, 3, 4, 5, 6)
-       OR `permission` IN ('customer:query', 'product:query', 'trade:query', 'holding:query', 'settle:query', 'settle:confirm', 'settle:flow', 'system:approval:list', 'system:approval:submit', 'system:approval:check'));
+  AND (`id` IN (1, 2, 3, 4, 5, 6, 53, 56)
+       OR `permission` IN ('customer:query', 'product:query', 'trade:query', 'holding:query', 'settle:query', 'settle:confirm', 'settle:flow', 'system:approval:list', 'system:approval:submit', 'system:approval:check', 'monitor:intraday:view', 'monitor:alert:manage', 'export:center:query', 'export:center:run'));
 
--- TA 登记岗（ta_ops）：工作台 + 客户/产品查询 + 交易查询 + 持仓查询 + 份额登记
+-- TA 登记岗（ta_ops）：工作台 + 客户/产品查询 + 交易查询 + 持仓查询 + 份额登记 + 监控/导出
 INSERT INTO `sys_role_menu` (`role_id`, `menu_id`)
 SELECT 4, `id` FROM `sys_menu`
 WHERE `deleted` = 0
-  AND (`id` IN (1, 2, 3, 4, 5, 8)
-       OR `permission` IN ('customer:query', 'product:query', 'trade:query', 'holding:query', 'ta:query', 'ta:confirm', 'product:nav:correct', 'system:approval:list', 'system:approval:submit', 'system:approval:check'));
+  AND (`id` IN (1, 2, 3, 4, 5, 8, 53, 56)
+       OR `permission` IN ('customer:query', 'product:query', 'trade:query', 'holding:query', 'ta:query', 'ta:confirm', 'product:nav:correct', 'system:approval:list', 'system:approval:submit', 'system:approval:check', 'monitor:intraday:view', 'export:center:query', 'export:center:run'));
 
 -- ============================================================================
--- 四、数据字典（13 个字典类型 + 52 个字典项，对齐 V5 + V6 + V7）
+-- 四、数据字典（13 个字典类型 + 55 个字典项，对齐 V5 + V6 + V7）
 -- ============================================================================
 
 INSERT INTO `sys_dict_type` (`name`, `code`, `remark`, `status`, `creator`, `updater`) VALUES
@@ -172,6 +179,8 @@ JOIN (
     UNION ALL SELECT 'product_status', '清算中', '2', 3, NULL
     UNION ALL SELECT 'product_status', '募集中', '3', 4, '募集期认购阶段'
     UNION ALL SELECT 'product_status', '封闭期', '4', 5, '成立后封闭期内限申赎'
+    UNION ALL SELECT 'product_status', '募集失败', '5', 6, '未达成立门槛或中止募集，已触发退款'
+    UNION ALL SELECT 'product_status', '已清盘', '6', 7, '全部份额已清算返款并归零终止'
     UNION ALL SELECT 'trade_biz_type', '申购', '0', 1, NULL
     UNION ALL SELECT 'trade_biz_type', '赎回', '1', 2, NULL
     UNION ALL SELECT 'order_status', '待缴款', 'SUBMIT', 1, '申购链路亦称待确认（赎回）'
@@ -201,6 +210,7 @@ JOIN (
     UNION ALL SELECT 'ledger_biz_type', '货币收益结转', '6', 5, '货币基金万份收益每日结转'
     UNION ALL SELECT 'ledger_biz_type', 'T+0快赎', '7', 6, '货币基金T+0快速赎回'
     UNION ALL SELECT 'ledger_biz_type', '冲正调账', '8', 7, 'TA红冲及人工调账分录'
+    UNION ALL SELECT 'ledger_biz_type', '基金清盘', '9', 8, '产品清盘份额清零与资产结算'
     UNION ALL SELECT 'common_status', '启用', '0', 1, NULL
     UNION ALL SELECT 'common_status', '停用', '1', 2, NULL
 ) d ON d.`code` = t.`code`;
@@ -382,4 +392,26 @@ INSERT IGNORE INTO `approval_policy` (`action_type`, `action_name`, `dual_contro
     ('NAV_CORRECTION',        '正式净值更正与差额重算', 1, 1, 0,        '已生效正式净值任何调整均必须经双人复核后联动重算订单与持仓'),
     ('TA_REVERSAL_ADJUST',    'TA 错账冲正与手工调账',  1, 0, 0,        '已登记确认份额或错账的人工冲正'),
     ('BANK_ACCOUNT_CHANGE',   '客户/产品银行账户变更',   1, 0, 0,        '变更客户或产品托管/募资银行账号、联行号'),
-    ('DIVIDEND_LARGE_PAY',    '大额现金分红派息发放',   1, 0, 50000000, '分红方案现金派息总额超过50万元或严格模式下必须双人复核');
+    ('DIVIDEND_LARGE_PAY',    '大额现金分红派息发放',   1, 0, 50000000, '分红方案现金派息总额超过50万元或严格模式下必须双人复核'),
+    ('PRODUCT_LIQUIDATE',     '产品清盘结算与返还',     1, 1, 0,        '产品发起清盘结算全额份额并生成返款单，强制走双人复核');
+
+-- ============================================================================
+-- 九、P1 默认生效风控规则版本与盘中告警规则
+-- ============================================================================
+
+INSERT INTO `risk_rule_version`
+    (`rule_code`, `rule_name`, `version_no`, `status`, `single_order_limit_fen`, `daily_cust_limit_fen`,
+     `default_cooling_hours`, `forbid_cross_risk`, `blacklist_block_mode`, `large_redeem_alert_fen`,
+     `effective_from`, `published_by`, `published_time`, `remark`, `org_code`, `creator`, `updater`)
+VALUES
+    ('GLOBAL_TRADE_RISK', '全平台交易准入与适当性风控基线', 1, 'ACTIVE', NULL, NULL,
+     24, 0, 'PURCHASE_ONLY', 50000000, NOW(), 'system', NOW(),
+     '默认合规基线：支持按产品/全局设置限额、24h越级冷静期及黑名单拦截', 'HQ', 'system', 'system');
+
+INSERT INTO `alert_rule` (`rule_code`, `rule_name`, `category`, `severity`, `threshold_val`, `cooldown_minutes`, `notify_station`, `enabled`, `remark`) VALUES
+    ('GW_PROCESSING_STUCK', '银行通道长时间滞留未回执',   'GATEWAY_STUCK',    'CRITICAL', 5,  15, 1, 1, 'PREPARED/PROCESSING 状态超过阈值分钟未确认终态'),
+    ('GW_BOUNCE_OR_FAIL',   '银行扣款/出款退票或失败',      'GATEWAY_FAIL',     'CRITICAL', 1,  10, 1, 1, '当日发生银行退票或通道失败指令'),
+    ('BANK_RECON_DIFF',     '银行对账单未平账差异',         'RECONCILE_DIFF',   'WARN',     1,  30, 1, 1, '存在未核销的 BANK_ONLY/SYS_ONLY/AMOUNT_MISMATCH 差异'),
+    ('NAV_TODAY_MISSING',   '交易日正常产品缺失今日净值',   'NAV_MISSING',      'WARN',     1,  60, 1, 1, '交易日状态正常产品未录入当日净值'),
+    ('APPROVAL_BACKLOG',    '双人复核工单积压待办',         'APPROVAL_BACKLOG', 'WARN',     3,  30, 1, 1, '待复核高风险工单达到或超过阈值'),
+    ('RISK_BLACKLIST_HIT',  '交易风控/黑名单拦截事件',      'RISK_BLOCK',       'CRITICAL', 1,   5, 1, 1, '命中风控黑名单或全局硬限额拦截');

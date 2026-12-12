@@ -63,6 +63,22 @@ public interface TaService {
     /** 募集期基金成立统一按面值(1.0000)+认购期利息折算全部已缴款认购单并激活产品 */
     Map<String, Object> establishIpo(Long productId, java.time.LocalDate establishDate, String operator);
 
+    /** 募集进度与最低成立门槛检查汇总 */
+    Map<String, Object> getRaiseSummary(Long productId);
+
+    /** 募集失败自动撤单解冻与已缴款本息全额退款（按单笔 REQUIRES_NEW 隔离，全部完成推进为 status=5） */
+    Map<String, Object> failIpoAndRefund(Long productId, String reason, java.time.LocalDate refundDate, String operator);
+
+    /** 产品清盘一阶段：置为清算中（status=2）冻结新交易并自动撤销待缴款/待确认 SUBMIT 订单 */
+    Map<String, Object> initiateLiquidation(Long productId, java.time.LocalDate liquidateDate, String reason, String operator);
+
+    /** 产品清盘二阶段试算预览（持有人数、总份额、预计返款总额与在途阻塞订单检查） */
+    Map<String, Object> previewLiquidation(Long productId, BigDecimal liquidateNav);
+
+    /** 产品清盘二阶段：全额份额归零结算并生成返款单，完成后置为已清盘（status=6，需 PRODUCT_LIQUIDATE 双人复核） */
+    Map<String, Object> executeLiquidation(Long productId, java.time.LocalDate liquidateDate, BigDecimal liquidateNav,
+                                           Long approvalRequestId, String makerUsername, String checkerUsername);
+
     /** 巨额赎回检测（统计指定产品在指定交易日的净赎回与比例） */
     Map<String, Object> checkHugeRedeem(Long productId, java.time.LocalDate tradeDate);
 

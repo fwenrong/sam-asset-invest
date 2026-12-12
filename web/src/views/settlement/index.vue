@@ -527,7 +527,7 @@ onMounted(load)
           缴款单（申购）
         </button>
         <button class="type-tab redeem" :class="{ active: activeTab === TAB.REDEEM }" @click="switchTab(TAB.REDEEM)">
-          返款单（赎回/分红）
+          返款单（赎回/分红/清盘退款）
         </button>
         <button class="type-tab flow" :class="{ active: activeTab === TAB.FLOW }" @click="switchTab(TAB.FLOW)">
           银行流水

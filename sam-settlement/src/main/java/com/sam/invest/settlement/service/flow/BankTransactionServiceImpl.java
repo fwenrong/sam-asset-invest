@@ -1,7 +1,6 @@
 package com.sam.invest.settlement.service.flow;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.sam.invest.common.exception.ServiceException;
 import com.sam.invest.common.pojo.PageResult;
@@ -13,20 +12,16 @@ import com.sam.invest.settlement.dal.mysql.BankTransactionMapper;
 import com.sam.invest.settlement.dal.mysql.SettlementBillMapper;
 import com.sam.invest.settlement.enums.ErrorCodeConstants;
 import com.sam.invest.settlement.service.BankTransactionService;
-import com.sam.invest.settlement.service.SettlementService;
+import com.sam.invest.settlement.service.manager.BankFlowManager;
 import com.sam.invest.trade.dal.dataobject.TradeOrderDO;
 import com.sam.invest.trade.service.TradeOrderService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
 import java.util.Objects;
-import java.util.Optional;
 
 import static com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem;
 
@@ -50,7 +45,7 @@ public class BankTransactionServiceImpl implements BankTransactionService {
     private final BankTransactionMapper txnMapper;
     private final SettlementBillMapper billMapper;
     private final TradeOrderService tradeOrderService;
-    private final ObjectProvider<SettlementService> settlementServiceProvider;
+    private final BankFlowManager bankFlowManager;
 
     @Override
     public PageResult<BankTransactionDO> getFlowPage(FlowPageReqVO pageReqVO) {
@@ -68,11 +63,11 @@ public class BankTransactionServiceImpl implements BankTransactionService {
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public Long recordManual(FlowCreateReqVO reqVO) {
         if (txnMapper.selectByTxnNo(reqVO.getTxnNo()) != null) {
             throw ErrorCodeConstants.FLOW_TXN_DUPLICATE.exception();
         }
+        String operator = getUsernameOrSystem();
         BankTransactionDO txn = new BankTransactionDO();
         txn.setTxnNo(reqVO.getTxnNo());
         txn.setDirection(reqVO.getDirection());
@@ -85,24 +80,17 @@ public class BankTransactionServiceImpl implements BankTransactionService {
         txn.setTxnTime(reqVO.getTxnTime() != null ? reqVO.getTxnTime() : LocalDateTime.now());
         txn.setChannel("manual");
         txn.setStatus(STATUS_UNMATCHED);
-        txn.setCreator(getUsernameOrSystem());
-        txn.setUpdater(getUsernameOrSystem());
-        try {
-            txnMapper.insert(txn);
-        } catch (DuplicateKeyException ex) {
-            throw ErrorCodeConstants.FLOW_TXN_DUPLICATE.exception();
-        }
-        autoMatchAndConfirm(txn);
-        return txn.getId();
+        txn.setCreator(operator);
+        txn.setUpdater(operator);
+        return bankFlowManager.recordManualAndAutoMatchAtomically(txn, operator);
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public void recordOutflow(SettlementBillDO bill, String channelTxnNo, String channelName) {
         if (txnMapper.selectByTxnNo(channelTxnNo) != null) {
-            // 通道流水号重复：划款重试幂等，不重复落库
             return;
         }
+        String operator = getUsernameOrSystem();
         BankTransactionDO txn = new BankTransactionDO();
         txn.setTxnNo(channelTxnNo);
         txn.setDirection(DIRECTION_OUTFLOW);
@@ -115,23 +103,12 @@ public class BankTransactionServiceImpl implements BankTransactionService {
         txn.setTxnTime(LocalDateTime.now());
         txn.setChannel(channelName);
         txn.setStatus(STATUS_UNMATCHED);
-        txn.setCreator(getUsernameOrSystem());
-        txn.setUpdater(getUsernameOrSystem());
-        try {
-            txnMapper.insert(txn);
-        } catch (DuplicateKeyException ex) {
-            return;
-        }
-        // 已配置产品专户时直接精确绑定当前单据，避免同产品同金额多客户错配；未配专户转人工匹配
-        if (StringUtils.hasText(bill.getChannelAccountNo())) {
-            bindMatch(txn, bill.getId());
-            settleService().confirmPayoutArrival(bill.getId());
-            log.info("[recordOutflow] direct matched txnNo={} to billNo={}", channelTxnNo, bill.getBillNo());
-        }
+        txn.setCreator(operator);
+        txn.setUpdater(operator);
+        bankFlowManager.recordOutflowAtomically(txn, bill, operator);
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public void manualMatch(Long txnId, Long billId) {
         BankTransactionDO txn = txnMapper.selectById(txnId);
         if (txn == null) {
@@ -153,58 +130,7 @@ public class BankTransactionServiceImpl implements BankTransactionService {
         if (!Objects.equals(txn.getAmount(), bill.getAmount())) {
             throw ErrorCodeConstants.FLOW_BILL_MISMATCH.exception();
         }
-        bindMatch(txn, bill.getId());
-        settleService().confirmPayoutArrival(bill.getId());
-        log.info("[manualMatch] flow txnNo={} matched billNo={}, operator={}",
-                txn.getTxnNo(), bill.getBillNo(), getUsernameOrSystem());
-    }
-
-    /** 出金流水自动匹配：金额 + 本方账户（产品专户）一致的最早待到账返款单，命中即确认到账 */
-    private Optional<Long> autoMatch(BankTransactionDO txn) {
-        if (txn.getDirection() == null || txn.getDirection() != DIRECTION_OUTFLOW
-                || !StringUtils.hasText(txn.getAccountNo())) {
-            // 入金流水/缺本方账户：暂不支持自动匹配，转人工
-            return Optional.empty();
-        }
-        SettlementBillDO bill = billMapper.selectOne(new LambdaQueryWrapper<SettlementBillDO>()
-                .eq(SettlementBillDO::getBizType, BIZ_REDEEM_BILL)
-                .in(SettlementBillDO::getStatus, "TRANSFERRED", "PROCESSING")
-                .eq(SettlementBillDO::getAmount, txn.getAmount())
-                .eq(SettlementBillDO::getChannelAccountNo, txn.getAccountNo())
-                .orderByAsc(SettlementBillDO::getId)
-                .last("LIMIT 1"));
-        if (bill == null) {
-            return Optional.empty();
-        }
-        bindMatch(txn, bill.getId());
-        log.info("[autoMatch] flow txnNo={} matched billNo={}", txn.getTxnNo(), bill.getBillNo());
-        return Optional.of(bill.getId());
-    }
-
-    private void autoMatchAndConfirm(BankTransactionDO txn) {
-        autoMatch(txn).ifPresent(billId -> settleService().confirmPayoutArrival(billId));
-    }
-
-    private void bindMatch(BankTransactionDO txn, Long billId) {
-        String operator = getUsernameOrSystem();
-        LocalDateTime now = LocalDateTime.now();
-        int updated = txnMapper.update(null, new LambdaUpdateWrapper<BankTransactionDO>()
-                .eq(BankTransactionDO::getId, txn.getId())
-                .eq(BankTransactionDO::getStatus, STATUS_UNMATCHED)
-                .set(BankTransactionDO::getStatus, STATUS_MATCHED)
-                .set(BankTransactionDO::getBillId, billId)
-                .set(BankTransactionDO::getMatchedTime, now)
-                .set(BankTransactionDO::getUpdater, operator));
-        if (updated == 0) {
-            throw ErrorCodeConstants.FLOW_STATUS_INVALID.exception();
-        }
-        txn.setStatus(STATUS_MATCHED);
-        txn.setBillId(billId);
-        txn.setMatchedTime(now);
-    }
-
-    private SettlementService settleService() {
-        return settlementServiceProvider.getObject();
+        bankFlowManager.manualMatchAtomically(txn, bill, getUsernameOrSystem());
     }
 
     private Long resolveProductId(SettlementBillDO bill) {

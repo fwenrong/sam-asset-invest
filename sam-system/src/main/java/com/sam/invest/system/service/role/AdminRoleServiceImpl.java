@@ -18,11 +18,11 @@ import com.sam.invest.system.dal.mysql.SysRoleMenuMapper;
 import com.sam.invest.system.dal.mysql.SysUserRoleMapper;
 import com.sam.invest.system.enums.ErrorCodeConstants;
 import com.sam.invest.system.service.AdminRoleService;
+import com.sam.invest.system.service.manager.SystemAdminManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.util.List;
@@ -49,6 +49,7 @@ public class AdminRoleServiceImpl implements AdminRoleService {
     private final SysMenuMapper menuMapper;
     private final SysRoleMenuMapper roleMenuMapper;
     private final SysUserRoleMapper userRoleMapper;
+    private final SystemAdminManager systemAdminManager;
 
     @Override
     public List<SysRoleDO> getEnabledRoles() {
@@ -72,7 +73,6 @@ public class AdminRoleServiceImpl implements AdminRoleService {
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public Long createRole(RoleSaveReqVO reqVO) {
         validateCodeUnique(null, reqVO.getCode());
         SysRoleDO role = new SysRoleDO();
@@ -80,28 +80,17 @@ public class AdminRoleServiceImpl implements AdminRoleService {
         role.setStatus(0);
         role.setCreator(getUsernameOrSystem());
         role.setUpdater(getUsernameOrSystem());
-        try {
-            roleMapper.insert(role);
-        } catch (DuplicateKeyException ex) {
-            // uk_code 兜底并发创建（唯一键最终防线）
-            throw ErrorCodeConstants.ROLE_CODE_DUPLICATE.exception();
-        }
-        return role.getId();
+        return systemAdminManager.createRoleAtomically(role);
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public void updateRole(RoleSaveReqVO reqVO) {
         SysRoleDO role = requireRole(reqVO.getId());
         requireMutable(role);
         validateCodeUnique(role.getId(), reqVO.getCode());
         copyFromReq(reqVO, role);
         role.setUpdater(getUsernameOrSystem());
-        try {
-            roleMapper.updateById(role);
-        } catch (DuplicateKeyException ex) {
-            throw ErrorCodeConstants.ROLE_CODE_DUPLICATE.exception();
-        }
+        systemAdminManager.updateRoleAtomically(role);
     }
 
     @Override
@@ -114,7 +103,6 @@ public class AdminRoleServiceImpl implements AdminRoleService {
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public void deleteRole(Long id) {
         SysRoleDO role = requireRole(id);
         requireMutable(role);
@@ -123,9 +111,7 @@ public class AdminRoleServiceImpl implements AdminRoleService {
         if (boundUsers != null && boundUsers > 0) {
             throw ErrorCodeConstants.ROLE_HAS_USERS.exception();
         }
-        // 连带清理授权关系（关联表无逻辑删除位，物理删）
-        roleMenuMapper.delete(new LambdaQueryWrapper<SysRoleMenuDO>().eq(SysRoleMenuDO::getRoleId, id));
-        roleMapper.deleteById(id);
+        systemAdminManager.deleteRoleAtomically(id);
         log.info("[deleteRole] role deleted, id={}, code={}, operator={}", id, role.getCode(), getUsernameOrSystem());
     }
 
@@ -138,7 +124,6 @@ public class AdminRoleServiceImpl implements AdminRoleService {
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public void assignRoleMenus(RoleMenuAssignReqVO reqVO) {
         SysRoleDO role = requireRole(reqVO.getRoleId());
         requireMutable(role);
@@ -150,14 +135,7 @@ public class AdminRoleServiceImpl implements AdminRoleService {
                     .findAny()
                     .ifPresent(id -> { throw new ServiceException(400, "菜单不存在: " + id); });
         }
-        // 全量覆盖式授权：先清空再写入（与用户-角色绑定同一模式）
-        roleMenuMapper.delete(new LambdaQueryWrapper<SysRoleMenuDO>().eq(SysRoleMenuDO::getRoleId, reqVO.getRoleId()));
-        menuIds.forEach(menuId -> {
-            SysRoleMenuDO rel = new SysRoleMenuDO();
-            rel.setRoleId(reqVO.getRoleId());
-            rel.setMenuId(menuId);
-            roleMenuMapper.insert(rel);
-        });
+        systemAdminManager.assignRoleMenusAtomically(reqVO.getRoleId(), menuIds);
         log.info("[assignRoleMenus] role={}, menuCount={}, operator={}",
                 role.getCode(), menuIds.size(), getUsernameOrSystem());
     }

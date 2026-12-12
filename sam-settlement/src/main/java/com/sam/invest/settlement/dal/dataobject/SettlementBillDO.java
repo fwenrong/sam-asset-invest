@@ -26,14 +26,17 @@ public class SettlementBillDO extends BaseDO {
     /** 类型：0-缴款单 1-返款单 */
     private Integer bizType;
 
-    /** 来源：0-交易订单 1-分红发放 */
+    /** 来源：0-交易订单 1-分红发放 2-募集失败退款 3-产品清盘返款 */
     private Integer sourceType;
 
     private Long orderId;
     private String orderNo;
 
-    /** 分红明细 ID（sourceType=1 时） */
+    /** 分红明细 ID（source_type=1 时） */
     private Long dividendDetailId;
+
+    /** 幂等来源业务流水号（如清盘确认号或募集失败退款原单号） */
+    private String sourceRefNo;
 
     private Long customerId;
     private String customerName;

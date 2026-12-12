@@ -96,6 +96,22 @@ public interface TradeOrderMapper extends BaseMapper<TradeOrderDO> {
                 .orderByAsc(TradeOrderDO::getId));
     }
 
+    /** 查询指定产品待缴款/待确认（SUBMIT）订单列表 */
+    default List<TradeOrderDO> selectSubmitOrdersByProduct(Long productId) {
+        return selectList(new LambdaQueryWrapper<TradeOrderDO>()
+                .eq(TradeOrderDO::getProductId, productId)
+                .eq(TradeOrderDO::getStatus, "SUBMIT")
+                .orderByAsc(TradeOrderDO::getId));
+    }
+
+    /** 查询指定产品尚未进入终态（SUBMIT/PAID/CONFIRMED）的在途订单列表 */
+    default List<TradeOrderDO> selectNonFinalOrdersByProduct(Long productId) {
+        return selectList(new LambdaQueryWrapper<TradeOrderDO>()
+                .eq(TradeOrderDO::getProductId, productId)
+                .in(TradeOrderDO::getStatus, "SUBMIT", "PAID", "CONFIRMED")
+                .orderByAsc(TradeOrderDO::getId));
+    }
+
     /** 游标分页按状态扫描订单（避免全表加载 OOM） */
     default List<TradeOrderDO> selectByStatusAfterId(String status, Integer bizType, Long afterId, int limit) {
         LambdaQueryWrapper<TradeOrderDO> qw = new LambdaQueryWrapper<TradeOrderDO>()

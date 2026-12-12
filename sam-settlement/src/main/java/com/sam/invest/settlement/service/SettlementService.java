@@ -46,6 +46,15 @@ public interface SettlementService {
     SettlementBillDO createDividendBill(Long dividendDetailId, Long customerId, String customerName,
                                         java.lang.Long productId, java.lang.Long amount);
 
+    /** 供 TA 募集失败流程调用：对已缴款认购单在独立事务内执行本息自动退款入账、生成退款凭证并流转订单状态（幂等） */
+    boolean refundPaidRaiseOrderNewTx(Long orderId, Long refundAmountFen, Long interestFen,
+                                       String reason, String operator);
+
+    /** 供 TA 产品清盘流程调用：为持有人清盘确认记录生成待划款清算单（幂等） */
+    SettlementBillDO createLiquidationPayoutBill(Long customerId, String customerName, Long productId,
+                                           String orgCode, String confirmNo, Long amountFen,
+                                           String remark, String operator);
+
     /** 单据分页 */
     PageResult<SettlementBillDO> getBillPage(Integer bizType, String status, String keyword, int pageNo, int pageSize);
 

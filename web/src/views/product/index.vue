@@ -27,7 +27,16 @@ import {
   type ProductSave,
 } from '@/api/product'
 import { getPlanPage, type DividendPlan } from '@/api/dividend'
-import { establishIpo } from '@/api/ta'
+import {
+  establishIpo,
+  failIpo,
+  getRaiseSummary,
+  initiateLiquidation,
+  previewLiquidation,
+  submitLiquidationApproval,
+  type LiquidationPreviewResp,
+  type RaiseSummaryResp,
+} from '@/api/ta'
 import BankSelect from '@/components/BankSelect.vue'
 import { fenToYuan, yuanToFen } from '@/utils/money'
 
@@ -35,8 +44,8 @@ const userStore = useUserStore()
 const route = useRoute()
 
 const TYPE_LABELS = ['股票型', '债券型', '混合型', '货币型', '指数型', 'QDII']
-const STATUS_LABELS = ['正常', '暂停申购', '清算中', '募集中', '封闭期']
-const STATUS_CLASS = ['ok', 'warn', 'frozen', 'info', 'warn']
+const STATUS_LABELS = ['正常', '暂停申购', '清算中', '募集中', '封闭期', '募集失败', '已清盘']
+const STATUS_CLASS = ['ok', 'warn', 'frozen', 'info', 'warn', 'frozen', 'frozen']
 
 const loading = ref(false)
 const rows = ref<ProductRow[]>([])
@@ -309,6 +318,108 @@ async function onEstablishIpo(row: ProductRow) {
   await load()
 }
 
+/* ---------- 募集进度 / 失败自动退款 ---------- */
+const raiseDialogVisible = ref(false)
+const raiseLoading = ref(false)
+const raiseFailing = ref(false)
+const raiseSummary = ref<RaiseSummaryResp | null>(null)
+const raiseFailForm = reactive({ reason: '未达到基金合同约定最低成立规模/户数门槛，触发全额退款', refundDate: '' })
+
+async function openRaiseDialog(row: ProductRow) {
+  raiseDialogVisible.value = true
+  raiseLoading.value = true
+  raiseFailForm.refundDate = new Date().toISOString().slice(0, 10)
+  try {
+    raiseSummary.value = await getRaiseSummary(row.id)
+  } finally {
+    raiseLoading.value = false
+  }
+}
+
+async function onFailIpoRefund() {
+  if (!raiseSummary.value) return
+  await ElMessageBox.confirm(
+    `确认判定「${raiseSummary.value.productName}」募集失败并触发自动退款？未缴款单将自动撤单解冻，已缴款认购单将退还本金及募集期利息并置为「募集失败」。`,
+    '募集失败自动退款确认',
+    { type: 'warning' },
+  )
+  raiseFailing.value = true
+  try {
+    const res = await failIpo(raiseSummary.value.productId, raiseFailForm.reason, raiseFailForm.refundDate || undefined)
+    ElMessage.success(`退款完成：撤未缴款 ${res.cancelledSubmitCount} 笔、退款 ${res.refundedPaidCount} 笔（含息 ${fenToYuan(res.totalRefundFen)}）`)
+    raiseDialogVisible.value = false
+    await load()
+  } finally {
+    raiseFailing.value = false
+  }
+}
+
+/* ---------- 产品清盘二阶段流程（发起冻结 -> 复核结算） ---------- */
+async function onInitiateLiquidation(row: ProductRow) {
+  const today = new Date().toISOString().slice(0, 10)
+  const { value } = await ElMessageBox.prompt(
+    `发起清盘将把「${row.shortName || row.name}」冻结为「清算中」，停止新申赎并自动撤销未缴款/待确认委托。请输入清盘原因：`,
+    '发起产品清盘冻结',
+    { inputValue: '基金份额持有人大会决议终止基金合同清盘', inputPlaceholder: '清盘原因', type: 'warning' },
+  )
+  const res = await initiateLiquidation(row.id, today, value || '发起产品清盘')
+  ElMessage.success(`已进入清算中：撤销待处理委托 ${res.cancelledSubmitCount} 笔${res.blockingOrderCount > 0 ? `，尚余 ${res.blockingOrderCount} 笔在途单需先确认` : '，可立即发起清盘结算复核'}`)
+  await load()
+}
+
+const liqDialogVisible = ref(false)
+const liqLoading = ref(false)
+const liqSubmitting = ref(false)
+const liqPreview = ref<LiquidationPreviewResp | null>(null)
+const liqForm = reactive({
+  productId: '',
+  productName: '',
+  liquidateDate: '',
+  liquidateNav: undefined as number | undefined,
+  reason: '基金清盘资产清算返还持有人',
+})
+
+async function openLiquidationDialog(row: ProductRow) {
+  liqForm.productId = row.id
+  liqForm.productName = row.shortName || row.name
+  liqForm.liquidateDate = row.liquidateDate || new Date().toISOString().slice(0, 10)
+  liqForm.liquidateNav = Number(row.nav || 1)
+  liqForm.reason = row.liquidateReason || '基金清盘资产清算返还持有人'
+  liqDialogVisible.value = true
+  await refreshLiquidationPreview()
+}
+
+async function refreshLiquidationPreview() {
+  if (!liqForm.productId) return
+  liqLoading.value = true
+  try {
+    liqPreview.value = await previewLiquidation(liqForm.productId, liqForm.liquidateNav)
+  } finally {
+    liqLoading.value = false
+  }
+}
+
+async function onSubmitLiquidationApproval() {
+  if (!liqForm.reason.trim()) {
+    ElMessage.warning('请填写清盘结算原因')
+    return
+  }
+  liqSubmitting.value = true
+  try {
+    await submitLiquidationApproval({
+      productId: liqForm.productId,
+      liquidateDate: liqForm.liquidateDate || undefined,
+      liquidateNav: liqForm.liquidateNav ? String(liqForm.liquidateNav) : undefined,
+      reason: liqForm.reason.trim(),
+    })
+    ElMessage.success('清盘结算工单已提交双人复核，请另一名复核人至「双人复核中心」批准执行')
+    liqDialogVisible.value = false
+    await load()
+  } finally {
+    liqSubmitting.value = false
+  }
+}
+
 /* ---------- 录入净值 ---------- */
 const navDialogVisible = ref(false)
 const navForm = reactive({
@@ -440,6 +551,8 @@ const rulesForm = reactive({
   maxHoldingYuan: undefined as number | undefined,
   minRedeemShares: 1,
   minHoldingShares: 0,
+  minEstablishYuan: undefined as number | undefined,
+  minEstablishHolders: undefined as number | undefined,
   hugeRedeemEnabled: 0,
   hugeRedeemThresholdPct: 10,
   hugeRedeemPolicy: 'PRORATA',
@@ -464,6 +577,8 @@ async function openRulesDialog(row: ProductRow) {
     maxHoldingYuan: row.maxHoldingAmount ? Number(row.maxHoldingAmount) / 100 : undefined,
     minRedeemShares: Number(row.minRedeemShares ?? 1),
     minHoldingShares: Number(row.minHoldingShares ?? 0),
+    minEstablishYuan: row.minEstablishAmount ? Number(row.minEstablishAmount) / 100 : undefined,
+    minEstablishHolders: row.minEstablishHolders ?? undefined,
     hugeRedeemEnabled: row.hugeRedeemEnabled ?? 0,
     hugeRedeemThresholdPct: Number(row.hugeRedeemThreshold ?? 0.1) * 100,
     hugeRedeemPolicy: row.hugeRedeemPolicy || 'PRORATA',
@@ -533,6 +648,8 @@ async function saveRules() {
       maxHoldingAmount: rulesForm.maxHoldingYuan ? yuanToFen(rulesForm.maxHoldingYuan) : null,
       minRedeemShares: Number(rulesForm.minRedeemShares || 0),
       minHoldingShares: Number(rulesForm.minHoldingShares || 0),
+      minEstablishAmount: rulesForm.minEstablishYuan ? yuanToFen(rulesForm.minEstablishYuan) : null,
+      minEstablishHolders: rulesForm.minEstablishHolders ?? null,
       hugeRedeemEnabled: rulesForm.hugeRedeemEnabled,
       hugeRedeemThreshold: Number((Number(rulesForm.hugeRedeemThresholdPct || 10) / 100).toFixed(4)),
       hugeRedeemPolicy: rulesForm.hugeRedeemPolicy,
@@ -697,7 +814,7 @@ onMounted(() => {
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="280" fixed="right">
+        <el-table-column label="操作" width="320" fixed="right">
           <template #default="{ row }">
             <el-button
               v-if="userStore.hasPerm('product:nav')"
@@ -740,7 +857,31 @@ onMounted(() => {
               募集成立
             </el-button>
             <el-button
-              v-if="userStore.hasPerm('product:save') && (row as ProductRow).status !== 2 && (row as ProductRow).status !== 3"
+              v-if="(userStore.hasPerm('ta:confirm') || userStore.hasPerm('product:save')) && (row as ProductRow).status === 3"
+              link
+              type="danger"
+              @click.stop="openRaiseDialog(row as ProductRow)"
+            >
+              募集进度/退款
+            </el-button>
+            <el-button
+              v-if="(userStore.hasPerm('product:save') || userStore.hasPerm('ta:confirm')) && [0, 1, 4].includes((row as ProductRow).status)"
+              link
+              type="danger"
+              @click.stop="onInitiateLiquidation(row as ProductRow)"
+            >
+              发起清盘
+            </el-button>
+            <el-button
+              v-if="(userStore.hasPerm('product:save') || userStore.hasPerm('ta:confirm')) && (row as ProductRow).status === 2"
+              link
+              type="warning"
+              @click.stop="openLiquidationDialog(row as ProductRow)"
+            >
+              清盘结算复核
+            </el-button>
+            <el-button
+              v-if="userStore.hasPerm('product:save') && ![2, 3, 5, 6].includes((row as ProductRow).status)"
               link
               :type="(row as ProductRow).status === 0 ? 'warning' : 'success'"
               @click.stop="togglePurchase(row as ProductRow)"
@@ -855,6 +996,11 @@ onMounted(() => {
             <el-descriptions-item label="托管人">{{ detail.custodian || '—' }}</el-descriptions-item>
             <el-descriptions-item label="成立日期">{{ detail.estDate || '—' }}</el-descriptions-item>
             <el-descriptions-item label="规模">{{ fmtMoney(detail.scale) }}</el-descriptions-item>
+            <el-descriptions-item v-if="detail.minEstablishAmount" label="最低成立规模">{{ fmtMoney(detail.minEstablishAmount) }}</el-descriptions-item>
+            <el-descriptions-item v-if="detail.minEstablishHolders" label="最低成立户数">{{ detail.minEstablishHolders }} 户</el-descriptions-item>
+            <el-descriptions-item v-if="detail.raiseFailReason" label="募集失败原因" :span="2">{{ detail.raiseFailReason }}</el-descriptions-item>
+            <el-descriptions-item v-if="detail.liquidateDate" label="清盘基准日">{{ detail.liquidateDate }}</el-descriptions-item>
+            <el-descriptions-item v-if="detail.liquidateReason" label="清盘原因">{{ detail.liquidateReason }}</el-descriptions-item>
           </el-descriptions>
 
           <div class="section-title">银行账户（资金清算收付）</div>
@@ -1203,6 +1349,16 @@ onMounted(() => {
               <el-input-number v-model="rulesForm.coolingPeriodHours" :precision="0" :min="0" :max="168" style="width: 100%" />
             </el-form-item>
           </el-col>
+          <el-col :span="12">
+            <el-form-item label="最低成立规模(元)">
+              <el-input-number v-model="rulesForm.minEstablishYuan" :precision="2" :min="0" placeholder="留空不限" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="最低成立户数(户)">
+              <el-input-number v-model="rulesForm.minEstablishHolders" :precision="0" :min="0" placeholder="留空不限" style="width: 100%" />
+            </el-form-item>
+          </el-col>
           <el-col :span="24">
             <el-divider content-position="left">巨额赎回与 T+0 快赎额度配置</el-divider>
           </el-col>
@@ -1292,6 +1448,97 @@ onMounted(() => {
       <template #footer>
         <el-button @click="rulesDialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="rulesSaving" @click="saveRules">保存规则</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 募集进度核查与失败自动退款 -->
+    <el-dialog v-model="raiseDialogVisible" title="基金募集进度与失败退款处置" width="560px">
+      <div v-loading="raiseLoading">
+        <el-descriptions v-if="raiseSummary" :column="2" border size="small">
+          <el-descriptions-item label="产品">{{ raiseSummary.productCode }} {{ raiseSummary.productName }}</el-descriptions-item>
+          <el-descriptions-item label="募集起止">{{ raiseSummary.raiseStartDate || '—' }} ~ {{ raiseSummary.raiseEndDate || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="已缴款认购总额">{{ fenToYuan(raiseSummary.paidAmountFen) }}</el-descriptions-item>
+          <el-descriptions-item label="最低成立规模">{{ raiseSummary.minEstablishAmount ? fenToYuan(raiseSummary.minEstablishAmount) : '不限' }}</el-descriptions-item>
+          <el-descriptions-item label="有效认购户数">{{ raiseSummary.paidHolderCount }} 户（{{ raiseSummary.paidOrderCount }} 笔）</el-descriptions-item>
+          <el-descriptions-item label="最低成立户数">{{ raiseSummary.minEstablishHolders ? `${raiseSummary.minEstablishHolders} 户` : '不限' }}</el-descriptions-item>
+          <el-descriptions-item label="待缴款委托">{{ raiseSummary.submitOrderCount }} 笔</el-descriptions-item>
+          <el-descriptions-item label="成立条件核验">
+            <el-tag :type="raiseSummary.eligible ? 'success' : 'danger'" size="small">
+              {{ raiseSummary.eligible ? '已达标（可成立）' : '未达标' }}
+            </el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item v-if="raiseSummary.shortfallReason" label="差额说明" :span="2">
+            {{ raiseSummary.shortfallReason }}
+          </el-descriptions-item>
+        </el-descriptions>
+        <el-form label-width="100px" style="margin-top: 14px">
+          <el-form-item label="退款基准日">
+            <el-date-picker v-model="raiseFailForm.refundDate" type="date" value-format="YYYY-MM-DD" style="width: 200px" />
+          </el-form-item>
+          <el-form-item label="失败原因">
+            <el-input v-model="raiseFailForm.reason" type="textarea" :rows="2" />
+          </el-form-item>
+        </el-form>
+      </div>
+      <template #footer>
+        <el-button @click="raiseDialogVisible = false">关闭</el-button>
+        <el-button type="danger" :loading="raiseFailing" @click="onFailIpoRefund">执行募集失败自动退款</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 产品清盘结算试算与双人复核提交 -->
+    <el-dialog v-model="liqDialogVisible" :title="`产品清盘结算复核 · ${liqForm.productName}`" width="660px">
+      <el-form label-width="105px">
+        <el-row :gutter="12">
+          <el-col :span="12">
+            <el-form-item label="清盘基准日">
+              <el-date-picker v-model="liqForm.liquidateDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="清盘适用净值">
+              <el-input-number v-model="liqForm.liquidateNav" :precision="4" :step="0.0001" :min="0.0001" style="width: 140px" />
+              <el-button style="margin-left: 8px" :loading="liqLoading" @click="refreshLiquidationPreview">试算</el-button>
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-form-item label="清盘原因" required>
+          <el-input v-model="liqForm.reason" type="textarea" :rows="2" />
+        </el-form-item>
+      </el-form>
+
+      <div v-if="liqPreview" style="padding: 10px; background: var(--surface-2); border-radius: 6px; border: 1px solid var(--border)">
+        <div style="font-size: 13px; margin-bottom: 8px">
+          有效持有人：<strong>{{ liqPreview.holderCount }} 户</strong>
+          · 待清盘总份额：<strong>{{ Number(liqPreview.totalShares).toFixed(2) }} 份</strong>
+          · 预计返款总额：<strong>{{ fenToYuan(liqPreview.estimatedPayoutFen) }}</strong>
+          · 在途阻塞订单：
+          <el-tag :type="liqPreview.blockingOrderCount > 0 ? 'danger' : 'success'" size="small">
+            {{ liqPreview.blockingOrderCount }} 笔
+          </el-tag>
+        </div>
+        <div v-if="liqPreview.blockingOrderCount > 0" style="color: #dc2626; font-size: 12px; margin-bottom: 8px">
+          存在尚未完结订单（{{ (liqPreview.blockingOrderNos || []).join(', ') }}），需先完成确认或撤单后才可提交清盘复核。
+        </div>
+        <el-table v-if="liqPreview.items?.length" :data="liqPreview.items" size="small" max-height="200">
+          <el-table-column prop="customerName" label="客户名称" width="140" />
+          <el-table-column prop="shares" label="持有份额" width="130" align="right" />
+          <el-table-column prop="frozenShares" label="冻结份额" width="110" align="right" />
+          <el-table-column label="预计清盘返款" align="right">
+            <template #default="{ row }">{{ fenToYuan(row.estimatedPayoutFen) }}</template>
+          </el-table-column>
+        </el-table>
+      </div>
+      <template #footer>
+        <el-button @click="liqDialogVisible = false">取消</el-button>
+        <el-button
+          type="warning"
+          :disabled="!liqPreview || liqPreview.blockingOrderCount > 0"
+          :loading="liqSubmitting"
+          @click="onSubmitLiquidationApproval"
+        >
+          提交清盘双人复核
+        </el-button>
       </template>
     </el-dialog>
   </div>

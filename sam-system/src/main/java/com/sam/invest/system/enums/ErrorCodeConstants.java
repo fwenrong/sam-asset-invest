@@ -47,7 +47,12 @@ public enum ErrorCodeConstants implements ErrorCode {
     APPROVAL_HANDLER_NOT_FOUND(1_002_005_006, "未注册对应动作的复核执行器"),
     APPROVAL_REASON_REQUIRED(1_002_005_007, "请填写操作或更正原因说明"),
     DATA_SCOPE_FORBIDDEN(1_002_005_008, "数据权限不足：无权访问或操作该机构/产品线/归属业务数据"),
-    ROLE_DATA_SCOPE_INVALID(1_002_005_009, "角色数据权限范围仅支持 ALL / ORG / SELF");
+    ROLE_DATA_SCOPE_INVALID(1_002_005_009, "角色数据权限范围仅支持 ALL / ORG / SELF"),
+
+    // === 实时事件与告警中心 1-002-006 ===
+    ALERT_RULE_NOT_EXISTS(1_002_006_000, "告警规则不存在"),
+    ALERT_RECORD_NOT_EXISTS(1_002_006_001, "告警记录不存在"),
+    ALERT_STATUS_INVALID(1_002_006_002, "当前告警状态不允许该操作");
 
     private final int code;
     private final String msg;

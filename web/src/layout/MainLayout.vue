@@ -1,14 +1,16 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessageBox } from 'element-plus'
-import { Search, Fold, Expand, ArrowDown } from '@element-plus/icons-vue'
+import { ElMessageBox, ElNotification } from 'element-plus'
+import { Search, Fold, Expand, ArrowDown, Bell } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
 import { logout } from '@/api/auth'
 import { getCustomerPage } from '@/api/customer'
 import { getProductPage } from '@/api/product'
 import { getOrderPage } from '@/api/trade'
 import { getTradeDateInfo, type TradeDateInfo } from '@/api/system'
+import { getUnreadAlertCount } from '@/api/monitor'
+import { subscribeRealtimeSse, type SseSubscription } from '@/api/realtime'
 import logoUrl from '@/assets/logo.png'
 
 const userStore = useUserStore()
@@ -24,6 +26,19 @@ const bizDate = computed(() => {
 })
 
 const tradeInfo = ref<TradeDateInfo | null>(null)
+const unreadAlerts = ref({ openCount: 0, criticalCount: 0 })
+let sseSub: SseSubscription | null = null
+
+async function refreshAlertBadge() {
+  if (!userStore.token) return
+  try {
+    const res = await getUnreadAlertCount()
+    unreadAlerts.value = { openCount: Number(res.openCount || 0), criticalCount: Number(res.criticalCount || 0) }
+  } catch {
+    /* 忽略 */
+  }
+}
+
 onMounted(() => {
   if (userStore.token) {
     getTradeDateInfo()
@@ -33,7 +48,28 @@ onMounted(() => {
       .catch(() => {
         /* 忽略首屏瞬时未鉴权状态 */
       })
+    refreshAlertBadge()
+    sseSub = subscribeRealtimeSse({
+      onEvent(ev) {
+        if (ev.topic === 'ALERT' || ev.topic === 'RISK') {
+          refreshAlertBadge()
+          if (ev.severity === 'CRITICAL') {
+            ElNotification({
+              title: ev.title,
+              message: ev.detail || ev.bizNo || '',
+              type: 'error',
+              duration: 5000,
+              onClick: () => ev.targetPath && router.push(ev.targetPath),
+            })
+          }
+        }
+      },
+    })
   }
+})
+
+onBeforeUnmount(() => {
+  sseSub?.close()
 })
 
 /* ---------- 顶栏全局搜索：客户 / 产品 / 订单 分组结果，点击跳转对应页 ---------- */
@@ -121,6 +157,7 @@ function onMenuSelect(path: string) {
 
 async function onLogout() {
   await ElMessageBox.confirm('确定退出当前机构运营会话吗？', '安全退出', { type: 'warning' })
+  sseSub?.close()
   try {
     await logout()
   } finally {
@@ -215,6 +252,17 @@ async function onLogout() {
           </el-autocomplete>
         </div>
         <div class="topbar-right">
+          <button
+            v-if="userStore.hasPerm('monitor:intraday:view')"
+            type="button"
+            class="pwd-warn-chip"
+            :class="{ danger: unreadAlerts.criticalCount > 0 }"
+            title="前往盘中异常监控与告警中心"
+            @click="router.push('/monitor')"
+          >
+            <el-icon style="vertical-align: -2px; margin-right: 3px"><Bell /></el-icon>
+            {{ unreadAlerts.openCount > 0 ? `告警 ${unreadAlerts.openCount}` : '盘中监控' }}
+          </button>
           <button
             v-if="userStore.passwordExpired || userStore.passwordExpiringSoon"
             type="button"

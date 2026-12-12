@@ -24,12 +24,12 @@ import com.sam.invest.system.service.AdminUserService;
 import com.sam.invest.system.service.auth.LoginSecurityService;
 import com.sam.invest.system.service.auth.PasswordPolicyService;
 import com.sam.invest.system.service.auth.TotpService;
+import com.sam.invest.system.service.manager.SystemAdminManager;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.time.Duration;
@@ -56,6 +56,7 @@ public class AdminUserServiceImpl implements AdminUserService {
     private final LoginSecurityService loginSecurityService;
     private final TotpService totpService;
     private final StringRedisTemplate stringRedisTemplate;
+    private final SystemAdminManager systemAdminManager;
     private final PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
 
     @Override
@@ -73,7 +74,6 @@ public class AdminUserServiceImpl implements AdminUserService {
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public Long createUser(UserSaveReqVO reqVO) {
         if (userMapper.selectByUsername(reqVO.getUsername()) != null) {
             throw ErrorCodeConstants.USER_USERNAME_DUPLICATE.exception();
@@ -92,27 +92,18 @@ public class AdminUserServiceImpl implements AdminUserService {
         user.setMfaEnabled(0);
         user.setCreator(getUsernameOrSystem());
         user.setUpdater(getUsernameOrSystem());
-        userMapper.insert(user);
-        saveUserRoles(user.getId(), reqVO.getRoleIds());
-        return user.getId();
+        return systemAdminManager.createUserAtomically(user, reqVO.getRoleIds());
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public void updateUser(UserSaveReqVO reqVO) {
         SysUserDO user = requireUser(reqVO.getId());
         validateRoleIds(reqVO.getRoleIds());
-        userMapper.update(null, new LambdaUpdateWrapper<SysUserDO>()
-                .eq(SysUserDO::getId, user.getId())
-                .set(SysUserDO::getNickname, reqVO.getNickname())
-                .set(SysUserDO::getMobile, reqVO.getMobile())
-                .set(SysUserDO::getEmail, reqVO.getEmail())
-                .set(SysUserDO::getOrgCode, StringUtils.hasText(reqVO.getOrgCode())
-                        ? reqVO.getOrgCode().trim().toUpperCase()
-                        : (StringUtils.hasText(user.getOrgCode()) ? user.getOrgCode() : "HQ"))
-                .set(SysUserDO::getUpdater, getUsernameOrSystem()));
-        userRoleMapper.delete(new LambdaQueryWrapper<SysUserRoleDO>().eq(SysUserRoleDO::getUserId, user.getId()));
-        saveUserRoles(user.getId(), reqVO.getRoleIds());
+        String orgCode = StringUtils.hasText(reqVO.getOrgCode())
+                ? reqVO.getOrgCode().trim().toUpperCase()
+                : (StringUtils.hasText(user.getOrgCode()) ? user.getOrgCode() : "HQ");
+        systemAdminManager.updateUserAtomically(user.getId(), reqVO.getNickname(), reqVO.getMobile(),
+                reqVO.getEmail(), orgCode, getUsernameOrSystem(), reqVO.getRoleIds());
     }
 
     @Override
