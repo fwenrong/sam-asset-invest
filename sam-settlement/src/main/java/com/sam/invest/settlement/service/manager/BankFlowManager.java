@@ -169,6 +169,18 @@ public class BankFlowManager {
                 continue;
             }
 
+            if (tryAutoBounceFromStatement(rec, batchNo, operator)) {
+                rec.setMatchStatus(MATCHED);
+                rec.setResolved(1);
+                rec.setResolveRemark("对账单识别跨日退票回流并自动触发冲正回扣");
+                rec.setResolveOperator(operator);
+                rec.setResolveTime(LocalDateTime.now());
+                matchedCount++;
+                autoConfirmedCount++;
+                reconcileMapper.updateById(rec);
+                continue;
+            }
+
             MatchResult mr = matchStatementRow(rec, matchedBillIds);
             rec.setMatchStatus(mr.status);
             rec.setBillId(mr.bill != null ? mr.bill.getId() : null);
@@ -457,7 +469,57 @@ public class BankFlowManager {
                 && !reconcileMapper.exists(new LambdaQueryWrapper<BankStatementReconcileDO>()
                         .eq(BankStatementReconcileDO::getBillId, bill.getId())
                         .eq(BankStatementReconcileDO::getMatchStatus, MATCHED)
-                        .eq(BankStatementReconcileDO::getResolved, 1));
+                        .eq(BankStatementReconcileDO::getResolved, 1)
+                        .gt(bill.getBounceTime() != null, BankStatementReconcileDO::getCreateTime, bill.getBounceTime()));
+    }
+
+    /** 识别对账单中的跨日退票回流（direction=0 且摘要包含退票/退汇/冲正关键字并关联 FK/GW/原出账流水） */
+    private boolean tryAutoBounceFromStatement(BankStatementReconcileDO rec, String batchNo, String operator) {
+        if (!Integer.valueOf(0).equals(rec.getDirection()) || !StringUtils.hasText(rec.getSummary())) {
+            return false;
+        }
+        String sum = rec.getSummary();
+        String upper = sum.toUpperCase();
+        boolean hasBounceHint = sum.contains("退票") || sum.contains("退汇") || sum.contains("冲正")
+                || upper.contains("BOUNCE") || upper.contains("RETURN");
+        if (!hasBounceHint) {
+            return false;
+        }
+        SettlementBillDO bill = null;
+        Matcher bm = BILL_NO_PATTERN.matcher(sum);
+        if (bm.find()) {
+            bill = billMapper.selectOne(new LambdaQueryWrapper<SettlementBillDO>()
+                    .eq(SettlementBillDO::getBillNo, bm.group())
+                    .last("LIMIT 1"));
+        }
+        if (bill == null) {
+            Matcher gm = GATEWAY_NO_PATTERN.matcher(sum);
+            if (gm.find()) {
+                BankGatewayTxnDO gw = gatewayTxnMapper.selectByGatewayTxnNo(gm.group());
+                if (gw != null && gw.getRefId() != null && "BILL_PAYOUT".equals(gw.getBizType())) {
+                    bill = billMapper.selectById(gw.getRefId());
+                }
+            }
+        }
+        if (bill == null || !Integer.valueOf(BIZ_REDEEM_BILL).equals(bill.getBizType())) {
+            return false;
+        }
+        if (!"PROCESSING".equals(bill.getStatus()) && !"TRANSFERRED".equals(bill.getStatus())
+                && !"COMPLETED".equals(bill.getStatus())) {
+            return false;
+        }
+        if (!Objects.equals(rec.getBankAmount(), bill.getAmount())) {
+            return false;
+        }
+        SettlementService settleSvc = settlementServiceProvider.getIfAvailable();
+        if (settleSvc == null) {
+            return false;
+        }
+        settleSvc.bounceBillFromGateway(bill.getId(), "银行对账单跨日退票：" + sum, "RECONCILE:" + batchNo);
+        rec.setBillId(bill.getId());
+        rec.setBillNo(bill.getBillNo());
+        rec.setBillAmount(bill.getAmount());
+        return true;
     }
 
     private boolean tryAutoConfirmBill(SettlementBillDO bill) {

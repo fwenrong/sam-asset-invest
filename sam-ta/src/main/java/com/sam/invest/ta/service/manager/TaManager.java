@@ -124,7 +124,11 @@ public class TaManager {
         holdingService.calcOrConsumeRedeemLots(product, order.getCustomerId(), amountFen, shares, applyDate, true);
 
         long costDeduct = calcProportionalCostDeduct(locked, shares);
-        BigDecimal afterShares = locked.getShares().subtract(shares);
+        BigDecimal carriedYield = settleUnpaidYieldOnFullRedeem(locked, product, shares, applyDate);
+        BigDecimal totalRedeemShares = shares.add(carriedYield);
+        long unpaidFen = MoneyUtil.toFen(carriedYield);
+        long totalAmountFen = amountFen + unpaidFen;
+        BigDecimal afterShares = locked.getShares().subtract(totalRedeemShares);
 
         ShareLedgerEntryDO ledger = new ShareLedgerEntryDO();
         ledger.setCustomerId(order.getCustomerId());
@@ -133,13 +137,13 @@ public class TaManager {
         ledger.setBizType(BIZ_TYPE_FAST_REDEEM);
         ledger.setConfirmNo(confirmNo);
         ledger.setBizDate(applyDate);
-        ledger.setChangeShares(shares.negate());
+        ledger.setChangeShares(totalRedeemShares.negate());
         ledger.setNav(nav);
-        ledger.setAmount(amountFen);
+        ledger.setAmount(totalAmountFen);
         ledger.setAfterShares(afterShares);
         ledgerMapper.insert(ledger);
 
-        holdingService.applyDelta(locked, shares.negate(), -costDeduct);
+        holdingService.applyDelta(locked, totalRedeemShares.negate(), -costDeduct);
 
         TaConfirmDO confirm = new TaConfirmDO();
         confirm.setConfirmNo(confirmNo);
@@ -154,18 +158,20 @@ public class TaManager {
         confirm.setApplyDate(applyDate);
         confirm.setConfirmDate(applyDate);
         confirm.setNav(nav);
-        confirm.setConfirmShares(shares);
-        confirm.setConfirmAmount(amountFen);
+        confirm.setConfirmShares(totalRedeemShares);
+        confirm.setConfirmAmount(totalAmountFen);
         confirm.setFee(0L);
         confirm.setAppliedFeeRate(BigDecimal.ZERO);
-        confirm.setFeeRemark("货币基金T+0快速赎回零费用实时到账");
+        confirm.setFeeRemark(carriedYield.compareTo(BigDecimal.ZERO) > 0
+                ? "货币基金T+0快速赎回零费用实时到账（含全额赎回结转未付收益" + carriedYield + "份）"
+                : "货币基金T+0快速赎回零费用实时到账");
         confirm.setStatus(0);
         confirmMapper.insert(confirm);
 
         fundAccountService.creditInflow(order.getCustomerId(), fundAccountId, "FAST_REDEEM_INFLOW",
-                amountFen, order.getOrderNo(), confirmNo, "货币基金T+0快速赎回实时到账");
+                totalAmountFen, order.getOrderNo(), confirmNo, "货币基金T+0快速赎回实时到账");
 
-        return new TradeFastRedeemPort.FastRedeemOutcome(confirmNo, nav, shares, amountFen);
+        return new TradeFastRedeemPort.FastRedeemOutcome(confirmNo, nav, totalRedeemShares, totalAmountFen);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
@@ -513,9 +519,109 @@ public class TaManager {
         acc.setHoldingShares(sharesBefore);
         acc.setProfit10k(profit10k);
         acc.setSharesGain(gain);
+        acc.setAccrualMode("DAILY_CARRY");
+        acc.setSettledFlag(1);
         acc.setLedgerNo(confirmNo);
         moneyFundAccrualMapper.insert(acc);
         return gain;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
+    public BigDecimal accrueMoneyFundUnpaidSingleNewTx(ProductDO product, Long customerId,
+                                                         LocalDate targetDate, BigDecimal profit10k) {
+        Long productId = product.getId();
+        if (moneyFundAccrualMapper.selectByProductCustomerDateAndMode(
+                productId, customerId, targetDate, "UNPAID_ACCRUE") != null) {
+            return null;
+        }
+        HoldingDO locked = holdingService.lockOrCreateHolding(customerId, productId);
+        BigDecimal sharesBefore = locked.getShares();
+        if (sharesBefore.compareTo(BigDecimal.ZERO) <= 0) {
+            return BigDecimal.ZERO;
+        }
+        BigDecimal gain = sharesBefore.multiply(profit10k)
+                .divide(BigDecimal.valueOf(10000), SHARES_SCALE, RoundingMode.HALF_UP);
+        if (gain.compareTo(BigDecimal.ZERO) <= 0) {
+            return BigDecimal.ZERO;
+        }
+        holdingService.addUnpaidYield(locked, gain);
+
+        MoneyFundAccrualDO acc = new MoneyFundAccrualDO();
+        acc.setProductId(productId);
+        acc.setCustomerId(customerId);
+        acc.setAccrualDate(targetDate);
+        acc.setHoldingShares(sharesBefore);
+        acc.setProfit10k(profit10k);
+        acc.setSharesGain(gain);
+        acc.setAccrualMode("UNPAID_ACCRUE");
+        acc.setSettledFlag(0);
+        acc.setLedgerNo(null);
+        moneyFundAccrualMapper.insert(acc);
+        return gain;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
+    public BigDecimal carryForwardMoneyFundSingleNewTx(ProductDO product, Long customerId,
+                                                       LocalDate carryDate, String mode) {
+        Long productId = product.getId();
+        HoldingDO locked = holdingService.lockOrCreateHolding(customerId, productId);
+        BigDecimal unpaid = locked.getUnpaidYield();
+        if (unpaid == null || unpaid.compareTo(BigDecimal.ZERO) <= 0) {
+            return BigDecimal.ZERO;
+        }
+        if (moneyFundAccrualMapper.selectByProductCustomerDateAndMode(productId, customerId, carryDate, mode) != null) {
+            return null;
+        }
+        BigDecimal sharesBefore = locked.getShares();
+        long gainFen = MoneyUtil.toFen(unpaid);
+        String confirmNo = nextConfirmNo();
+        BigDecimal afterShares = sharesBefore.add(unpaid);
+        applyLedger(customerId, productId, product.getProductCode(),
+                LEDGER_MF_YIELD, unpaid, BigDecimal.ONE, gainFen, confirmNo, afterShares, carryDate);
+        holdingService.applyDelta(locked, unpaid, gainFen);
+        holdingService.addLot(customerId, productId, confirmNo, carryDate, unpaid);
+        holdingService.clearUnpaidYield(locked);
+
+        TaConfirmDO confirm = new TaConfirmDO();
+        confirm.setConfirmNo(confirmNo);
+        confirm.setBizType(BIZ_TYPE_MF_YIELD);
+        confirm.setCustomerId(customerId);
+        confirm.setCustomerName(String.valueOf(customerId));
+        confirm.setProductId(productId);
+        confirm.setProductCode(product.getProductCode());
+        confirm.setProductName(product.getName());
+        confirm.setApplyDate(carryDate);
+        confirm.setConfirmDate(carryDate);
+        confirm.setNav(BigDecimal.ONE);
+        confirm.setConfirmShares(unpaid);
+        confirm.setConfirmAmount(gainFen);
+        confirm.setFee(0L);
+        confirm.setAppliedFeeRate(BigDecimal.ZERO);
+        confirm.setFeeRemark("货币基金月度自动结转未付收益");
+        confirm.setStatus(0);
+        confirmMapper.insert(confirm);
+
+        moneyFundAccrualMapper.update(null, new LambdaUpdateWrapper<MoneyFundAccrualDO>()
+                .eq(MoneyFundAccrualDO::getProductId, productId)
+                .eq(MoneyFundAccrualDO::getCustomerId, customerId)
+                .eq(MoneyFundAccrualDO::getAccrualMode, "UNPAID_ACCRUE")
+                .eq(MoneyFundAccrualDO::getSettledFlag, 0)
+                .le(MoneyFundAccrualDO::getAccrualDate, carryDate)
+                .set(MoneyFundAccrualDO::getSettledFlag, 1)
+                .set(MoneyFundAccrualDO::getLedgerNo, confirmNo));
+
+        MoneyFundAccrualDO acc = new MoneyFundAccrualDO();
+        acc.setProductId(productId);
+        acc.setCustomerId(customerId);
+        acc.setAccrualDate(carryDate);
+        acc.setHoldingShares(sharesBefore);
+        acc.setProfit10k(product.getProfit10k() != null ? product.getProfit10k() : BigDecimal.ZERO);
+        acc.setSharesGain(unpaid);
+        acc.setAccrualMode(mode);
+        acc.setSettledFlag(1);
+        acc.setLedgerNo(confirmNo);
+        moneyFundAccrualMapper.insert(acc);
+        return unpaid;
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
@@ -686,6 +792,45 @@ public class TaManager {
         } catch (DuplicateKeyException ex) {
             return false;
         }
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public int bindFeeSettlementBillAtomically(List<Long> accrualIds, String billNo, String operator) {
+        if (accrualIds == null || accrualIds.isEmpty()) {
+            return 0;
+        }
+        return feeAccrualMapper.update(null, new LambdaUpdateWrapper<ProductFeeAccrualDO>()
+                .in(ProductFeeAccrualDO::getId, accrualIds)
+                .eq(ProductFeeAccrualDO::getStatus, "ACCRUED")
+                .set(ProductFeeAccrualDO::getStatus, "PAYING")
+                .set(ProductFeeAccrualDO::getSettlementBillNo, billNo)
+                .set(ProductFeeAccrualDO::getUpdater, operator));
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public int markFeeAccrualsSettledAtomically(String billNo, String operator) {
+        if (!org.springframework.util.StringUtils.hasText(billNo)) {
+            return 0;
+        }
+        return feeAccrualMapper.update(null, new LambdaUpdateWrapper<ProductFeeAccrualDO>()
+                .eq(ProductFeeAccrualDO::getSettlementBillNo, billNo.trim())
+                .in(ProductFeeAccrualDO::getStatus, "ACCRUED", "PAYING")
+                .set(ProductFeeAccrualDO::getStatus, "SETTLED")
+                .set(ProductFeeAccrualDO::getSettledTime, LocalDateTime.now())
+                .set(ProductFeeAccrualDO::getUpdater, operator));
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public int revertFeeAccrualsFromBounceAtomically(String billNo, String operator) {
+        if (!org.springframework.util.StringUtils.hasText(billNo)) {
+            return 0;
+        }
+        return feeAccrualMapper.update(null, new LambdaUpdateWrapper<ProductFeeAccrualDO>()
+                .eq(ProductFeeAccrualDO::getSettlementBillNo, billNo.trim())
+                .eq(ProductFeeAccrualDO::getStatus, "SETTLED")
+                .set(ProductFeeAccrualDO::getStatus, "PAYING")
+                .set(ProductFeeAccrualDO::getSettledTime, null)
+                .set(ProductFeeAccrualDO::getUpdater, operator));
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -926,25 +1071,33 @@ public class TaManager {
             TradeHoldingPort.RedeemFeeEstimate feeEst = holdingService.calcOrConsumeRedeemLots(
                     product, order.getCustomerId(), grossAmountFen, redeemShares,
                     confirm.getConfirmDate(), true);
+            long costDeduct = calcProportionalCostDeduct(locked, redeemShares);
+            BigDecimal carriedYield = settleUnpaidYieldOnFullRedeem(locked, product, redeemShares, bizDate);
+            BigDecimal totalRedeemShares = redeemShares.add(carriedYield);
+            long unpaidFen = MoneyUtil.toFen(carriedYield);
+            long totalPayoutFen = feeEst.payoutFen() + unpaidFen;
+            long totalGrossFen = grossAmountFen + unpaidFen;
+
             tradeOrderService.advanceStatus(orderId, OrderActionEnum.SHARE_CONFIRM, operator, "TA 份额确认");
             String confirmNo = nextConfirmNo();
             confirm.setConfirmNo(confirmNo);
-            confirm.setConfirmShares(redeemShares);
-            confirm.setConfirmAmount(feeEst.payoutFen());
+            confirm.setConfirmShares(totalRedeemShares);
+            confirm.setConfirmAmount(totalPayoutFen);
             confirm.setFee(feeEst.feeFen());
             confirm.setAppliedFeeRate(feeEst.effectiveRate());
-            confirm.setFeeRemark(feeEst.feeRemark());
+            confirm.setFeeRemark(carriedYield.compareTo(BigDecimal.ZERO) > 0
+                    ? truncate(feeEst.feeRemark() + "；含全额赎回结转未付收益" + carriedYield + "份", 120)
+                    : feeEst.feeRemark());
 
-            BigDecimal afterShares = locked.getShares().subtract(redeemShares);
+            BigDecimal afterShares = locked.getShares().subtract(totalRedeemShares);
             applyLedger(order.getCustomerId(), order.getProductId(), order.getProductCode(),
-                    LEDGER_REDEEM, redeemShares.negate(), nav, grossAmountFen,
+                    LEDGER_REDEEM, totalRedeemShares.negate(), nav, totalGrossFen,
                     confirmNo, afterShares, bizDate);
-            long costDeduct = calcProportionalCostDeduct(locked, redeemShares);
             BigDecimal unfreezeShares = order.getFrozenShares() != null ? order.getFrozenShares() : BigDecimal.ZERO;
-            holdingService.applyDeltaAndUnfreeze(locked, redeemShares.negate(), -costDeduct, unfreezeShares);
-            tradeOrderService.updateConfirmInfo(orderId, redeemShares, nav, feeEst.feeFen(),
-                    feeEst.effectiveRate(), feeEst.feeRemark());
-            tradeOrderService.updateOrderAmount(orderId, feeEst.payoutFen());
+            holdingService.applyDeltaAndUnfreeze(locked, totalRedeemShares.negate(), -costDeduct, unfreezeShares);
+            tradeOrderService.updateConfirmInfo(orderId, totalRedeemShares, nav, feeEst.feeFen(),
+                    feeEst.effectiveRate(), confirm.getFeeRemark());
+            tradeOrderService.updateOrderAmount(orderId, totalPayoutFen);
             settlementService.createRedeemBill(orderId, null);
         }
         confirmMapper.insert(confirm);
@@ -1069,6 +1222,48 @@ public class TaManager {
         entry.setAmount(amount);
         entry.setAfterShares(afterShares);
         ledgerMapper.insert(entry);
+    }
+
+    private BigDecimal settleUnpaidYieldOnFullRedeem(HoldingDO locked, ProductDO product,
+                                                     BigDecimal redeemShares, LocalDate bizDate) {
+        if (!Integer.valueOf(ProductDO.TYPE_MONEY).equals(product.getType())) {
+            return BigDecimal.ZERO;
+        }
+        if (locked.getShares().subtract(redeemShares).compareTo(BigDecimal.ZERO) != 0) {
+            return BigDecimal.ZERO;
+        }
+        BigDecimal unpaid = locked.getUnpaidYield();
+        if (unpaid == null || unpaid.compareTo(BigDecimal.ZERO) <= 0) {
+            return BigDecimal.ZERO;
+        }
+        long unpaidFen = MoneyUtil.toFen(unpaid);
+        String yieldConfirmNo = nextConfirmNo();
+        BigDecimal afterYield = locked.getShares().add(unpaid);
+        applyLedger(locked.getCustomerId(), product.getId(), product.getProductCode(),
+                LEDGER_MF_YIELD, unpaid, BigDecimal.ONE, unpaidFen, yieldConfirmNo, afterYield, bizDate);
+        holdingService.applyDelta(locked, unpaid, unpaidFen);
+        holdingService.clearUnpaidYield(locked);
+
+        moneyFundAccrualMapper.update(null, new LambdaUpdateWrapper<MoneyFundAccrualDO>()
+                .eq(MoneyFundAccrualDO::getProductId, product.getId())
+                .eq(MoneyFundAccrualDO::getCustomerId, locked.getCustomerId())
+                .eq(MoneyFundAccrualDO::getAccrualMode, "UNPAID_ACCRUE")
+                .eq(MoneyFundAccrualDO::getSettledFlag, 0)
+                .set(MoneyFundAccrualDO::getSettledFlag, 1)
+                .set(MoneyFundAccrualDO::getLedgerNo, yieldConfirmNo));
+
+        MoneyFundAccrualDO rec = new MoneyFundAccrualDO();
+        rec.setProductId(product.getId());
+        rec.setCustomerId(locked.getCustomerId());
+        rec.setAccrualDate(bizDate);
+        rec.setHoldingShares(redeemShares);
+        rec.setProfit10k(product.getProfit10k() != null ? product.getProfit10k() : BigDecimal.ZERO);
+        rec.setSharesGain(unpaid);
+        rec.setAccrualMode("REDEEM_CARRY");
+        rec.setSettledFlag(1);
+        rec.setLedgerNo(yieldConfirmNo);
+        moneyFundAccrualMapper.insert(rec);
+        return unpaid;
     }
 
     private long calcProportionalCostDeduct(HoldingDO locked, BigDecimal redeemShares) {

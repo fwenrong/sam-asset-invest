@@ -85,6 +85,16 @@ public class DividendController {
         return CommonResult.success();
     }
 
+    @Operation(summary = "除息日（XD）产品净值扣减校核")
+    @SaCheckPermission("dividend:save")
+    @OperLog(module = "分红管理", operation = "除息日净值扣减校核")
+    @PostMapping("/plan/xd-check")
+    public CommonResult<java.util.Map<String, Object>> verifyExDividendNav(
+            @RequestParam("planId") Long planId,
+            @RequestParam(value = "strict", defaultValue = "false") boolean strict) {
+        return CommonResult.success(dividendService.verifyExDividendNav(planId, strict));
+    }
+
     @Operation(summary = "客户默认分红方式变更单分页")
     @SaCheckPermission("dividend:query")
     @GetMapping("/method-change/page")

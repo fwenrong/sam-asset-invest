@@ -30,6 +30,8 @@ public class ProductSaveReqVO {
     @NotNull(message = "产品类型不能为空")
     private Integer type;
 
+    private String shareClass;
+
     @Pattern(regexp = "R[1-5]", message = "风险等级须为 R1-R5")
     private String riskLevel;
 
@@ -84,6 +86,10 @@ public class ProductSaveReqVO {
     @DecimalMin(value = "0", message = "托管费率不能为负")
     @DecimalMax(value = "0.1", message = "托管费率上限 10%")
     private BigDecimal feeCustodian;
+
+    @DecimalMin(value = "0", message = "销售服务费率不能为负")
+    @DecimalMax(value = "0.1", message = "销售服务费率上限 10%")
+    private BigDecimal feeSalesService;
 
     private LocalDate estDate;
     private String remark;

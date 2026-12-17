@@ -2,6 +2,7 @@ package com.sam.invest.settlement.service;
 
 import com.sam.invest.common.pojo.PageResult;
 import com.sam.invest.settlement.dal.dataobject.SettlementBillDO;
+import com.sam.invest.settlement.dal.dataobject.SettlementBounceReversalDO;
 
 import java.util.Map;
 
@@ -36,8 +37,19 @@ public interface SettlementService {
     /** 资金网关异步回调/查证成功终态推进 */
     void completeBillFromGateway(Long billId, String providerTxnNo, String source);
 
-    /** 资金网关异步退票/失败回退：PROCESSING/TRANSFERRED → PENDING，保留退票原因供重试 */
-    void bounceBillFromGateway(Long billId, String failReason);
+    /** 资金网关异步退票/失败或跨日已终态退票回退并自动生成冲正凭证 */
+    default void bounceBillFromGateway(Long billId, String failReason) {
+        bounceBillFromGateway(billId, failReason, "GATEWAY");
+    }
+
+    /** 带来源标记的退票冲正（覆盖 PROCESSING / TRANSFERRED / COMPLETED 跨日退票） */
+    SettlementBounceReversalDO bounceBillFromGateway(Long billId, String failReason, String bounceChannel);
+
+    /** 重试因客户余额不足挂起的跨日退票资金追回 */
+    SettlementBounceReversalDO retryBounceClawback(Long reversalId);
+
+    /** 退票冲正凭证分页查询 */
+    PageResult<SettlementBounceReversalDO> getBounceReversalPage(String status, String keyword, int pageNo, int pageSize);
 
     /** 供 TA/分红模块调用：为已确认订单生成返款单（幂等） */
     SettlementBillDO createRedeemBill(Long orderId, Long dividendDetailId);
@@ -54,6 +66,12 @@ public interface SettlementService {
     SettlementBillDO createLiquidationPayoutBill(Long customerId, String customerName, Long productId,
                                            String orgCode, String confirmNo, Long amountFen,
                                            String remark, String operator);
+
+    /** 供 TA 产品费用划付调用：按月/季汇总生成应付管理费/托管费/销售服务费划款清算单（source_type=4，幂等） */
+    SettlementBillDO createProductFeePayoutBill(Long productId, String orgCode, String payeeName,
+                                                String payeeBankName, String payeeAccountNo,
+                                                String feeBatchNo, Long amountFen,
+                                                String remark, String operator);
 
     /** 单据分页 */
     PageResult<SettlementBillDO> getBillPage(Integer bizType, String status, String keyword, int pageNo, int pageSize);

@@ -18,6 +18,7 @@ import com.sam.invest.product.dal.dataobject.ProductDO;
 import com.sam.invest.product.dal.dataobject.ProductNavDO;
 import com.sam.invest.product.service.NavCorrectionPort;
 import com.sam.invest.product.service.ProductService;
+import com.sam.invest.settlement.dal.dataobject.SettlementBillDO;
 import com.sam.invest.settlement.service.SettlementService;
 import com.sam.invest.system.enums.ApprovalActionType;
 import com.sam.invest.system.service.DataScopeService;
@@ -55,6 +56,7 @@ import org.springframework.util.StringUtils;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -924,6 +926,142 @@ public class TaServiceImpl implements TaService, NavCorrectionPort {
     }
 
     @Override
+    @DistributedLock(prefix = "sam:lock:ta:mf:", key = "#productId", waitMs = 3000L, leaseMs = 60_000L,
+            message = "货币基金未付收益计提正在执行，请勿重复操作")
+    public Map<String, Object> accrueMoneyFundUnpaidYield(Long productId, LocalDate yieldDate,
+                                                           BigDecimal profit10k, BigDecimal annualized7d,
+                                                           String operator) {
+        ProductDO product = productService.getValidProduct(productId);
+        if (!Integer.valueOf(ProductDO.TYPE_MONEY).equals(product.getType())) {
+            throw new ServiceException(400, "仅货币型基金（type=3）支持收益计提");
+        }
+        if (profit10k == null || profit10k.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new ServiceException(400, "每万份收益必须大于 0");
+        }
+        LocalDate targetDate = yieldDate != null ? yieldDate : bizTradingDate();
+        BigDecimal effective7d = annualized7d != null ? annualized7d
+                : profit10k.multiply(BigDecimal.valueOf(365))
+                        .divide(BigDecimal.valueOf(100), 4, RoundingMode.HALF_UP);
+
+        int accruedCount = 0;
+        int skippedCount = 0;
+        BigDecimal totalUnpaidGain = BigDecimal.ZERO;
+        long afterId = 0L;
+
+        while (true) {
+            List<HoldingDO> chunk = holdingService.listPositiveHoldingsByProductAfterId(productId, afterId, BATCH_SCAN_SIZE);
+            if (chunk.isEmpty()) {
+                break;
+            }
+            for (HoldingDO h : chunk) {
+                BigDecimal gained = taManager.accrueMoneyFundUnpaidSingleNewTx(
+                        product, h.getCustomerId(), targetDate, profit10k);
+                if (gained == null) {
+                    skippedCount++;
+                } else if (gained.compareTo(BigDecimal.ZERO) > 0) {
+                    accruedCount++;
+                    totalUnpaidGain = totalUnpaidGain.add(gained);
+                }
+            }
+            afterId = chunk.get(chunk.size() - 1).getId();
+        }
+        productService.updateMoneyFundYield(productId, targetDate, profit10k, effective7d);
+
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("productId", productId);
+        summary.put("yieldDate", targetDate.toString());
+        summary.put("profit10k", profit10k);
+        summary.put("annualized7d", effective7d);
+        summary.put("accruedCount", accruedCount);
+        summary.put("skippedCount", skippedCount);
+        summary.put("totalUnpaidGainShares", totalUnpaidGain);
+        return summary;
+    }
+
+    @Override
+    @DistributedLock(prefix = "sam:lock:ta:mf:", key = "#productId", waitMs = 3000L, leaseMs = 60_000L,
+            message = "货币基金月度结转正在执行，请勿重复操作")
+    public Map<String, Object> carryForwardMoneyFundMonthly(Long productId, LocalDate carryDate, String operator) {
+        ProductDO product = productService.getValidProduct(productId);
+        if (!Integer.valueOf(ProductDO.TYPE_MONEY).equals(product.getType())) {
+            throw new ServiceException(400, "仅货币型基金（type=3）支持月度未付收益结转");
+        }
+        LocalDate targetDate = carryDate != null ? carryDate : bizTradingDate();
+        int carriedCount = 0;
+        int skippedCount = 0;
+        BigDecimal totalCarriedShares = BigDecimal.ZERO;
+        long afterId = 0L;
+
+        while (true) {
+            List<HoldingDO> chunk = holdingService.listHoldingsWithUnpaidYieldByProductAfterId(
+                    productId, afterId, BATCH_SCAN_SIZE);
+            if (chunk.isEmpty()) {
+                break;
+            }
+            for (HoldingDO h : chunk) {
+                BigDecimal carried = taManager.carryForwardMoneyFundSingleNewTx(
+                        product, h.getCustomerId(), targetDate, "MONTHLY_CARRY");
+                if (carried == null) {
+                    skippedCount++;
+                } else if (carried.compareTo(BigDecimal.ZERO) > 0) {
+                    carriedCount++;
+                    totalCarriedShares = totalCarriedShares.add(carried);
+                }
+            }
+            afterId = chunk.get(chunk.size() - 1).getId();
+        }
+
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("productId", productId);
+        res.put("carryDate", targetDate.toString());
+        res.put("carriedCount", carriedCount);
+        res.put("skippedCount", skippedCount);
+        res.put("totalCarriedShares", totalCarriedShares);
+        return res;
+    }
+
+    @Override
+    public Map<String, Object> runEodMoneyFundAccrual(LocalDate bizDate, String operator) {
+        LocalDate targetDate = bizDate != null ? bizDate : bizTradingDate();
+        String op = StringUtils.hasText(operator) ? operator : "eod-job";
+        boolean isMonthEndTradingDay = tradeCalendarService.addTradingDays(targetDate, 1)
+                .getMonthValue() != targetDate.getMonthValue();
+
+        List<ProductDO> moneyFunds = productService.listActiveProducts().stream()
+                .filter(p -> Integer.valueOf(ProductDO.TYPE_MONEY).equals(p.getType())
+                        && !Integer.valueOf(2).equals(p.getStatus()))
+                .toList();
+
+        int productsProcessed = 0;
+        int holdersAccrued = 0;
+        int monthlyCarriedHolders = 0;
+        BigDecimal totalMonthlyShares = BigDecimal.ZERO;
+
+        for (ProductDO mf : moneyFunds) {
+            if (mf.getProfit10k() != null && mf.getProfit10k().compareTo(BigDecimal.ZERO) > 0) {
+                Map<String, Object> accRes = accrueMoneyFundUnpaidYield(
+                        mf.getId(), targetDate, mf.getProfit10k(), mf.getAnnualized7d(), op);
+                holdersAccrued += ((Number) accRes.getOrDefault("accruedCount", 0)).intValue();
+                productsProcessed++;
+            }
+            if (isMonthEndTradingDay) {
+                Map<String, Object> carryRes = carryForwardMoneyFundMonthly(mf.getId(), targetDate, op);
+                monthlyCarriedHolders += ((Number) carryRes.getOrDefault("carriedCount", 0)).intValue();
+                totalMonthlyShares = totalMonthlyShares.add((BigDecimal) carryRes.getOrDefault("totalCarriedShares", BigDecimal.ZERO));
+            }
+        }
+
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("bizDate", targetDate.toString());
+        res.put("monthEndCarryTriggered", isMonthEndTradingDay);
+        res.put("productsProcessed", productsProcessed);
+        res.put("holdersAccrued", holdersAccrued);
+        res.put("monthlyCarriedHolders", monthlyCarriedHolders);
+        res.put("totalMonthlyCarriedShares", totalMonthlyShares);
+        return res;
+    }
+
+    @Override
     public PageResult<MoneyFundAccrualDO> getMoneyFundAccrualPage(Long productId, Long customerId, int pageNo, int pageSize) {
         Page<MoneyFundAccrualDO> page = moneyFundAccrualMapper.selectPage(new Page<>(pageNo, pageSize),
                 new LambdaQueryWrapper<MoneyFundAccrualDO>()
@@ -975,17 +1113,20 @@ public class TaServiceImpl implements TaService, NavCorrectionPort {
     @Override
     public Map<String, Object> accrueProductFees(LocalDate accrualDate, Long productId, String operator) {
         LocalDate targetDate = accrualDate != null ? accrualDate : bizTradingDate();
+        boolean isHistorical = targetDate.isBefore(LocalDate.now());
         List<ProductDO> targets = productId != null
                 ? List.of(productService.getValidProduct(productId))
                 : productService.listActiveProducts();
 
         int accruedCount = 0;
         int skippedCount = 0;
+        int snapshotUsedCount = 0;
         long totalMgmtFen = 0L;
         long totalCustFen = 0L;
+        long totalSalesServiceFen = 0L;
 
         for (ProductDO prod : targets) {
-            if (Integer.valueOf(2).equals(prod.getStatus())) {
+            if (Integer.valueOf(2).equals(prod.getStatus()) || Integer.valueOf(6).equals(prod.getStatus())) {
                 skippedCount++;
                 continue;
             }
@@ -994,7 +1135,13 @@ public class TaServiceImpl implements TaService, NavCorrectionPort {
                 skippedCount++;
                 continue;
             }
-            BigDecimal totalShares = nonNullDec(holdingService.sumProductTotalShares(prod.getId()));
+            boolean usedSnapshot = isHistorical && holdingService.hasProductSnapshot(prod.getId(), targetDate);
+            BigDecimal totalShares = usedSnapshot
+                    ? nonNullDec(holdingService.sumProductSnapshotShares(prod.getId(), targetDate))
+                    : nonNullDec(holdingService.sumProductTotalShares(prod.getId()));
+            if (usedSnapshot) {
+                snapshotUsedCount++;
+            }
             BigDecimal nav = productService.getNavForApplyDate(prod.getId(), targetDate);
             if (nav == null || nav.compareTo(BigDecimal.ZERO) <= 0) {
                 nav = BigDecimal.ONE;
@@ -1002,10 +1149,15 @@ public class TaServiceImpl implements TaService, NavCorrectionPort {
             long aumFen = MoneyUtil.toFen(totalShares.multiply(nav));
             BigDecimal mgmtRate = prod.getFeeManagement() != null ? prod.getFeeManagement() : BigDecimal.ZERO;
             BigDecimal custRate = prod.getFeeCustodian() != null ? prod.getFeeCustodian() : new BigDecimal("0.0020");
+            boolean applySalesService = "C".equalsIgnoreCase(prod.getShareClass())
+                    || (prod.getFeeSalesService() != null && prod.getFeeSalesService().compareTo(BigDecimal.ZERO) > 0);
+            BigDecimal salesServiceRate = applySalesService && prod.getFeeSalesService() != null
+                    ? prod.getFeeSalesService() : BigDecimal.ZERO;
 
             long mgmtFen = calcDailyFeeFen(aumFen, mgmtRate);
             long custFen = calcDailyFeeFen(aumFen, custRate);
-            long sumFen = mgmtFen + custFen;
+            long salesServiceFen = calcDailyFeeFen(aumFen, salesServiceRate);
+            long sumFen = mgmtFen + custFen + salesServiceFen;
 
             ProductFeeAccrualDO record = new ProductFeeAccrualDO();
             record.setProductId(prod.getId());
@@ -1017,11 +1169,13 @@ public class TaServiceImpl implements TaService, NavCorrectionPort {
             record.setAumFen(aumFen);
             record.setManagementFeeRate(mgmtRate);
             record.setCustodianFeeRate(custRate);
+            record.setSalesServiceFeeRate(salesServiceRate);
             record.setManagementFeeFen(mgmtFen);
             record.setCustodianFeeFen(custFen);
+            record.setSalesServiceFeeFen(salesServiceFen);
             record.setTotalFeeFen(sumFen);
             record.setStatus("ACCRUED");
-            record.setRemark("按日持仓净值规模/365计提");
+            record.setRemark(usedSnapshot ? "按历史持仓快照规模/365补提" : "按日持仓净值规模/365计提");
             record.setCreator(operator);
             record.setUpdater(operator);
             if (!taManager.insertFeeAccrualNewTx(record)) {
@@ -1032,16 +1186,125 @@ public class TaServiceImpl implements TaService, NavCorrectionPort {
             accruedCount++;
             totalMgmtFen += mgmtFen;
             totalCustFen += custFen;
+            totalSalesServiceFen += salesServiceFen;
         }
 
         Map<String, Object> res = new HashMap<>();
         res.put("accrualDate", targetDate.toString());
         res.put("accruedCount", accruedCount);
         res.put("skippedCount", skippedCount);
+        res.put("snapshotUsedCount", snapshotUsedCount);
         res.put("totalMgmtFeeFen", totalMgmtFen);
         res.put("totalCustodianFeeFen", totalCustFen);
-        res.put("totalFeeFen", totalMgmtFen + totalCustFen);
+        res.put("totalSalesServiceFeeFen", totalSalesServiceFen);
+        res.put("totalFeeFen", totalMgmtFen + totalCustFen + totalSalesServiceFen);
         return res;
+    }
+
+    @Override
+    @DistributedLock(prefix = "sam:lock:ta:fee-settle:", key = "#productId != null ? #productId : 'all'",
+            waitMs = 3000L, leaseMs = 60_000L, message = "产品费用汇总划付正在处理中，请勿重复操作")
+    public Map<String, Object> settleProductFees(Long productId, String periodType, String periodValue,
+                                                 LocalDate startDate, LocalDate endDate, String operator) {
+        LocalDate[] range = resolveFeePeriodRange(periodType, periodValue, startDate, endDate);
+        LocalDate from = range[0];
+        LocalDate to = range[1];
+        String periodTag = StringUtils.hasText(periodValue) ? periodValue.trim().toUpperCase()
+                : from.toString().replace("-", "") + "_" + to.toString().replace("-", "");
+        String op = StringUtils.hasText(operator) ? operator : "system";
+
+        List<ProductFeeAccrualDO> accruedList = feeAccrualMapper.selectList(
+                new LambdaQueryWrapper<ProductFeeAccrualDO>()
+                        .eq(productId != null, ProductFeeAccrualDO::getProductId, productId)
+                        .eq(ProductFeeAccrualDO::getStatus, "ACCRUED")
+                        .ge(ProductFeeAccrualDO::getAccrualDate, from)
+                        .le(ProductFeeAccrualDO::getAccrualDate, to)
+                        .orderByAsc(ProductFeeAccrualDO::getAccrualDate));
+
+        Map<Long, List<ProductFeeAccrualDO>> byProduct = accruedList.stream()
+                .collect(Collectors.groupingBy(ProductFeeAccrualDO::getProductId, LinkedHashMap::new, Collectors.toList()));
+
+        List<Map<String, Object>> bills = new ArrayList<>();
+        long grandTotalFen = 0L;
+        int settledAccrualRows = 0;
+
+        for (Map.Entry<Long, List<ProductFeeAccrualDO>> entry : byProduct.entrySet()) {
+            Long pid = entry.getKey();
+            List<ProductFeeAccrualDO> rows = entry.getValue();
+            long sumFen = rows.stream().mapToLong(r -> nonNullLong(r.getTotalFeeFen())).sum();
+            if (sumFen <= 0L) {
+                continue;
+            }
+            ProductDO prod = productService.getValidProduct(pid);
+            String rawKey = "PF" + prod.getProductCode() + "_" + periodTag.replaceAll("[^A-Za-z0-9_]", "");
+            String feeBatchNo = rawKey.length() > 36 ? rawKey.substring(0, 36) : rawKey;
+            String payeeName = StringUtils.hasText(prod.getManager())
+                    ? prod.getManager() + " / " + (StringUtils.hasText(prod.getCustodian()) ? prod.getCustodian() : "托管人")
+                    : "产品管理人/托管人费用专户";
+            String remark = "产品费用汇总结算[" + from + "~" + to + "](" + rows.size() + "日)";
+
+            SettlementBillDO bill = settlementService.createProductFeePayoutBill(
+                    pid, prod.getOrgCode(), payeeName, null, null, feeBatchNo, sumFen, remark, op);
+            List<Long> ids = rows.stream().map(ProductFeeAccrualDO::getId).toList();
+            int updated = taManager.bindFeeSettlementBillAtomically(ids, bill.getBillNo(), op);
+
+            grandTotalFen += sumFen;
+            settledAccrualRows += updated;
+
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("productId", pid);
+            item.put("productCode", prod.getProductCode());
+            item.put("billId", bill.getId());
+            item.put("billNo", bill.getBillNo());
+            item.put("feeBatchNo", feeBatchNo);
+            item.put("accrualCount", updated);
+            item.put("amountFen", sumFen);
+            bills.add(item);
+        }
+
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("startDate", from.toString());
+        res.put("endDate", to.toString());
+        res.put("billCount", bills.size());
+        res.put("accrualRowsBound", settledAccrualRows);
+        res.put("totalAmountFen", grandTotalFen);
+        res.put("bills", bills);
+        return res;
+    }
+
+    private LocalDate[] resolveFeePeriodRange(String periodType, String periodValue,
+                                              LocalDate startDate, LocalDate endDate) {
+        if (startDate != null && endDate != null) {
+            if (endDate.isBefore(startDate)) {
+                throw new ServiceException(400, "费用结算结束日期不能早于开始日期");
+            }
+            return new LocalDate[]{startDate, endDate};
+        }
+        String type = StringUtils.hasText(periodType) ? periodType.trim().toUpperCase() : "MONTH";
+        if ("QUARTER".equals(type)) {
+            int year;
+            int quarter;
+            if (StringUtils.hasText(periodValue) && periodValue.trim().toUpperCase().matches("^\\d{4}-Q[1-4]$")) {
+                String[] parts = periodValue.trim().toUpperCase().split("-Q");
+                year = Integer.parseInt(parts[0]);
+                quarter = Integer.parseInt(parts[1]);
+            } else {
+                LocalDate now = LocalDate.now();
+                year = now.getYear();
+                quarter = (now.getMonthValue() - 1) / 3 + 1;
+            }
+            int startMonth = (quarter - 1) * 3 + 1;
+            LocalDate from = LocalDate.of(year, startMonth, 1);
+            LocalDate to = from.plusMonths(2).withDayOfMonth(from.plusMonths(2).lengthOfMonth());
+            return new LocalDate[]{from, to};
+        }
+        YearMonth ym;
+        if (StringUtils.hasText(periodValue) && periodValue.trim().matches("^\\d{4}-\\d{2}$")) {
+            ym = YearMonth.parse(periodValue.trim());
+        } else {
+            ym = YearMonth.from(LocalDate.now());
+        }
+        return new LocalDate[]{ym.atDay(1), ym.atEndOfMonth()};
     }
 
     @Override

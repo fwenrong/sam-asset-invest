@@ -133,7 +133,7 @@ public class BankGatewayServiceImpl implements BankGatewayService, BankCardVerif
         txn.setCreator(getUsernameOrSystem());
         txn.setUpdater(getUsernameOrSystem());
 
-        if ("HTTP_REST".equals(channel.getProviderType())) {
+        if (adapter.isExternalHttpProtocol()) {
             txn.setStatus("PREPARED");
             bankGatewayManager.insertBillGatewayTxnAtomically(txn);
             return new GatewaySubmitOutcome(channel.getChannelCode(), channel.getChannelName(),
@@ -221,7 +221,7 @@ public class BankGatewayServiceImpl implements BankGatewayService, BankCardVerif
         txn.setCreator(getUsernameOrSystem());
         txn.setUpdater(getUsernameOrSystem());
 
-        if ("HTTP_REST".equals(channel.getProviderType())) {
+        if (adapter.isExternalHttpProtocol()) {
             if (txn.getClientReqId() == null) {
                 throw new ServiceException(400, "外部资金指令必须携带客户端幂等键");
             }
@@ -270,7 +270,7 @@ public class BankGatewayServiceImpl implements BankGatewayService, BankCardVerif
             try {
                 BankGatewayChannelDO channel = channelMapper.selectByChannelCode(txn.getChannelCode());
                 if (channel == null || !Integer.valueOf(1).equals(channel.getEnabled())
-                        || !"HTTP_REST".equals(channel.getProviderType())) {
+                        || !isExternalHttpProvider(channel.getProviderType())) {
                     log.warn("[gatewayDispatch] txn={} channel unavailable", txn.getGatewayTxnNo());
                     bankGatewayManager.touchPendingAtomically(txn.getId(), "PREPARED");
                     continue;
@@ -341,22 +341,134 @@ public class BankGatewayServiceImpl implements BankGatewayService, BankCardVerif
         if (channel == null || !Integer.valueOf(1).equals(channel.getEnabled())) {
             throw new ServiceException(404, "未找到已启用的网关通道：" + channelCode);
         }
-        verifyWebhookSecurity(channel, timestamp, signature, nonce, rawBody);
-
-        JsonNode root;
-        try {
-            root = jsonMapper.readTree(rawBody);
-        } catch (Exception ex) {
-            throw new ServiceException(400, "Webhook 请求体 JSON 格式错误");
+        String trimmed = rawBody == null ? "" : rawBody.trim();
+        ParsedCallback parsed;
+        if ("ALIPAY_ENT".equalsIgnoreCase(channel.getProviderType()) && !trimmed.startsWith("{")
+                && !trimmed.startsWith("<") && trimmed.contains("=") && !StringUtils.hasText(signature)) {
+            Map<String, String> formParams = parseFormParams(trimmed);
+            verifyAlipayFormCallback(channel, formParams);
+            parsed = extractAlipayFormCallback(formParams);
+        } else {
+            verifyWebhookSecurity(channel, timestamp, signature, nonce, rawBody);
+            parsed = parseWebhookPayload(channel, trimmed);
         }
-        String gatewayTxnNo = root.path("gatewayTxnNo").asString("");
-        String providerTxnNo = root.path("providerTxnNo").asString("");
-        String status = root.path("status").asString("");
-        String failReason = root.path("failReason").asString("");
         Map<String, Object> res = bankGatewayManager.applyTerminalOutcomeAtomically(
-                gatewayTxnNo, providerTxnNo, status, failReason, rawBody, "WEBHOOK:" + channelCode);
+                parsed.gatewayTxnNo(), parsed.providerTxnNo(), parsed.status(), parsed.failReason(),
+                rawBody, "WEBHOOK:" + channelCode);
         publishOutcomeEventIfFresh(res);
         return res;
+    }
+
+    private record ParsedCallback(String gatewayTxnNo, String providerTxnNo, String status, String failReason) {
+    }
+
+    private ParsedCallback parseWebhookPayload(BankGatewayChannelDO channel, String trimmed) {
+        if (trimmed.startsWith("<")) {
+            String gwNo = firstNonEmpty(
+                    GatewayCryptoUtil.extractXmlTag(trimmed, "YURREF"),
+                    GatewayCryptoUtil.extractXmlTag(trimmed, "fSeqno"),
+                    GatewayCryptoUtil.extractXmlTag(trimmed, "gatewayTxnNo"));
+            String provNo = firstNonEmpty(
+                    GatewayCryptoUtil.extractXmlTag(trimmed, "REQNBR"),
+                    GatewayCryptoUtil.extractXmlTag(trimmed, "SerialNo"),
+                    GatewayCryptoUtil.extractXmlTag(trimmed, "providerTxnNo"));
+            String st = firstNonEmpty(
+                    GatewayCryptoUtil.extractXmlTag(trimmed, "RTNFLG"),
+                    GatewayCryptoUtil.extractXmlTag(trimmed, "Result"),
+                    GatewayCryptoUtil.extractXmlTag(trimmed, "status"));
+            if ("S".equalsIgnoreCase(st) || "7".equals(st)) {
+                st = "SUCCESS";
+            } else if ("B".equalsIgnoreCase(st) || "8".equals(st)) {
+                st = "BOUNCED";
+            } else if ("F".equalsIgnoreCase(st) || "6".equals(st)) {
+                st = "FAILED";
+            }
+            String err = firstNonEmpty(
+                    GatewayCryptoUtil.extractXmlTag(trimmed, "ERRMSG"),
+                    GatewayCryptoUtil.extractXmlTag(trimmed, "RetMsg"),
+                    GatewayCryptoUtil.extractXmlTag(trimmed, "failReason"));
+            return new ParsedCallback(gwNo, provNo, st, err);
+        }
+        JsonNode root;
+        try {
+            root = jsonMapper.readTree(trimmed);
+        } catch (Exception ex) {
+            throw new ServiceException(400, "Webhook 请求体格式错误（期望 JSON 或 XML 报文）");
+        }
+        return new ParsedCallback(
+                root.path("gatewayTxnNo").asString(""),
+                root.path("providerTxnNo").asString(""),
+                root.path("status").asString(""),
+                root.path("failReason").asString(""));
+    }
+
+    private ParsedCallback extractAlipayFormCallback(Map<String, String> params) {
+        String gwNo = firstNonEmpty(params.get("out_biz_no"), params.get("gatewayTxnNo"), "");
+        String provNo = firstNonEmpty(params.get("order_id"), params.get("pay_fund_order_id"),
+                params.get("providerTxnNo"));
+        String rawSt = firstNonEmpty(params.get("status"), params.get("trade_status"), "");
+        String st = switch (rawSt.toUpperCase()) {
+            case "SUCCESS", "TRADE_SUCCESS", "TRADE_FINISHED" -> "SUCCESS";
+            case "REFUND", "BOUNCED", "TRADE_CLOSED" -> "BOUNCED";
+            case "FAIL", "FAILED" -> "FAILED";
+            default -> rawSt;
+        };
+        String err = firstNonEmpty(params.get("fail_reason"), params.get("sub_msg"), "");
+        return new ParsedCallback(gwNo, provNo, st, err);
+    }
+
+    private void verifyAlipayFormCallback(BankGatewayChannelDO channel, Map<String, String> params) {
+        String notifyId = params.get("notify_id");
+        if (StringUtils.hasText(notifyId)) {
+            StringRedisTemplate redis = redisTemplateProvider.getIfAvailable();
+            if (redis != null) {
+                long maxSkew = Math.max(30L, properties.getWebhookMaxSkewSeconds());
+                String key = "sam:gw:webhook:nonce:" + channel.getChannelCode() + ":" + notifyId.trim();
+                Boolean accepted = redis.opsForValue().setIfAbsent(key, "1", java.time.Duration.ofSeconds(maxSkew));
+                if (!Boolean.TRUE.equals(accepted)) {
+                    throw new ServiceException(401, "支付宝回调 notify_id 重复，拒绝重放");
+                }
+            }
+        }
+        SamGatewayProperties.ChannelSecretConfig cfg = properties.getChannelConfig(channel.getChannelCode());
+        String sign = params.get("sign");
+        String pubKey = cfg != null && StringUtils.hasText(cfg.getPublicKeyPem()) ? cfg.getPublicKeyPem().trim() : null;
+        if (StringUtils.hasText(pubKey)) {
+            if (!GatewayCryptoUtil.verifySortedParamsRsa2(pubKey, params, sign)) {
+                throw new ServiceException(401, "支付宝 Form 回调 RSA2 签名校验失败");
+            }
+            return;
+        }
+        String secret = cfg != null && StringUtils.hasText(cfg.getWebhookSecret()) ? cfg.getWebhookSecret().trim() : null;
+        if (!StringUtils.hasText(secret)) {
+            throw new ServiceException(401, "支付宝通道未配置 RSA 公钥或验签密钥，禁止未授权回调");
+        }
+        String expected = GatewayCryptoUtil.hmacSha256Hex(secret, GatewayCryptoUtil.canonicalSortedQuery(params, false));
+        if (!StringUtils.hasText(sign) || !expected.equalsIgnoreCase(sign.trim())) {
+            throw new ServiceException(401, "支付宝 Form 回调签名校验失败");
+        }
+    }
+
+    private static Map<String, String> parseFormParams(String body) {
+        Map<String, String> map = new java.util.LinkedHashMap<>();
+        for (String pair : body.split("&")) {
+            int eq = pair.indexOf('=');
+            if (eq > 0) {
+                String k = java.net.URLDecoder.decode(pair.substring(0, eq), java.nio.charset.StandardCharsets.UTF_8);
+                String v = java.net.URLDecoder.decode(pair.substring(eq + 1), java.nio.charset.StandardCharsets.UTF_8);
+                map.put(k, v);
+            }
+        }
+        return map;
+    }
+
+    private static String firstNonEmpty(String... values) {
+        for (String v : values) {
+            if (StringUtils.hasText(v)) {
+                return v.trim();
+            }
+        }
+        return "";
     }
 
     @Override
@@ -397,17 +509,68 @@ public class BankGatewayServiceImpl implements BankGatewayService, BankCardVerif
                 : (cfg != null ? cfg.getEndpointUrl() : null);
         String signType = cfg != null && StringUtils.hasText(cfg.getSignType()) ? cfg.getSignType()
                 : (StringUtils.hasText(channel.getSignType()) ? channel.getSignType() : "HMAC_SHA256");
+        boolean adapterRegistered = adapters.stream().anyMatch(a -> channel.getProviderType().equalsIgnoreCase(a.providerType()));
+
+        GatewayCryptoUtil.CertInspectResult keyStoreInfo = cfg != null
+                ? GatewayCryptoUtil.inspectKeyStore(cfg.getKeyStorePath(), cfg.getKeyStorePassword(), cfg.getKeyStoreType())
+                : new GatewayCryptoUtil.CertInspectResult(false, false, null, null, null, null, null);
+        GatewayCryptoUtil.CertInspectResult trustStoreInfo = cfg != null
+                ? GatewayCryptoUtil.inspectKeyStore(cfg.getTrustStorePath(), cfg.getTrustStorePassword(), cfg.getTrustStoreType())
+                : new GatewayCryptoUtil.CertInspectResult(false, false, null, null, null, null, null);
+
+        boolean endpointOk = StringUtils.hasText(endpoint) || !isExternalHttpProvider(channel.getProviderType());
+        boolean certOk = (!keyStoreInfo.configured() || keyStoreInfo.valid())
+                && (!trustStoreInfo.configured() || trustStoreInfo.valid());
+
         Map<String, Object> res = new HashMap<>();
         res.put("channelCode", channel.getChannelCode());
         res.put("providerType", channel.getProviderType());
+        res.put("adapterRegistered", adapterRegistered);
         res.put("enabled", Integer.valueOf(1).equals(channel.getEnabled()));
         res.put("allowMock", properties.isAllowMock());
         res.put("signType", signType);
         res.put("endpointConfigured", StringUtils.hasText(endpoint));
+        res.put("appIdConfigured", cfg != null && StringUtils.hasText(cfg.getAppId()));
+        res.put("corpNoConfigured", cfg != null && StringUtils.hasText(cfg.getCorpNo()));
         res.put("hmacSecretConfigured", cfg != null && StringUtils.hasText(cfg.getWebhookSecret()));
         res.put("rsaPrivateKeyConfigured", cfg != null && StringUtils.hasText(cfg.getPrivateKeyPem()));
         res.put("rsaPublicKeyConfigured", cfg != null && StringUtils.hasText(cfg.getPublicKeyPem()));
+        res.put("cipherKeyConfigured", cfg != null && StringUtils.hasText(cfg.getCipherKey()));
+        res.put("keyStoreConfigured", keyStoreInfo.configured());
+        res.put("keyStoreValid", keyStoreInfo.valid());
+        res.put("keyStoreSubject", keyStoreInfo.subject());
+        res.put("keyStoreExpiresAt", keyStoreInfo.expiresAt());
+        res.put("keyStoreDaysRemaining", keyStoreInfo.daysRemaining());
+        res.put("keyStoreError", keyStoreInfo.error());
+        res.put("trustStoreConfigured", trustStoreInfo.configured());
+        res.put("trustStoreValid", trustStoreInfo.valid());
+        res.put("trustStoreSubject", trustStoreInfo.subject());
+        res.put("trustStoreError", trustStoreInfo.error());
+        res.put("protocolReady", adapterRegistered && endpointOk && certOk);
         return res;
+    }
+
+    @Override
+    public Map<String, Object> probeChannelConnectivity(String channelCode) {
+        BankGatewayChannelDO channel = channelMapper.selectByChannelCode(channelCode);
+        if (channel == null) {
+            throw new ServiceException(404, "网关通道不存在：" + channelCode);
+        }
+        Map<String, Object> readiness = inspectChannelReadiness(channelCode);
+        BankGatewayAdapter adapter = resolveAdapter(channel.getProviderType());
+        adapter.validateSubmission(channel);
+        SamGatewayProperties.ChannelSecretConfig cfg = properties.getChannelConfig(channelCode);
+        boolean sslBuilt = false;
+        if (cfg != null && (StringUtils.hasText(cfg.getKeyStorePath()) || StringUtils.hasText(cfg.getTrustStorePath()))) {
+            GatewayCryptoUtil.buildSslContext(
+                    cfg.getKeyStorePath(), cfg.getKeyStorePassword(), cfg.getKeyStoreType(),
+                    cfg.getTrustStorePath(), cfg.getTrustStorePassword(), cfg.getTrustStoreType());
+            sslBuilt = true;
+        }
+        readiness.put("sslContextInitialized", sslBuilt);
+        readiness.put("submissionValidated", true);
+        readiness.put("probedAt", LocalDateTime.now().toString());
+        return readiness;
     }
 
     @Override
@@ -417,7 +580,7 @@ public class BankGatewayServiceImpl implements BankGatewayService, BankCardVerif
             throw new ServiceException(404, "网关流水不存在：" + gatewayTxnNo);
         }
         BankGatewayChannelDO channel = channelMapper.selectByChannelCode(txn.getChannelCode());
-        if (channel != null && "HTTP_REST".equals(channel.getProviderType())) {
+        if (channel != null && isExternalHttpProvider(channel.getProviderType())) {
             throw new ServiceException(400, "外部 HTTP 直联通道不可手工模拟回调，请走真实签名 Webhook 或主动查证");
         }
         String op = getUsernameOrSystem();
@@ -449,7 +612,7 @@ public class BankGatewayServiceImpl implements BankGatewayService, BankCardVerif
                 BankGatewayAdapter.GatewayQueryResult q = adapter.queryStatus(channel, txn);
                 String st = BankGatewayManager.normalizeTerminalStatus(q.status());
                 SamGatewayProperties.ChannelSecretConfig config = properties.getChannelConfig(txn.getChannelCode());
-                if ("NOT_FOUND".equals(st) && "HTTP_REST".equals(channel.getProviderType())
+                if ("NOT_FOUND".equals(st) && adapter.isExternalHttpProtocol()
                         && config != null && config.isIdempotentSubmit()) {
                     LocalDateTime cutoff = LocalDateTime.now().minusSeconds(Math.max(30L, properties.getTimeoutSeconds() * 2L));
                     bankGatewayManager.resetStaleProcessingToPreparedAtomically(
@@ -640,6 +803,17 @@ public class BankGatewayServiceImpl implements BankGatewayService, BankCardVerif
             return true;
         }
         return ch.getSupportBiz().toUpperCase().contains(bizTag.toUpperCase());
+    }
+
+    private boolean isExternalHttpProvider(String providerType) {
+        if (!StringUtils.hasText(providerType)) {
+            return false;
+        }
+        return adapters.stream()
+                .filter(a -> providerType.equalsIgnoreCase(a.providerType()))
+                .findFirst()
+                .map(BankGatewayAdapter::isExternalHttpProtocol)
+                .orElse(false);
     }
 
     private BankGatewayAdapter resolveAdapter(String providerType) {

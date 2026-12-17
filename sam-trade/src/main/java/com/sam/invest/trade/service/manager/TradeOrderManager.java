@@ -312,6 +312,12 @@ public class TradeOrderManager {
                 }
                 yield OrderStatusEnum.COMPLETED;
             }
+            case PAYOUT_BOUNCE -> {
+                if (purchase || from != OrderStatusEnum.COMPLETED) {
+                    throw ErrorCodeConstants.ORDER_STATUS_TRANSFER_INVALID.exception();
+                }
+                yield OrderStatusEnum.CONFIRMED;
+            }
             case QUICK_REDEEM -> {
                 if (purchase || from != OrderStatusEnum.SUBMIT) {
                     throw ErrorCodeConstants.ORDER_STATUS_TRANSFER_INVALID.exception();

@@ -19,7 +19,7 @@ export interface SettlementBill {
   channelAccountNo?: string
   /** 产品侧账户户名 */
   channelAccountName?: string
-  status: string // PENDING/PROCESSING/ARRIVED/TRANSFERRED/COMPLETED/CANCELLED
+  status: string // PENDING/PROCESSING/ARRIVED/TRANSFERRED/COMPLETED/BOUNCE_HOLD/CANCELLED
   channelName?: string
   channelCode?: string
   channelTxnNo?: string
@@ -27,6 +27,8 @@ export interface SettlementBill {
   confirmTime?: string
   failReason?: string
   bounceTime?: string
+  bounceCount?: number
+  lastReversalNo?: string
   remark?: string
   createTime: string
 }
@@ -157,14 +159,34 @@ export function listGatewayChannels() {
 
 export function updateGatewayChannel(data: {
   channelCode: string
+  providerType?: string
+  bankCode?: string
+  supportBiz?: string
   enabled?: number
   asyncMode?: number
   priority?: number
   endpointUrl?: string
   merchantId?: string
+  signType?: string
   remark?: string
 }) {
   return request.put('/settlement/gateway/channels', data) as Promise<BankGatewayChannelRow>
+}
+
+export function probeGatewayChannel(channelCode: string) {
+  return request.post('/settlement/gateway/probe', null, { params: { channelCode } }) as Promise<{
+    channelCode: string
+    providerType: string
+    adapterRegistered: boolean
+    endpointConfigured: boolean
+    signType: string
+    keyStoreConfigured: boolean
+    keyStoreValid: boolean
+    trustStoreConfigured: boolean
+    trustStoreValid: boolean
+    protocolReady: boolean
+    probedAt: string
+  }>
 }
 
 export function getGatewayTxnPage(params: {
@@ -264,4 +286,53 @@ export function getBankReconcilePage(params: {
 
 export function resolveBankReconcile(data: { id: string; billId?: string; remark?: string }) {
   return request.post('/settlement/reconcile/resolve', data) as Promise<BankReconcileRow>
+}
+
+/* ---------- 跨日退票冲正凭证 ---------- */
+export interface BounceReversalRow {
+  id: string
+  reversalNo: string
+  billId: string
+  billNo: string
+  bizType: number
+  sourceType: number
+  orderId?: string
+  orderNo?: string
+  customerId?: string
+  customerName?: string
+  productId?: string
+  amount: string
+  origBillStatus: string
+  crossDayFlag: number
+  gatewayTxnNo?: string
+  origBankTxnNo?: string
+  reversalBankTxnNo?: string
+  fundReversalTxnNo?: string
+  orderRolledBack: number
+  feeRolledBack: number
+  bounceChannel?: string
+  bounceReason?: string
+  status: 'COMPLETED' | 'CLAWBACK_PENDING'
+  bounceTime: string
+  operatorName?: string
+}
+
+export function bounceAndReverseBill(billId: string, reason?: string) {
+  return request.post('/settlement/bill/bounce-reverse', null, { params: { billId, reason } }) as Promise<BounceReversalRow>
+}
+
+export function retryBounceClawback(reversalId: string) {
+  return request.post('/settlement/bounce/retry-clawback', null, { params: { reversalId } }) as Promise<BounceReversalRow>
+}
+
+export function getBounceReversalPage(params: {
+  status?: string
+  keyword?: string
+  pageNo: number
+  pageSize: number
+}) {
+  return request.get('/settlement/bounce/page', { params }) as Promise<{
+    total: number
+    list: BounceReversalRow[]
+  }>
 }

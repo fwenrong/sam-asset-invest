@@ -23,7 +23,19 @@ public class DividendDetailDO extends BaseDO {
     /** 登记日持仓份额 */
     private BigDecimal holdingShares;
 
-    /** 分红金额（现金=实发金额；再投=折算金额，分） */
+    /** 客户类型：0-个人 1-机构 */
+    private Integer customerType;
+
+    /** 税前应分红金额（分） */
+    private Long grossDividendAmount;
+
+    /** 适用红利税率 */
+    private BigDecimal taxRate;
+
+    /** 代扣红利所得税（分） */
+    private Long taxAmount;
+
+    /** 税后分红金额（现金=实发金额；再投=折算金额，分） */
     private Long dividendAmount;
 
     /** 该客户分红方式：0-现金分红 1-红利再投（NULL=按方案） */

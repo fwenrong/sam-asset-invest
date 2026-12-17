@@ -181,6 +181,8 @@ const form = reactive<ProductSave>({
   feeRedeem: '0.0050',
   feeManagement: '0.0120',
   feeCustodian: '0.0020',
+  feeSalesService: '0.0000',
+  shareClass: 'A',
   estDate: '',
   remark: '',
   raiseBankName: '',
@@ -202,7 +204,7 @@ const rules = {
 }
 
 /** 费率用数字输入框，单独持有 number 类型 */
-const feeForm = reactive({ feePurchase: 0.015, feeRedeem: 0.005, feeManagement: 0.012, feeCustodian: 0.002 })
+const feeForm = reactive({ feePurchase: 0.015, feeRedeem: 0.005, feeManagement: 0.012, feeCustodian: 0.002, feeSalesService: 0 })
 
 function openCreate() {
   dialogTitle.value = '新增产品'
@@ -212,6 +214,7 @@ function openCreate() {
     name: '',
     shortName: '',
     type: 2,
+    shareClass: 'A',
     riskLevel: 'R2',
     status: 0,
     raiseStartDate: '',
@@ -231,7 +234,7 @@ function openCreate() {
     productBankAccountName: '',
     productBankNo: '',
   })
-  Object.assign(feeForm, { feePurchase: 0.015, feeRedeem: 0.005, feeManagement: 0.012, feeCustodian: 0.002 })
+  Object.assign(feeForm, { feePurchase: 0.015, feeRedeem: 0.005, feeManagement: 0.012, feeCustodian: 0.002, feeSalesService: 0 })
   dialogVisible.value = true
 }
 
@@ -243,6 +246,7 @@ function openEdit(row: ProductRow) {
     name: row.name,
     shortName: row.shortName,
     type: row.type,
+    shareClass: row.shareClass || 'A',
     riskLevel: row.riskLevel,
     status: row.status ?? 0,
     raiseStartDate: row.raiseStartDate || '',
@@ -267,6 +271,7 @@ function openEdit(row: ProductRow) {
     feeRedeem: Number(row.feeRedeem),
     feeManagement: Number(row.feeManagement),
     feeCustodian: Number(row.feeCustodian ?? 0.002),
+    feeSalesService: Number(row.feeSalesService ?? 0),
   })
   dialogVisible.value = true
 }
@@ -281,6 +286,7 @@ async function save() {
       feeRedeem: String(feeForm.feeRedeem),
       feeManagement: String(feeForm.feeManagement),
       feeCustodian: String(feeForm.feeCustodian),
+      feeSalesService: String(feeForm.feeSalesService),
     }
     if (form.id) {
       await updateProduct(payload)
@@ -931,11 +937,13 @@ onMounted(() => {
           <div id="nav-chart" style="width: 100%; height: 220px" />
 
           <div class="section-title">费率</div>
-          <el-descriptions :column="4" border size="small">
+          <el-descriptions :column="3" border size="small">
+            <el-descriptions-item label="份额类别">{{ detail.shareClass || 'A' }} 类</el-descriptions-item>
             <el-descriptions-item label="申购费率">{{ (Number(detail.feePurchase) * 100).toFixed(2) }}%</el-descriptions-item>
             <el-descriptions-item label="赎回费率">{{ (Number(detail.feeRedeem) * 100).toFixed(2) }}%</el-descriptions-item>
             <el-descriptions-item label="管理费率">{{ (Number(detail.feeManagement) * 100).toFixed(2) }}%</el-descriptions-item>
             <el-descriptions-item label="托管费率">{{ (Number(detail.feeCustodian ?? 0.002) * 100).toFixed(2) }}%</el-descriptions-item>
+            <el-descriptions-item label="销售服务费率">{{ (Number(detail.feeSalesService ?? 0) * 100).toFixed(2) }}%</el-descriptions-item>
           </el-descriptions>
 
           <div class="section-title">交易限额与适当性规则</div>
@@ -1108,6 +1116,16 @@ onMounted(() => {
         </el-form-item>
         <el-form-item label="托管费率">
           <el-input-number v-model="feeForm.feeCustodian" :precision="4" :step="0.0005" :min="0" :max="0.05" style="width: 160px" />
+        </el-form-item>
+        <el-form-item label="份额类别">
+          <el-select v-model="form.shareClass" style="width: 120px">
+            <el-option label="A 类" value="A" />
+            <el-option label="B 类" value="B" />
+            <el-option label="C 类" value="C" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="销售服务费率">
+          <el-input-number v-model="feeForm.feeSalesService" :precision="4" :step="0.0005" :min="0" :max="0.05" style="width: 160px" />
         </el-form-item>
         <el-form-item label="成立日期">
           <el-date-picker v-model="form.estDate" type="date" value-format="YYYY-MM-DD" style="width: 180px" />

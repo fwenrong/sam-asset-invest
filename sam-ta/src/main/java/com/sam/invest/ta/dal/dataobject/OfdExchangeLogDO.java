@@ -18,12 +18,15 @@ public class OfdExchangeLogDO extends BaseDO {
     private String batchNo;
     private String fileType;
     private String direction;
+    private String formatType;
+    private String channelMode;
     private String fileName;
     private LocalDate bizDate;
     private Integer recordCount;
     private Integer successCount;
     private Integer failedCount;
     private String status;
+    private String checksum;
     private String contentPreview;
     private String operator;
     private String remark;

@@ -20,25 +20,24 @@
 
 - [x] **P1-1：交易实时推送（SSE）与盘中异常监控台（含断线游标补拉）**
   - 基于持久化游标表 `sys_realtime_event` 与 `SseEmitter` 实现 `/realtime/stream` 与 `/realtime/pull`，串联交易、清算、TA、复核、风控与告警；新增 `/monitor/intraday` 与 `/monitor/scan` 盘中异常监控台。
-- [ ] **P1-2：中登 / 外接 TA 完整标准协议与产品全生命周期完善**
-  - *已完成部分*：
+- [x] **P1-2：中登 / 外接 TA 完整标准协议与产品全生命周期完善**
+  - *已完成*：
     1. 产品募集成立最低门槛校验（`min_establish_amount` / `min_establish_holders`）、日终到期自动判断（`EodBatchJob` 17:45 `RAISE_SETTLE`）、**募集失败自动撤单解冻与已缴款本息全额退款**（`status=5` 终态留痕与 `RAISE_FAIL_REFUND` 资金台账零差异）；
     2. **二阶段产品清盘流程**：一阶段冻结为清算中（`status=2`）并自动清理未缴款/待确认单 -> 在途阻塞校验与试算预览 -> 经 `PRODUCT_LIQUIDATE` 双人复核批准后按持仓户清零份额、写入 `biz_type=9` 确认与台账并生成清盘返款单（`source_type=3`、`LIQUIDATE_INFLOW`），完成后归档为 `status=6（已清盘）`；
-    3. `OfdExchangeServiceImpl` 简版/管道符 `01/02/03/04` 报文与 HTTP `/ofd/apply` 签名联调，以及巨额赎回（`DEFER`/`PRORATA`/`CANCEL`）。
-  - *仍缺口*：
-    1. 中登标准定长 ASCII/GBK 报盘与索引文件（`OFDINDEX`）、账户类报文（基金/交易账户开/销户）、参数类报文（`05`/`06` 净值与分红下发）及 **SFTP/前置机定时自动收发**。
-- [ ] **P1-3：产品费用财务划付闭环与销售服务费/货基结转/红利税细节**
-  - *已实现部分*：`TaServiceImpl.accrueProductFees` 与 `EodBatchJob`（18:15）已按日持仓规模/365 自动计提管理费与托管费写入 `product_fee_accrual`（`ACCRUED`）；货币基金每日万份收益结转台账 `money_fund_accrual` 已落地并有前后端查询与手工结转。
-  - *仍缺口*：
-    1. 增加**销售服务费**（C 类份额按日计提），并增加按月/季汇总 `product_fee_accrual` **生成应付管理费/托管费划款清算单（`ACCRUED -> SETTLED`）及产品专户出账核销**；历史补跑需改用 `holding_daily_snapshot` 时点份额而非当前总份额；
-    2. 货币基金**按月自动结转未付收益**与**全额赎回自动结转当期未付收益**；
-    3. 权益分红**个人/机构红利所得税代扣代缴**与**除息日（XD）产品净值扣减校核**。
+    3. **中登 OFD 标准定长 ASCII/GBK 编解码与 `OFDINDEX` 索引校验**（`OfdFixedCodec`）：完整覆盖账户类报文（`A1`/`A2` 开/销/改户与 `ta_account_no` 同步）、交易类报文（`01`/`02`/`03`/`04`）、参数类报文（`05` 净值下发与 `06` 分红参数下发），并支持 **SFTP / 前置机共享目录**定时自动收发（`OfdSftpJob`）及巨额赎回（`DEFER`/`PRORATA`/`CANCEL`）。
+- [x] **P1-3：产品费用财务划付闭环与销售服务费/货基结转/红利税细节**
+  - *已完成*：
+    1. 新增**份额类别（A/B/C）与 C 类销售服务费率（`fee_sales_service`）**按日计提；历史日费用补跑优先读取 `holding_daily_snapshot` 时点份额；支持按月/季汇总 `product_fee_accrual` 生成应付费用划款清算单（`source_type=4`，`ACCRUED -> PAYING`）及产品专户出账完成自动核销（`-> SETTLED`）；
+    2. 货币基金支持**未付收益日计提（`UNPAID_ACCRUE`）+ `EodBatchJob`（18:05 `MONEY_FUND_YIELD`）月末自动结转（`MONTHLY_CARRY`）+ 全额赎回自动结转当期未付收益（`REDEEM_CARRY`）**；
+    3. 权益分红支持**个人/机构红利所得税代扣代缴**（税前/税款/税后明细留痕）与**除息日（XD）产品净值扣减校核**（`xd_check_status` / `/dividend/plan/xd-check`）。
 - [x] **P1-4：可运营的风控规则版本、黑名单与交易证据留存**
   - 新增 `risk_rule_version`、`risk_blacklist` 与不可篡改 `trade_risk_evidence`（含 SHA-256 完整性校验），申购/转换/定投全入口联合生效。
 - [x] **P1-5：告警通知与对账单/凭证导出中心**
   - 新增 `alert_rule` / `alert_record`（冷却去重、SSE 实时推送与 HMAC 签名 Webhook）与统一导出中心 `/export/**`（`export_record` SHA-256 审计台账）。
-- [ ] **P1-6：生产真实银行/三方认证通道接入替换与跨日退票全自动冲正**
-  - 协议适配骨架（`HttpBankGatewayAdapter` / `BankCardVerifyPort` / `CompositeNavSource`）与 `MockGatewayAdapter` 已就绪，上线前需按具体合作银行/三方支付/四要素核验商注入真实商户号、证书私钥与渠道报文适配，并完善已登记资金跨日退票后的自动关联冲正凭证流。
+- [x] **P1-6：生产真实银行/三方认证通道接入替换与跨日退票全自动冲正**
+  - *已完成*：
+    1. 新增**银行/三方私有协议适配器与 mTLS 证书体系**：`CmbDirectGatewayAdapter`（`CMB_H2H` XML `DCPAYMNT`/`NTQRYEBP`/`GetTransInfoEX`）、`IcbcH2hGatewayAdapter`（`ICBC_H2H` XML `PAYENT`/`QPAYENT`/`QHISD`）、`AlipayEnterpriseGatewayAdapter`（`ALIPAY_ENT` OpenAPI Form + RSA2 字典序签名与回调验签）、`UnionPayVerify4GatewayAdapter`（`UNIONPAY_VERIFY4` AES-256-GCM 敏感字段加密四要素鉴权）及 `GatewayHttpSupport`（PKCS12/JKS `KeyStore`+`TrustStore` mTLS 构建、证书加载/过期巡检、`POST /settlement/gateway/probe` 通道体检）；上线仅需通过环境变量注入真实商户号、公私钥与证书路径即可无改码切换；
+    2. 完善**已出账/已终态跨日退票全自动冲正闭环**：新增 `settlement_bounce_reversal` 冲正凭证台账，支持网关滞后 `BOUNCED` 回调（含原 `SUCCESS` 流水跨日退票与客户提现退回 `WITHDRAW_BOUNCE_REFUND`）、对账单退票回流自动识别（`direction=0` 退票/退汇匹配 `FK`/`GW`）与手工冲正 `/settlement/bill/bounce-reverse`；自动生成银行冲正回流流水（`TP-...`、`direction=0`）、回冲客户资金台账（`PAYOUT_BOUNCE_REVERSAL`，余额不足时挂起 `BOUNCE_HOLD`/`CLAWBACK_PENDING` 支持 `/settlement/bounce/retry-clawback` 追回）、联动回退赎回订单（`COMPLETED -> CONFIRMED`、`PAYOUT_BOUNCE`）与产品费用核销状态（`SETTLED -> PAYING`），日终资金台账核对净额零差异。
 
 ## P2（可观测性与工程化）
 

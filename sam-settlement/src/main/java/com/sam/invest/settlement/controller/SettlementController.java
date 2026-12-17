@@ -5,6 +5,7 @@ import com.sam.invest.common.operlog.OperLog;
 import com.sam.invest.common.pojo.CommonResult;
 import com.sam.invest.common.pojo.PageResult;
 import com.sam.invest.settlement.dal.dataobject.SettlementBillDO;
+import com.sam.invest.settlement.dal.dataobject.SettlementBounceReversalDO;
 import com.sam.invest.settlement.service.SettlementService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -80,5 +81,34 @@ public class SettlementController {
     public CommonResult<Void> confirmPayoutArrival(@RequestParam("billId") Long billId) {
         settlementService.confirmPayoutArrival(billId);
         return CommonResult.success();
+    }
+
+    @Operation(summary = "返款跨日/已出账退票登记与全自动冲正")
+    @SaCheckPermission("settle:confirm")
+    @OperLog(module = "资金清算", operation = "返款退票自动冲正")
+    @PostMapping("/bill/bounce-reverse")
+    public CommonResult<SettlementBounceReversalDO> bounceAndReverseBill(
+            @RequestParam("billId") Long billId,
+            @RequestParam(value = "reason", required = false) String reason) {
+        return CommonResult.success(settlementService.bounceBillFromGateway(billId, reason, "MANUAL"));
+    }
+
+    @Operation(summary = "重试追回客户余额不足的挂起退票款")
+    @SaCheckPermission("settle:confirm")
+    @OperLog(module = "资金清算", operation = "重试退票资金追回")
+    @PostMapping("/bounce/retry-clawback")
+    public CommonResult<SettlementBounceReversalDO> retryBounceClawback(@RequestParam("reversalId") Long reversalId) {
+        return CommonResult.success(settlementService.retryBounceClawback(reversalId));
+    }
+
+    @Operation(summary = "退票冲正关联凭证分页查询")
+    @SaCheckPermission("settle:query")
+    @GetMapping("/bounce/page")
+    public CommonResult<PageResult<SettlementBounceReversalDO>> getBounceReversalPage(
+            @RequestParam(value = "status", required = false) String status,
+            @RequestParam(value = "keyword", required = false) String keyword,
+            @RequestParam(value = "pageNo", defaultValue = "1") @Min(1) int pageNo,
+            @RequestParam(value = "pageSize", defaultValue = "10") @Min(1) @Max(200) int pageSize) {
+        return CommonResult.success(settlementService.getBounceReversalPage(status, keyword, pageNo, pageSize));
     }
 }

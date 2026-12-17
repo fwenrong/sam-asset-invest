@@ -26,7 +26,7 @@ public class SettlementBillDO extends BaseDO {
     /** 类型：0-缴款单 1-返款单 */
     private Integer bizType;
 
-    /** 来源：0-交易订单 1-分红发放 2-募集失败退款 3-产品清盘返款 */
+    /** 来源：0-交易订单 1-分红发放 2-募集失败退款 3-产品清盘返款 4-产品费用划付 */
     private Integer sourceType;
 
     private Long orderId;
@@ -35,8 +35,11 @@ public class SettlementBillDO extends BaseDO {
     /** 分红明细 ID（source_type=1 时） */
     private Long dividendDetailId;
 
-    /** 幂等来源业务流水号（如清盘确认号或募集失败退款原单号） */
+    /** 幂等来源业务流水号（如清盘确认号、退款原单号或费用划付批次号） */
     private String sourceRefNo;
+
+    /** 关联产品 ID（产品费用划付等使用） */
+    private Long productId;
 
     private Long customerId;
     private String customerName;
@@ -56,7 +59,7 @@ public class SettlementBillDO extends BaseDO {
     /** 产品侧账户户名 */
     private String channelAccountName;
 
-    /** 状态：PENDING/PROCESSING/ARRIVED/TRANSFERRED/COMPLETED/CANCELLED */
+    /** 状态：PENDING/PROCESSING/ARRIVED/TRANSFERRED/COMPLETED/BOUNCE_HOLD/CANCELLED */
     private String status;
 
     /** 划款通道名称（如 mock / 工行直联） */
@@ -79,6 +82,12 @@ public class SettlementBillDO extends BaseDO {
 
     /** 退票/回退时间 */
     private LocalDateTime bounceTime;
+
+    /** 退票冲正次数 */
+    private Integer bounceCount;
+
+    /** 最近退票冲正凭证号 */
+    private String lastReversalNo;
 
     private String remark;
 

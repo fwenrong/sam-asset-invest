@@ -45,6 +45,32 @@ public class DividendManager {
     }
 
     @Transactional(rollbackFor = Exception.class)
+    public String upsertPlanFromOfdAtomically(DividendPlanDO candidate, String operator) {
+        DividendPlanDO existing = planMapper.selectOne(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<DividendPlanDO>()
+                        .eq(DividendPlanDO::getPlanNo, candidate.getPlanNo()));
+        if (existing == null) {
+            planMapper.insert(candidate);
+            return "CREATED";
+        }
+        if ("GENERATED".equals(existing.getStatus()) || "PAID".equals(existing.getStatus())) {
+            return "SKIPPED";
+        }
+        planMapper.update(null, new LambdaUpdateWrapper<DividendPlanDO>()
+                .eq(DividendPlanDO::getId, existing.getId())
+                .in(DividendPlanDO::getStatus, "DRAFT", "ANNOUNCED")
+                .set(DividendPlanDO::getRecordDate, candidate.getRecordDate())
+                .set(DividendPlanDO::getExNavDate, candidate.getExNavDate())
+                .set(DividendPlanDO::getPayDate, candidate.getPayDate())
+                .set(DividendPlanDO::getDividendPerUnit, candidate.getDividendPerUnit())
+                .set(DividendPlanDO::getMethod, candidate.getMethod())
+                .set(DividendPlanDO::getStatus, candidate.getStatus())
+                .set(DividendPlanDO::getRemark, candidate.getRemark())
+                .set(DividendPlanDO::getUpdater, operator));
+        return "UPDATED";
+    }
+
+    @Transactional(rollbackFor = Exception.class)
     public void announceAtomically(Long planId, String operator) {
         if (!claimStatus(planId, "DRAFT", "ANNOUNCED", operator)) {
             throw ErrorCodeConstants.PLAN_STATUS_INVALID.exception();
@@ -53,15 +79,22 @@ public class DividendManager {
 
     @Transactional(rollbackFor = Exception.class)
     public void saveDetailsAndMarkGeneratedAtomically(Long planId, List<DividendDetailDO> preparedDetails,
+                                                     java.math.BigDecimal preExNav, java.math.BigDecimal exNav,
+                                                     String xdCheckStatus, String xdCheckRemark,
                                                      String operator) {
         if (!claimStatus(planId, "ANNOUNCED", "GENERATED", operator)) {
             throw ErrorCodeConstants.PLAN_STATUS_INVALID.exception();
         }
+        long totalGrossAmount = 0L;
+        long totalTaxAmount = 0L;
         long totalAmount = 0L;
         long detailCount = 0L;
         for (DividendDetailDO detail : preparedDetails) {
             try {
                 detailMapper.insert(detail);
+                totalGrossAmount += detail.getGrossDividendAmount() != null
+                        ? detail.getGrossDividendAmount() : detail.getDividendAmount();
+                totalTaxAmount += detail.getTaxAmount() != null ? detail.getTaxAmount() : 0L;
                 totalAmount += detail.getDividendAmount();
                 detailCount++;
             } catch (DuplicateKeyException ex) {
@@ -74,7 +107,25 @@ public class DividendManager {
         }
         planMapper.update(null, new LambdaUpdateWrapper<DividendPlanDO>()
                 .eq(DividendPlanDO::getId, planId)
+                .set(DividendPlanDO::getTotalGrossAmount, totalGrossAmount)
+                .set(DividendPlanDO::getTotalTaxAmount, totalTaxAmount)
                 .set(DividendPlanDO::getTotalAmount, totalAmount)
+                .set(DividendPlanDO::getPreExNav, preExNav)
+                .set(DividendPlanDO::getExNav, exNav)
+                .set(DividendPlanDO::getXdCheckStatus, xdCheckStatus)
+                .set(DividendPlanDO::getXdCheckRemark, xdCheckRemark)
+                .set(DividendPlanDO::getUpdater, operator));
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void updateXdCheckAtomically(Long planId, java.math.BigDecimal preExNav, java.math.BigDecimal exNav,
+                                        String xdCheckStatus, String xdCheckRemark, String operator) {
+        planMapper.update(null, new LambdaUpdateWrapper<DividendPlanDO>()
+                .eq(DividendPlanDO::getId, planId)
+                .set(DividendPlanDO::getPreExNav, preExNav)
+                .set(DividendPlanDO::getExNav, exNav)
+                .set(DividendPlanDO::getXdCheckStatus, xdCheckStatus)
+                .set(DividendPlanDO::getXdCheckRemark, xdCheckRemark)
                 .set(DividendPlanDO::getUpdater, operator));
     }
 

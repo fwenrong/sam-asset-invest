@@ -30,6 +30,9 @@ public class HoldingDO extends BaseDO {
     /** 在途冻结份额（待确认赎回订单占用，可用份额 = shares - frozenShares） */
     private BigDecimal frozenShares;
 
+    /** 货币基金未付收益（待月度或全额赎回结转份额） */
+    private BigDecimal unpaidYield;
+
     /** 持仓成本（申购确认金额含费；赎回按比例结转，分） */
     private Long costAmount;
 

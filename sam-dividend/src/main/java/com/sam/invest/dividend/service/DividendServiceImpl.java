@@ -85,6 +85,16 @@ public class DividendServiceImpl implements DividendService {
         }
         String fhKey = serialService.dateKey("FH");
         plan.setPlanNo(fhKey + serialService.nextFormatted(fhKey, 5));
+        if (plan.getTaxWithholdEnabled() == null) {
+            plan.setTaxWithholdEnabled(0);
+        }
+        if (plan.getPersonalTaxRate() == null) {
+            plan.setPersonalTaxRate(new BigDecimal("0.2000"));
+        }
+        if (plan.getInstitutionTaxRate() == null) {
+            plan.setInstitutionTaxRate(BigDecimal.ZERO);
+        }
+        plan.setXdCheckStatus("PENDING");
         plan.setStatus("DRAFT");
         plan.setCreator(getUsernameOrSystem());
         plan.setUpdater(getUsernameOrSystem());
@@ -108,10 +118,14 @@ public class DividendServiceImpl implements DividendService {
                 && (reinvestNav == null || reinvestNav.compareTo(BigDecimal.ZERO) <= 0)) {
             throw new ServiceException(400, "缺少可用的除息再投净值");
         }
+        XdCheckOutcome xdOutcome = evaluateXdNav(plan);
 
         List<DividendDetailDO> preparedDetails = new ArrayList<>();
         long afterId = 0L;
         String operator = getUsernameOrSystem();
+        boolean withholdTax = Integer.valueOf(1).equals(plan.getTaxWithholdEnabled());
+        BigDecimal personalRate = plan.getPersonalTaxRate() != null ? plan.getPersonalTaxRate() : new BigDecimal("0.2000");
+        BigDecimal instRate = plan.getInstitutionTaxRate() != null ? plan.getInstitutionTaxRate() : BigDecimal.ZERO;
 
         while (true) {
             List<HoldingDO> chunk = holdingService.listPositiveHoldingsByProductAfterId(
@@ -124,11 +138,24 @@ public class DividendServiceImpl implements DividendService {
                     .collect(Collectors.toMap(CustomerDO::getId, Function.identity()));
 
             for (HoldingDO holding : chunk) {
-                Long amount = MoneyUtil.toFen(holding.getShares().multiply(plan.getDividendPerUnit()));
-                if (amount == null || amount <= 0L) {
+                Long grossAmount = MoneyUtil.toFen(holding.getShares().multiply(plan.getDividendPerUnit()));
+                if (grossAmount == null || grossAmount <= 0L) {
                     continue;
                 }
                 CustomerDO customer = customerMap.get(holding.getCustomerId());
+                int custType = (customer != null && customer.getType() != null) ? customer.getType() : 0;
+                BigDecimal appliedRate = BigDecimal.ZERO;
+                long taxAmount = 0L;
+                if (withholdTax) {
+                    appliedRate = custType == 1 ? instRate : personalRate;
+                    if (appliedRate.compareTo(BigDecimal.ZERO) > 0) {
+                        taxAmount = BigDecimal.valueOf(grossAmount)
+                                .multiply(appliedRate)
+                                .setScale(0, RoundingMode.HALF_UP)
+                                .longValue();
+                    }
+                }
+                long netAmount = Math.max(0L, grossAmount - taxAmount);
                 int detailMethod = plan.getMethod() == METHOD_BY_CUSTOMER
                         ? (holding.getDividendMethod() == null ? METHOD_CASH : holding.getDividendMethod())
                         : plan.getMethod();
@@ -137,11 +164,15 @@ public class DividendServiceImpl implements DividendService {
                 detail.setCustomerId(holding.getCustomerId());
                 detail.setCustomerName(customer != null ? customer.getName() : String.valueOf(holding.getCustomerId()));
                 detail.setHoldingShares(holding.getShares());
-                detail.setDividendAmount(amount);
+                detail.setCustomerType(custType);
+                detail.setGrossDividendAmount(grossAmount);
+                detail.setTaxRate(appliedRate);
+                detail.setTaxAmount(taxAmount);
+                detail.setDividendAmount(netAmount);
                 detail.setMethod(detailMethod);
-                if (detailMethod == METHOD_REINVEST) {
+                if (detailMethod == METHOD_REINVEST && netAmount > 0L) {
                     detail.setReinvestNav(reinvestNav);
-                    detail.setReinvestShares(MoneyUtil.toYuan(amount)
+                    detail.setReinvestShares(MoneyUtil.toYuan(netAmount)
                             .divide(reinvestNav, SHARES_SCALE, RoundingMode.HALF_UP));
                 }
                 detail.setStatus("PENDING");
@@ -153,7 +184,63 @@ public class DividendServiceImpl implements DividendService {
         if (preparedDetails.isEmpty()) {
             throw ErrorCodeConstants.PLAN_NO_HOLDING.exception();
         }
-        dividendManager.saveDetailsAndMarkGeneratedAtomically(planId, preparedDetails, operator);
+        dividendManager.saveDetailsAndMarkGeneratedAtomically(
+                planId, preparedDetails,
+                xdOutcome.preExNav(), xdOutcome.exNav(), xdOutcome.status(), xdOutcome.remark(),
+                operator);
+    }
+
+    @Override
+    public Map<String, Object> verifyExDividendNav(Long planId, boolean strict) {
+        DividendPlanDO plan = getValidPlan(planId);
+        XdCheckOutcome outcome = evaluateXdNav(plan);
+        dividendManager.updateXdCheckAtomically(
+                planId, outcome.preExNav(), outcome.exNav(), outcome.status(), outcome.remark(), getUsernameOrSystem());
+        if (strict && !"PASSED".equals(outcome.status())) {
+            throw new ServiceException(400, "除息日净值扣减校核未通过：" + outcome.remark());
+        }
+        Map<String, Object> res = new java.util.LinkedHashMap<>();
+        res.put("planId", planId);
+        res.put("planNo", plan.getPlanNo());
+        res.put("exNavDate", plan.getExNavDate() != null ? plan.getExNavDate().toString() : null);
+        res.put("dividendPerUnit", plan.getDividendPerUnit());
+        res.put("preExNav", outcome.preExNav());
+        res.put("exNav", outcome.exNav());
+        res.put("expectedExNav", outcome.expectedExNav());
+        res.put("xdCheckStatus", outcome.status());
+        res.put("xdCheckRemark", outcome.remark());
+        return res;
+    }
+
+    private record XdCheckOutcome(BigDecimal preExNav, BigDecimal exNav, BigDecimal expectedExNav,
+                                  String status, String remark) {
+    }
+
+    private XdCheckOutcome evaluateXdNav(DividendPlanDO plan) {
+        if (plan.getExNavDate() == null) {
+            return new XdCheckOutcome(null, null, null, "WARN", "缺少除息日(exNavDate)");
+        }
+        BigDecimal preExNav = productService.getNavOnOrBefore(plan.getProductId(), plan.getExNavDate().minusDays(1));
+        var officialEx = productService.findOfficialNav(plan.getProductId(), plan.getExNavDate());
+        BigDecimal exNav = officialEx != null ? officialEx.getNav()
+                : productService.getNavOnOrBefore(plan.getProductId(), plan.getExNavDate());
+        if (preExNav == null || exNav == null || preExNav.compareTo(BigDecimal.ZERO) <= 0) {
+            return new XdCheckOutcome(preExNav, exNav, null, "WARN",
+                    "缺少除息前一日或除息日净值，暂无法校核除息扣减");
+        }
+        BigDecimal expected = preExNav.subtract(plan.getDividendPerUnit());
+        BigDecimal diff = exNav.subtract(expected).abs();
+        if (exNav.compareTo(preExNav) >= 0) {
+            String msg = "除息日净值(" + exNav + ")未低于前日净值(" + preExNav + ")，疑似尚未扣减分红("
+                    + plan.getDividendPerUnit() + ")，理论除息净值=" + expected;
+            return new XdCheckOutcome(preExNav, exNav, expected, "WARN", msg);
+        }
+        if (diff.compareTo(new BigDecimal("0.0500")) > 0) {
+            String msg = "除息日净值(" + exNav + ")与理论除息净值(" + expected + ")偏离 " + diff;
+            return new XdCheckOutcome(preExNav, exNav, expected, "WARN", msg);
+        }
+        String msg = "除息日净值扣减校核通过：前日=" + preExNav + "，除息日=" + exNav + "，理论=" + expected;
+        return new XdCheckOutcome(preExNav, exNav, expected, "PASSED", msg);
     }
 
     @Override

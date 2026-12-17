@@ -101,6 +101,27 @@ public class CustomerFundAccountServiceImpl implements CustomerFundAccountServic
     }
 
     @Override
+    public BounceReversalResult reversePayoutInflow(Long customerId, Long preferredAccountId,
+                                                    String orderNo, String billNo, String reversalNo, String reason) {
+        if (!StringUtils.hasText(billNo)) {
+            return new BounceReversalResult(false, true, null, "无单据号，无需回冲");
+        }
+        return customerManager.reversePayoutInflowAtomically(
+                customerId, preferredAccountId, orderNo, billNo.trim(), reversalNo, reason,
+                nextTxnNo(), getUsernameOrSystem());
+    }
+
+    @Override
+    public void refundWithdrawBounce(Long fundAccountId, Long amountFen, String gatewayTxnNo,
+                                     String channelCode, String reason) {
+        if (fundAccountId == null || amountFen == null || amountFen <= 0) {
+            return;
+        }
+        customerManager.refundWithdrawBounceAtomically(
+                fundAccountId, amountFen, gatewayTxnNo, channelCode, reason, nextTxnNo(), getUsernameOrSystem());
+    }
+
+    @Override
     public void recharge(Long accountId, Long amountFen, String remark) {
         FundAccountAdjustReqVO req = new FundAccountAdjustReqVO();
         req.setAccountId(accountId);

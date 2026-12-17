@@ -378,8 +378,9 @@ VALUES
     ('offline-flow', '银行流水/对账单核销通道（异步）', 'OFFLINE_FLOW', NULL, 'PAYOUT,WITHHOLD,RECHARGE,WITHDRAW', 1, '', '', 'NONE', 20, 1, '受理后进入 PROCESSING，等待导入银行流水/三方CSV对账单自动核销或退票', 'system', 'system'),
     ('mock-async', '异步仿真银行网关（二阶段Webhook/退票测试）', 'MOCK', NULL, 'ALL', 1, '', '', 'HMAC_SHA256', 30, 1, '提交即返回受理中 PROCESSING，可通过主动查证或签名Webhook模拟到账/退票', 'system', 'system'),
     ('cmb-direct', '招商银行银企直联协议网关', 'HTTP_REST', 'CMB', 'ALL', 1, '', '', 'HMAC_SHA256', 40, 1, '支持签名的招行云直联/CBS HTTP网关，生产通过 SAM_GATEWAY_CMB_* 注入真实商户与密钥', 'system', 'system'),
-    ('icbc-direct', '工商银行银企直联（H2H协议网关）', 'HTTP_REST', 'ICBC', 'ALL', 1, '', '', 'HMAC_SHA256', 50, 1, '工行银企互联HTTP适配器，生产通过 SAM_GATEWAY_ICBC_* 注入真实商户与证书签名配置', 'system', 'system'),
-    ('alipay-gateway', '支付宝企业资金网关（沙箱/生产）', 'HTTP_REST', 'ALIPAY', 'RECHARGE,WITHDRAW,PAYOUT', 1, '', '', 'HMAC_SHA256', 60, 1, '支持企业转账与异步通知验签，生产通过 SAM_GATEWAY_ALIPAY_* 注入真实 AppId 与密钥', 'system', 'system')
+    ('icbc-direct', '工商银行银企直联（H2H协议网关）', 'HTTP_REST', 'ICBC', 'ALL', 1, '', '', 'HMAC_SHA256', 50, 1, '工行银企互联HTTP适配器（支持切换 ICBC_H2H XML协议），生产通过 SAM_GATEWAY_ICBC_* 注入真实商户与证书配置', 'system', 'system'),
+    ('alipay-gateway', '支付宝企业资金网关（沙箱/生产）', 'HTTP_REST', 'ALIPAY', 'RECHARGE,WITHDRAW,PAYOUT', 1, '', '', 'HMAC_SHA256', 60, 1, '支持企业转账与异步通知验签（支持切换 ALIPAY_ENT RSA2 OpenAPI协议），生产通过 SAM_GATEWAY_ALIPAY_* 注入真实 AppId 与密钥', 'system', 'system'),
+    ('unionpay-verify4', '银联/三方实名四要素认证通道', 'UNIONPAY_VERIFY4', 'UNIONPAY', 'VERIFY4', 0, '', '', 'RSA_SHA256', 70, 1, '独立银行卡四要素实名鉴权通道（支持敏感字段 AES-GCM 加密与 RSA2 签名），通过 SAM_GATEWAY_UNIONPAY_* 注入凭据', 'system', 'system')
 ON DUPLICATE KEY UPDATE `channel_name` = VALUES(`channel_name`), `provider_type` = VALUES(`provider_type`);
 
 -- ============================================================================

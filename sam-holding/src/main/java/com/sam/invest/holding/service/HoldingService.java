@@ -87,6 +87,22 @@ public interface HoldingService {
     /** 查询指定产品有效总持仓份额 */
     BigDecimal sumProductTotalShares(Long productId);
 
+    /** 判断指定产品在目标日期是否存在历史持仓快照 */
+    boolean hasProductSnapshot(Long productId, LocalDate snapshotDate);
+
+    /** 查询指定产品在目标日期历史持仓快照的总份额 */
+    BigDecimal sumProductSnapshotShares(Long productId, LocalDate snapshotDate);
+
+    /** 在持仓行锁内增减货币基金未付收益 */
+    void addUnpaidYield(com.sam.invest.holding.dal.dataobject.HoldingDO locked, BigDecimal deltaYield);
+
+    /** 在持仓行锁内清零货币基金未付收益 */
+    void clearUnpaidYield(com.sam.invest.holding.dal.dataobject.HoldingDO locked);
+
+    /** 游标分块读取存在未付收益的持仓（unpaid_yield > 0） */
+    List<com.sam.invest.holding.dal.dataobject.HoldingDO> listHoldingsWithUnpaidYieldByProductAfterId(
+            Long productId, Long afterId, int limit);
+
     /** 生成每日日终持仓快照（按日期幂等覆盖/更新），返回生成统计摘要 */
     java.util.Map<String, Object> generateDailySnapshots(LocalDate snapshotDate, String operator);
 

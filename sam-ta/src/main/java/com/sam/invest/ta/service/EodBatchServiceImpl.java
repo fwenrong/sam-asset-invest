@@ -52,6 +52,7 @@ public class EodBatchServiceImpl implements EodBatchService {
     private final BankReconcileService bankReconcileService;
     private final ObjectProvider<BankGatewayService> bankGatewayServiceProvider;
     private final TradeCalendarService tradeCalendarService;
+    private final ObjectProvider<OfdSftpService> ofdSftpServiceProvider;
     private final EodBatchLogMapper batchLogMapper;
     private final SerialService serialService;
     private final EodBatchManager eodBatchManager;
@@ -152,6 +153,15 @@ public class EodBatchServiceImpl implements EodBatchService {
                             + " 转换=" + toInt(taRes.get("confirmedSwitch")) + " 恢复="
                             + toInt(taRes.get("registeredRecovered")) + " 失败=" + taFail;
                 }
+                case STEP_MONEY_FUND_YIELD -> {
+                    Map<String, Object> mfRes = taService.runEodMoneyFundAccrual(targetDate, op);
+                    success = toInt(mfRes.get("holdersAccrued")) + toInt(mfRes.get("monthlyCarriedHolders"));
+                    processed = success;
+                    summary = "货基日=" + mfRes.get("bizDate") + "，处理产品=" + mfRes.get("productsProcessed")
+                            + "，日计提未付户=" + mfRes.get("holdersAccrued")
+                            + "，月末结转=" + mfRes.get("monthEndCarryTriggered")
+                            + "(结转户=" + mfRes.get("monthlyCarriedHolders") + ")";
+                }
                 case STEP_HOLDING_SNAPSHOT -> {
                     Map<String, Object> snapRes = holdingService.generateDailySnapshots(targetDate, op);
                     int rows = toInt(snapRes.get("rowCount"));
@@ -198,6 +208,32 @@ public class EodBatchServiceImpl implements EodBatchService {
                             + "，自动完成单据=" + toInt(bankRes.get("autoConfirmed"))
                             + "，未平账银行差异=" + openBank + "，前期未平账差异=" + carriedBank
                             + "，在途清算单=" + toInt(bankRes.get("processingBills"));
+                }
+                case STEP_OFD_SFTP_PUSH -> {
+                    OfdSftpService sftp = ofdSftpServiceProvider.getIfAvailable();
+                    if (sftp == null) {
+                        throw new ServiceException(500, "OFD SFTP 服务未就绪");
+                    }
+                    Map<String, Object> pushRes = sftp.pushDailyBatch(targetDate, true, true, true, null, op);
+                    @SuppressWarnings("unchecked")
+                    List<?> files = (List<?>) pushRes.getOrDefault("uploadedFiles", List.of());
+                    processed = files.size();
+                    success = files.size();
+                    summary = "SFTP/前置机推送(" + pushRes.get("channelMode") + ")，上传文件=" + files.size()
+                            + "，索引=" + pushRes.get("indexFileName");
+                }
+                case STEP_OFD_SFTP_PULL -> {
+                    OfdSftpService sftp = ofdSftpServiceProvider.getIfAvailable();
+                    if (sftp == null) {
+                        throw new ServiceException(500, "OFD SFTP 服务未就绪");
+                    }
+                    Map<String, Object> pullRes = sftp.pullAndProcess(op);
+                    success = toInt(pullRes.get("processedCount"));
+                    failed = toInt(pullRes.get("failedCount"));
+                    processed = success + failed;
+                    status = failed > 0 ? (success > 0 ? "PARTIAL" : "FAILED") : "SUCCESS";
+                    summary = "SFTP/前置机拉取(" + pullRes.get("channelMode") + ")，成功=" + success
+                            + "，失败=" + failed + "，归档=" + toInt(pullRes.get("archivedCount"));
                 }
                 default -> throw new ServiceException(400, "未知日终步骤：" + code);
             }

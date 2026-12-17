@@ -23,6 +23,9 @@ public enum OrderActionEnum {
     /** 返款到账（清算模块 M3 调用，赎回 CONFIRMED → COMPLETED） */
     PAYOUT_DONE("payout_done", "返款完成"),
 
+    /** 跨日/返款退票回退（清算模块 M3 调用，赎回 COMPLETED → CONFIRMED） */
+    PAYOUT_BOUNCE("payout_bounce", "返款退票回退"),
+
     /** T+0 快赎到账（货币基金 SUBMIT → COMPLETED） */
     QUICK_REDEEM("quick_redeem", "T+0快赎到账"),
 

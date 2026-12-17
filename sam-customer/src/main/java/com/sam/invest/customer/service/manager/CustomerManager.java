@@ -9,6 +9,7 @@ import com.sam.invest.customer.dal.mysql.CustomerFundAccountMapper;
 import com.sam.invest.customer.dal.mysql.CustomerFundTxnMapper;
 import com.sam.invest.customer.dal.mysql.CustomerMapper;
 import com.sam.invest.customer.enums.ErrorCodeConstants;
+import com.sam.invest.customer.service.CustomerFundAccountService.BounceReversalResult;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -80,6 +81,19 @@ public class CustomerManager {
                     .set(CustomerFundAccountDO::getStatus, 1)
                     .set(CustomerFundAccountDO::getUpdater, operator));
         }
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void updateTaAccountStateAtomically(Long customerId, String taAccountNo,
+                                               String taAccountStatus, String operator) {
+        LambdaUpdateWrapper<CustomerDO> wrapper = new LambdaUpdateWrapper<CustomerDO>()
+                .eq(CustomerDO::getId, customerId)
+                .set(StringUtils.hasText(taAccountStatus), CustomerDO::getTaAccountStatus, taAccountStatus)
+                .set(CustomerDO::getUpdater, operator);
+        if (taAccountNo != null) {
+            wrapper.set(CustomerDO::getTaAccountNo, taAccountNo);
+        }
+        customerMapper.update(null, wrapper);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -194,6 +208,66 @@ public class CustomerManager {
         updateAccountAmounts(acc.getId(), newBalance, frozen, operator);
         insertTxn(acc, txnNo, "NAV_CORRECTION_CLAWBACK", -amountFen, balance, newBalance, frozen, frozen,
                 orderNo, correctionNo, remark);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public BounceReversalResult reversePayoutInflowAtomically(Long customerId, Long preferredAccountId,
+                                                              String orderNo, String billNo, String reversalNo,
+                                                              String reason, String txnNo, String operator) {
+        java.util.List<CustomerFundTxnDO> entries = txnMapper.selectPayoutEntriesByBillNo(billNo);
+        if (entries.isEmpty()) {
+            return new BounceReversalResult(false, true, null, "单据尚未贷记客户资金账户");
+        }
+        long netCredited = 0L;
+        Long accountIdFromEntry = null;
+        for (CustomerFundTxnDO e : entries) {
+            if (e.getAmount() != null) {
+                netCredited += e.getAmount();
+            }
+            if (accountIdFromEntry == null && e.getAccountId() != null) {
+                accountIdFromEntry = e.getAccountId();
+            }
+        }
+        if (netCredited <= 0L) {
+            return new BounceReversalResult(false, true, null, "该单据资金已回冲清零，无需重复扣回");
+        }
+        Long targetAccId = accountIdFromEntry != null ? accountIdFromEntry : preferredAccountId;
+        CustomerFundAccountDO acc = targetAccId != null ? accountMapper.lockById(targetAccId) : null;
+        if (acc == null && customerId != null && customerId > 0) {
+            acc = accountMapper.lockPreferredByCustomerId(customerId);
+        }
+        if (acc == null) {
+            return new BounceReversalResult(true, false, null, "未找到客户资金账户，需人工追回 ¥" + MoneyUtil.toYuanPlain(netCredited));
+        }
+        long balance = nonNull(acc.getBalance());
+        long frozen = nonNull(acc.getFrozenBalance());
+        long available = balance - frozen;
+        if (available < netCredited) {
+            return new BounceReversalResult(true, false, null,
+                    "客户资金账户可用余额（¥" + MoneyUtil.toYuanPlain(available)
+                            + "）不足以全额回冲 ¥" + MoneyUtil.toYuanPlain(netCredited) + "，已挂起待追回");
+        }
+        long newBalance = balance - netCredited;
+        updateAccountAmounts(acc.getId(), newBalance, frozen, operator);
+        String remark = "跨日退票资金回冲 [" + reversalNo + "]：" + (StringUtils.hasText(reason) ? reason : "银行退票");
+        insertTxn(acc, txnNo, "PAYOUT_BOUNCE_REVERSAL", -netCredited, balance, newBalance, frozen, frozen,
+                orderNo, billNo, remark.length() > 240 ? remark.substring(0, 240) : remark);
+        return new BounceReversalResult(true, true, txnNo, "已自动回冲客户资金账户 ¥" + MoneyUtil.toYuanPlain(netCredited));
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void refundWithdrawBounceAtomically(Long fundAccountId, Long amountFen, String gatewayTxnNo,
+                                               String channelCode, String reason, String txnNo, String operator) {
+        CustomerFundAccountDO acc = accountMapper.lockById(fundAccountId);
+        if (acc == null) {
+            throw ErrorCodeConstants.FUND_ACCOUNT_NOT_EXISTS.exception();
+        }
+        long balance = nonNull(acc.getBalance());
+        long frozen = nonNull(acc.getFrozenBalance());
+        long newBalance = balance + amountFen;
+        updateAccountAmounts(acc.getId(), newBalance, frozen, operator);
+        insertTxn(acc, txnNo, "WITHDRAW_BOUNCE_REFUND", amountFen, balance, newBalance, frozen, frozen,
+                null, gatewayTxnNo, "跨日提现退票退回账户（" + (StringUtils.hasText(reason) ? reason : channelCode) + "）");
     }
 
     @Transactional(rollbackFor = Exception.class)

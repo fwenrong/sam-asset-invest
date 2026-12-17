@@ -206,7 +206,21 @@ export interface MoneyFundAccrualRow {
   holdingShares: string
   profit10k: string
   sharesGain: string
+  accrualMode?: string
+  settledFlag?: number
   ledgerNo?: string
+}
+
+export function accrueMoneyFundUnpaidYield(productId: string, profit10k: number, yieldDate?: string, annualized7d?: number) {
+  return request.post('/ta/money-fund/accrue-unpaid', null, {
+    params: { productId, profit10k, yieldDate, annualized7d },
+  }) as Promise<Record<string, any>>
+}
+
+export function carryForwardMoneyFundMonthly(productId: string, carryDate?: string) {
+  return request.post('/ta/money-fund/carry-monthly', null, {
+    params: { productId, carryDate },
+  }) as Promise<Record<string, any>>
 }
 
 export function settleMoneyFundYield(productId: string, profit10k: number, yieldDate?: string, annualized7d?: number) {
@@ -293,10 +307,14 @@ export interface FeeAccrualRow {
   aumFen: string
   managementFeeRate: string
   custodianFeeRate: string
+  salesServiceFeeRate?: string
   managementFeeFen: string
   custodianFeeFen: string
+  salesServiceFeeFen?: string
   totalFeeFen: string
   status: string
+  settlementBillNo?: string
+  settledTime?: string
 }
 
 export function runFeeAccrual(accrualDate?: string, productId?: string) {
@@ -304,9 +322,28 @@ export function runFeeAccrual(accrualDate?: string, productId?: string) {
     accrualDate: string
     accruedCount: number
     skippedCount: number
+    snapshotUsedCount?: number
     totalMgmtFeeFen: string
     totalCustodianFeeFen: string
+    totalSalesServiceFeeFen?: string
     totalFeeFen: string
+  }>
+}
+
+export function settleProductFees(params: {
+  productId?: string
+  periodType?: string
+  periodValue?: string
+  startDate?: string
+  endDate?: string
+}) {
+  return request.post('/ta/fee-accrual/settle', null, { params }) as Promise<{
+    startDate: string
+    endDate: string
+    billCount: number
+    accrualRowsBound: number
+    totalAmountFen: string
+    bills: any[]
   }>
 }
 
@@ -352,73 +389,131 @@ export interface OfdExchangeLogRow {
   batchNo: string
   fileType: string
   direction: string
+  formatType?: string
+  channelMode?: string
   fileName: string
   bizDate: string
   recordCount: number
   successCount: number
   failedCount: number
   status: string
+  checksum?: string
   contentPreview?: string
   operator: string
   createTime: string
 }
 
-export function exportApplyOfd(tradeDate?: string) {
-  return request.post('/ta/ofd/export-apply', null, { params: { tradeDate } }) as Promise<{
-    batchNo: string
-    fileName: string
-    bizDate: string
-    recordCount: number
-    content: string
-  }>
+export interface OfdExportResp {
+  batchNo: string
+  fileType?: string
+  formatType?: string
+  fileName: string
+  bizDate: string
+  recordCount: number
+  byteSize?: number
+  checksum?: string
+  checksum16?: string
+  content: string
+  contentBase64?: string
 }
 
-export function exportConfirmOfd(confirmDate?: string) {
-  return request.post('/ta/ofd/export-confirm', null, { params: { confirmDate } }) as Promise<{
-    batchNo: string
-    fileName: string
-    bizDate: string
-    recordCount: number
-    content: string
-  }>
+export interface OfdImportResp {
+  batchNo: string
+  fileName: string
+  formatType?: string
+  recordCount: number
+  successCount: number
+  failedCount: number
+  status: string
+  errors: string[]
+}
+
+export function exportApplyOfd(tradeDate?: string, format = 'PIPE') {
+  return request.post('/ta/ofd/export-apply', null, { params: { tradeDate, format } }) as Promise<OfdExportResp>
+}
+
+export function exportConfirmOfd(confirmDate?: string, format = 'PIPE') {
+  return request.post('/ta/ofd/export-confirm', null, { params: { confirmDate, format } }) as Promise<OfdExportResp>
 }
 
 export function importConfirmOfd(data: { fileName?: string; content: string }) {
-  return request.post('/ta/ofd/import-confirm', data) as Promise<{
-    batchNo: string
-    fileName: string
-    recordCount: number
-    successCount: number
-    failedCount: number
-    status: string
-    errors: string[]
-  }>
+  return request.post('/ta/ofd/import-confirm', data) as Promise<OfdImportResp>
 }
 
 export function getOfdLogs(params: { fileType?: string; direction?: string; pageNo: number; pageSize: number }) {
   return request.get('/ta/ofd/logs', { params }) as Promise<{ total: number; list: OfdExchangeLogRow[] }>
 }
 
-export function exportDividendOfd(dividendDate?: string, productId?: string) {
-  return request.post('/ta/ofd/export-dividend', null, { params: { dividendDate, productId } }) as Promise<{
-    batchNo: string
-    fileName: string
-    bizDate: string
-    recordCount: number
-    content: string
-  }>
+export function exportDividendOfd(dividendDate?: string, productId?: string, format = 'PIPE') {
+  return request.post('/ta/ofd/export-dividend', null, { params: { dividendDate, productId, format } }) as Promise<OfdExportResp>
 }
 
 export function reconcileHoldingOfd(data: { fileName?: string; content: string }) {
   return request.post('/ta/ofd/reconcile-holding', data) as Promise<{
     batchNo: string
     fileName: string
+    formatType?: string
     recordCount: number
     matchedCount: number
     mismatchCount: number
     status: string
     discrepancies: any[]
   }>
+}
+
+export function exportAccountOfd(actionType = 'OPEN', bizDate?: string, format = 'FIXED_GBK') {
+  return request.post('/ta/ofd/account/export', null, { params: { actionType, bizDate, format } }) as Promise<OfdExportResp & { actionType?: string }>
+}
+
+export function importAccountConfirmOfd(data: { fileName?: string; content: string }) {
+  return request.post('/ta/ofd/account/import', data) as Promise<OfdImportResp>
+}
+
+export function exportNavParamOfd(navDate?: string, format = 'FIXED_GBK') {
+  return request.post('/ta/ofd/nav/export', null, { params: { navDate, format } }) as Promise<OfdExportResp>
+}
+
+export function importNavParamOfd(data: { fileName?: string; content: string }) {
+  return request.post('/ta/ofd/nav/import', data) as Promise<OfdImportResp>
+}
+
+export function exportDividendParamOfd(bizDate?: string, productId?: string, format = 'FIXED_GBK') {
+  return request.post('/ta/ofd/dividend-param/export', null, { params: { bizDate, productId, format } }) as Promise<OfdExportResp>
+}
+
+export function importDividendParamOfd(data: { fileName?: string; content: string }) {
+  return request.post('/ta/ofd/dividend-param/import', data) as Promise<OfdImportResp>
+}
+
+export function buildOfdIndex(data: { bizDate?: string; format?: string; entries: any[] }) {
+  return request.post('/ta/ofd/index/build', data) as Promise<OfdExportResp>
+}
+
+export function getOfdSftpStatus() {
+  return request.get('/ta/ofd/sftp/status') as Promise<{
+    enabled: boolean
+    mode: string
+    host: string
+    port: number
+    uploadDir: string
+    downloadDir: string
+    archiveDir: string
+    autoFormat: string
+    sendCron: string
+    receiveCron: string
+    reachable: boolean
+    pendingDownloadCount: number
+    pendingDownloadFiles: string[]
+    statusMessage?: string
+  }>
+}
+
+export function pushOfdSftp(params?: { bizDate?: string; format?: string; includeA1?: boolean; include01?: boolean; include03?: boolean }) {
+  return request.post('/ta/ofd/sftp/push', null, { params }) as Promise<Record<string, any>>
+}
+
+export function pullOfdSftp() {
+  return request.post('/ta/ofd/sftp/pull') as Promise<Record<string, any>>
 }
 
 export function dispatchOfdApply(tradeDate?: string, endpoint?: string) {

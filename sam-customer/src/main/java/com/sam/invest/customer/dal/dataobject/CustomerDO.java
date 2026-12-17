@@ -50,6 +50,12 @@ public class CustomerDO extends BaseDO {
     /** 状态：0-正常 1-冻结 */
     private Integer status;
 
+    /** 中登基金账号（TAAccountID） */
+    private String taAccountNo;
+
+    /** TA账户状态：UNOPENED/OPEN_SENT/OPENED/CLOSE_SENT/CLOSED */
+    private String taAccountStatus;
+
     /** 所属机构编码 */
     private String orgCode;
 

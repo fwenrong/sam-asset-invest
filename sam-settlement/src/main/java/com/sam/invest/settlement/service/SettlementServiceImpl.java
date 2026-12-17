@@ -17,7 +17,9 @@ import com.sam.invest.settlement.channel.TransferResult;
 import com.sam.invest.settlement.gateway.SamGatewayProperties;
 import com.sam.invest.settlement.dal.dataobject.BillAggRow;
 import com.sam.invest.settlement.dal.dataobject.SettlementBillDO;
+import com.sam.invest.settlement.dal.dataobject.SettlementBounceReversalDO;
 import com.sam.invest.settlement.dal.mysql.SettlementBillMapper;
+import com.sam.invest.settlement.dal.mysql.SettlementBounceReversalMapper;
 import com.sam.invest.settlement.enums.ErrorCodeConstants;
 import com.sam.invest.settlement.service.gateway.BankGatewayService;
 import com.sam.invest.settlement.service.manager.SettlementManager;
@@ -65,6 +67,7 @@ public class SettlementServiceImpl implements SettlementService {
     private static final int ENSURE_BATCH_LIMIT = 200;
 
     private final SettlementBillMapper billMapper;
+    private final SettlementBounceReversalMapper bounceReversalMapper;
     private final TradeOrderService tradeOrderService;
     private final CustomerFundAccountMapper fundAccountMapper;
     private final ProductService productService;
@@ -197,20 +200,50 @@ public class SettlementServiceImpl implements SettlementService {
     }
 
     @Override
-    public void bounceBillFromGateway(Long billId, String failReason) {
+    public SettlementBounceReversalDO bounceBillFromGateway(Long billId, String failReason, String bounceChannel) {
         if (billId == null) {
-            return;
+            return null;
         }
         SettlementBillDO bill = getValidBill(billId);
-        String reason = StringUtils.hasText(failReason) ? failReason.trim() : "银行通道退票回退";
+        String reason = StringUtils.hasText(failReason) ? failReason.trim() : "银行通道退票冲正";
         if (reason.length() > 280) {
             reason = reason.substring(0, 280);
         }
-        String newRemark = "退票回退：" + reason;
+        String newRemark = "退票冲正：" + reason;
         if (newRemark.length() > 195) {
             newRemark = newRemark.substring(0, 195);
         }
-        settlementManager.bounceBillFromGatewayAtomically(bill, reason, newRemark, getUsernameOrSystem());
+        String reversalNo = nextBillNo("TP");
+        String channel = StringUtils.hasText(bounceChannel) ? bounceChannel.trim() : "GATEWAY";
+        return settlementManager.bounceBillFromGatewayAtomically(
+                bill, reversalNo, channel, reason, newRemark, getUsernameOrSystem());
+    }
+
+    @Override
+    public SettlementBounceReversalDO retryBounceClawback(Long reversalId) {
+        SettlementBounceReversalDO rev = bounceReversalMapper.selectById(reversalId);
+        if (rev == null) {
+            throw new ServiceException(404, "退票冲正凭证不存在");
+        }
+        dataScopeService.checkOrg(rev.getOrgCode());
+        return settlementManager.retryBounceClawbackAtomically(rev, getUsernameOrSystem());
+    }
+
+    @Override
+    public PageResult<SettlementBounceReversalDO> getBounceReversalPage(String status, String keyword,
+                                                                        int pageNo, int pageSize) {
+        DataScopeInfo scope = dataScopeService.getCurrentUserScope();
+        LambdaQueryWrapper<SettlementBounceReversalDO> qw = new LambdaQueryWrapper<SettlementBounceReversalDO>()
+                .eq(!scope.isAllOrg(), SettlementBounceReversalDO::getOrgCode, scope.getOrgCode())
+                .eq(StringUtils.hasText(status), SettlementBounceReversalDO::getStatus, status)
+                .and(StringUtils.hasText(keyword), w -> w
+                        .like(SettlementBounceReversalDO::getReversalNo, keyword)
+                        .or().like(SettlementBounceReversalDO::getBillNo, keyword)
+                        .or().like(SettlementBounceReversalDO::getOrderNo, keyword)
+                        .or().like(SettlementBounceReversalDO::getCustomerName, keyword))
+                .orderByDesc(SettlementBounceReversalDO::getId);
+        Page<SettlementBounceReversalDO> page = bounceReversalMapper.selectPage(new Page<>(pageNo, pageSize), qw);
+        return PageResult.of(page.getTotal(), page.getRecords());
     }
 
     @Override
@@ -302,6 +335,7 @@ public class SettlementServiceImpl implements SettlementService {
         bill.setBizType(BIZ_REDEEM_BILL);
         bill.setSourceType(3);
         bill.setSourceRefNo(confirmNo);
+        bill.setProductId(productId);
         bill.setCustomerId(customerId);
         bill.setCustomerName(customerName);
         bill.setAmount(amountFen);
@@ -313,6 +347,35 @@ public class SettlementServiceImpl implements SettlementService {
         bill.setCreator(operator);
         bill.setUpdater(operator);
         return settlementManager.insertLiquidationBillIdempotentAtomically(bill);
+    }
+
+    @Override
+    public SettlementBillDO createProductFeePayoutBill(Long productId, String orgCode, String payeeName,
+                                                       String payeeBankName, String payeeAccountNo,
+                                                       String feeBatchNo, Long amountFen,
+                                                       String remark, String operator) {
+        SettlementBillDO existing = billMapper.selectBySourceRef(4, feeBatchNo);
+        if (existing != null) {
+            return existing;
+        }
+        SettlementBillDO bill = new SettlementBillDO();
+        bill.setBillNo(nextBillNo("FK"));
+        bill.setBizType(BIZ_REDEEM_BILL);
+        bill.setSourceType(4);
+        bill.setSourceRefNo(feeBatchNo);
+        bill.setProductId(productId);
+        bill.setCustomerId(0L);
+        bill.setCustomerName(StringUtils.hasText(payeeName) ? payeeName : "管理人/托管人费用专户");
+        bill.setBankName(StringUtils.hasText(payeeBankName) ? payeeBankName : "费用结算专户行");
+        bill.setBankAccountNo(StringUtils.hasText(payeeAccountNo) ? payeeAccountNo : "FEE-" + productId);
+        bill.setAmount(amountFen);
+        bill.setOrgCode(DataScopeServiceImpl.normalizeOrg(orgCode));
+        fillChannelAccount(bill, productId);
+        bill.setStatus("PENDING");
+        bill.setRemark(remark);
+        bill.setCreator(operator);
+        bill.setUpdater(operator);
+        return settlementManager.insertSourceRefBillIdempotentAtomically(bill, 4);
     }
 
     @Override

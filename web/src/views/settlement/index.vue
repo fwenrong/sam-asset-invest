@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/stores/user'
 import {
+  bounceAndReverseBill,
   confirmArrival,
   confirmPayoutArrival,
   createFlow,
@@ -11,6 +12,7 @@ import {
   executeWithhold,
   getBankReconcilePage,
   getBillPage,
+  getBounceReversalPage,
   getFlowPage,
   getGatewayTxnPage,
   getSummary,
@@ -19,12 +21,15 @@ import {
   manualGatewayCallback,
   matchFlow,
   pollGatewayProcessing,
+  probeGatewayChannel,
   resolveBankReconcile,
+  retryBounceClawback,
   runBankReconcile,
   updateGatewayChannel,
   type BankGatewayChannelRow,
   type BankGatewayTxnRow,
   type BankReconcileRow,
+  type BounceReversalRow,
   type FlowRow,
   type SettlementBill,
 } from '@/api/settlement'
@@ -32,7 +37,7 @@ import { fenToYuan, yuanToFen } from '@/utils/money'
 
 const userStore = useUserStore()
 
-const TAB = { PURCHASE: 0, REDEEM: 1, FLOW: 2, RECONCILE: 3, GATEWAY: 4 }
+const TAB = { PURCHASE: 0, REDEEM: 1, FLOW: 2, RECONCILE: 3, GATEWAY: 4, BOUNCE: 5 }
 const activeTab = ref<number>(TAB.PURCHASE)
 
 const BILL_STATUS_LABELS: Record<string, string> = {
@@ -41,6 +46,7 @@ const BILL_STATUS_LABELS: Record<string, string> = {
   ARRIVED: '已到账',
   TRANSFERRED: '已划出',
   COMPLETED: '已完成',
+  BOUNCE_HOLD: '待追回挂起',
   CANCELLED: '已作废',
 }
 const BILL_STATUS_CLASS: Record<string, string> = {
@@ -49,6 +55,7 @@ const BILL_STATUS_CLASS: Record<string, string> = {
   ARRIVED: 'ok',
   TRANSFERRED: 'warn',
   COMPLETED: 'ok',
+  BOUNCE_HOLD: 'down',
   CANCELLED: 'frozen',
 }
 
@@ -121,6 +128,8 @@ function switchTab(tab: number) {
     loadReconcile()
   } else if (tab === TAB.GATEWAY) {
     loadGateway()
+  } else if (tab === TAB.BOUNCE) {
+    loadBounces()
   } else {
     load()
   }
@@ -237,6 +246,67 @@ async function onEditChannelEndpoint(ch: BankGatewayChannelRow) {
   await updateGatewayChannel({ channelCode: ch.channelCode, endpointUrl: value?.trim() || '' })
   ElMessage.success('通道端点已更新')
   await loadGateway()
+}
+
+async function onProbeChannel(ch: BankGatewayChannelRow) {
+  const res = await probeGatewayChannel(ch.channelCode)
+  ElMessage.success(
+    `${res.channelCode} [${res.providerType}] 体检：适配器=${res.adapterRegistered ? 'OK' : '缺'}，端点=${res.endpointConfigured ? '已配' : '未配'}，签名=${res.signType}，KeyStore=${res.keyStoreConfigured ? (res.keyStoreValid ? '有效' : '异常') : '未配'}`,
+  )
+}
+
+async function onEditChannelProtocol(ch: BankGatewayChannelRow) {
+  const { value } = await ElMessageBox.prompt(
+    `选择或输入协议适配器类型（HTTP_REST / CMB_H2H / ICBC_H2H / ALIPAY_ENT / UNIONPAY_VERIFY4）`,
+    `切换协议适配器 · ${ch.channelCode}`,
+    { inputValue: ch.providerType || 'HTTP_REST' },
+  )
+  const pt = value?.trim().toUpperCase()
+  if (!pt) return
+  await updateGatewayChannel({ channelCode: ch.channelCode, providerType: pt })
+  ElMessage.success(`通道 ${ch.channelCode} 已切换协议为 ${pt}`)
+  await loadGateway()
+}
+
+const bounceLoading = ref(false)
+const bounceRows = ref<BounceReversalRow[]>([])
+const bounceTotal = ref(0)
+const bounceQuery = reactive({ pageNo: 1, pageSize: 10, status: '', keyword: '' })
+
+async function loadBounces() {
+  bounceLoading.value = true
+  try {
+    const res = await getBounceReversalPage({
+      pageNo: bounceQuery.pageNo,
+      pageSize: bounceQuery.pageSize,
+      status: bounceQuery.status || undefined,
+      keyword: bounceQuery.keyword || undefined,
+    })
+    bounceRows.value = res.list
+    bounceTotal.value = Number(res.total)
+  } finally {
+    bounceLoading.value = false
+  }
+}
+
+async function onBounceReverse(row: SettlementBill) {
+  const { value } = await ElMessageBox.prompt(
+    `将对返款单 ${row.billNo}（当前状态：${BILL_STATUS_LABELS[row.status] || row.status}）执行退票冲正：自动生成银行回流流水并回冲已入账客户资金与订单状态。请输入退票原因：`,
+    '跨日/已出账退票自动冲正',
+    { inputValue: '银行退票：收款账户户名或状态异常' },
+  )
+  const rev = await bounceAndReverseBill(row.id, value?.trim() || '银行退票冲正')
+  ElMessage.success(`退票冲正完成：凭证号 ${rev.reversalNo}（${rev.status}）`)
+  await load()
+}
+
+async function onRetryClawback(row: BounceReversalRow) {
+  await ElMessageBox.confirm(`确认再次尝试扣回单据 ${row.billNo} 的客户退票款 ¥${fmtMoney(row.amount)}？`, '重试退票追回', {
+    type: 'warning',
+  })
+  const updated = await retryBounceClawback(row.id)
+  ElMessage.success(`退票追回完成：凭证 ${updated.reversalNo} 已平账`)
+  await loadBounces()
 }
 
 async function onPollGateway() {
@@ -538,6 +608,9 @@ onMounted(load)
         <button class="type-tab gateway" :class="{ active: activeTab === TAB.GATEWAY }" @click="switchTab(TAB.GATEWAY)">
           资金网关
         </button>
+        <button class="type-tab redeem" :class="{ active: activeTab === TAB.BOUNCE }" @click="switchTab(TAB.BOUNCE)">
+          退票冲正凭证
+        </button>
       </div>
       <div v-if="activeTab === TAB.PURCHASE || activeTab === TAB.REDEEM" class="filter-row">
         <el-input
@@ -621,10 +694,81 @@ onMounted(load)
           主动查证在途
         </el-button>
       </div>
+      <div v-else-if="activeTab === TAB.BOUNCE" class="filter-row">
+        <el-input
+          v-model="bounceQuery.keyword"
+          placeholder="凭证号 / 清算单号 / 订单号 / 客户"
+          clearable
+          style="width: 250px"
+          @keyup.enter="loadBounces"
+        />
+        <el-select v-model="bounceQuery.status" placeholder="冲正状态" clearable style="width: 140px">
+          <el-option label="已全自动冲正" value="COMPLETED" />
+          <el-option label="待追回余额" value="CLAWBACK_PENDING" />
+        </el-select>
+        <el-button type="primary" @click="loadBounces">查询</el-button>
+      </div>
+    </div>
+
+    <!-- 跨日退票冲正凭证页签 -->
+    <div v-if="activeTab === TAB.BOUNCE" class="table card">
+      <el-table v-loading="bounceLoading" :data="bounceRows" stripe>
+        <el-table-column prop="reversalNo" label="冲正凭证号" width="160" />
+        <el-table-column prop="billNo" label="原清算单据" width="155" />
+        <el-table-column prop="orderNo" label="关联订单号" width="155" show-overflow-tooltip />
+        <el-table-column prop="customerName" label="客户/收款方" min-width="110" show-overflow-tooltip />
+        <el-table-column label="金额（元）" width="110" align="right">
+          <template #default="{ row }">
+            <span class="num">{{ fmtMoney((row as BounceReversalRow).amount) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="退票前/跨日" width="145">
+          <template #default="{ row }">
+            {{ (row as BounceReversalRow).origBillStatus }}
+            <el-tag :type="(row as BounceReversalRow).crossDayFlag === 1 ? 'danger' : 'warning'" size="small" style="margin-left: 4px">
+              {{ (row as BounceReversalRow).crossDayFlag === 1 ? '跨日/终态' : '未终态' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="origBankTxnNo" label="原银行出账流水" width="155" show-overflow-tooltip />
+        <el-table-column prop="reversalBankTxnNo" label="银行冲正回流" width="165" show-overflow-tooltip />
+        <el-table-column prop="fundReversalTxnNo" label="客户资金回冲" width="155" show-overflow-tooltip />
+        <el-table-column label="状态" width="118" align="center">
+          <template #default="{ row }">
+            <el-tag :type="(row as BounceReversalRow).status === 'COMPLETED' ? 'success' : 'danger'" size="small">
+              {{ (row as BounceReversalRow).status === 'COMPLETED' ? '已自动冲正' : '待追回余额' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="bounceReason" label="退票原因" min-width="150" show-overflow-tooltip />
+        <el-table-column prop="bounceTime" label="冲正时间" width="155" />
+        <el-table-column label="操作" width="100" fixed="right" align="center">
+          <template #default="{ row }">
+            <el-button
+              v-if="userStore.hasPerm('settle:confirm') && (row as BounceReversalRow).status === 'CLAWBACK_PENDING'"
+              link
+              type="danger"
+              size="small"
+              @click="onRetryClawback(row as BounceReversalRow)"
+            >
+              重试追回
+            </el-button>
+            <span v-else class="muted">—</span>
+          </template>
+        </el-table-column>
+      </el-table>
+      <el-pagination
+        v-model:current-page="bounceQuery.pageNo"
+        v-model:page-size="bounceQuery.pageSize"
+        :total="bounceTotal"
+        layout="total, prev, pager, next, sizes"
+        style="margin-top: 14px; justify-content: flex-end"
+        @change="loadBounces"
+      />
     </div>
 
     <!-- 资金网关（多银行通道路由与二阶段流水）页签 -->
-    <div v-if="activeTab === TAB.GATEWAY" class="table card">
+    <div v-else-if="activeTab === TAB.GATEWAY" class="table card">
       <div style="font-size: 13px; font-weight: 600; margin-bottom: 8px; color: var(--text-1)">
         多银行资金网关通道（同步 / 异步二阶段 / 流水核销）
       </div>
@@ -652,7 +796,7 @@ onMounted(load)
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="140" align="center">
+        <el-table-column label="操作" width="240" align="center">
           <template #default="{ row }">
             <el-button
               v-if="userStore.hasPerm('settle:confirm')"
@@ -664,13 +808,37 @@ onMounted(load)
               {{ (row as BankGatewayChannelRow).enabled === 1 ? '停用' : '启用' }}
             </el-button>
             <el-button
-              v-if="userStore.hasPerm('settle:confirm') && (row as BankGatewayChannelRow).providerType === 'HTTP_REST'"
+              v-if="
+                userStore.hasPerm('settle:confirm') &&
+                  !['MOCK', 'OFFLINE_FLOW'].includes((row as BankGatewayChannelRow).providerType)
+              "
               link
               type="warning"
               size="small"
               @click="onEditChannelEndpoint(row as BankGatewayChannelRow)"
             >
               配端点
+            </el-button>
+            <el-button
+              v-if="
+                userStore.hasPerm('settle:confirm') &&
+                  !['MOCK', 'OFFLINE_FLOW'].includes((row as BankGatewayChannelRow).providerType)
+              "
+              link
+              type="info"
+              size="small"
+              @click="onEditChannelProtocol(row as BankGatewayChannelRow)"
+            >
+              换协议
+            </el-button>
+            <el-button
+              v-if="userStore.hasPerm('settle:confirm')"
+              link
+              type="success"
+              size="small"
+              @click="onProbeChannel(row as BankGatewayChannelRow)"
+            >
+              体检
             </el-button>
           </template>
         </el-table-column>
@@ -966,6 +1134,17 @@ onMounted(load)
                 @click="onPayoutArrival(row as SettlementBill)"
               >
                 到账确认
+              </el-button>
+              <el-button
+                v-if="
+                  userStore.hasPerm('settle:confirm') &&
+                    ['PROCESSING', 'TRANSFERRED', 'COMPLETED'].includes((row as SettlementBill).status)
+                "
+                link
+                type="danger"
+                @click="onBounceReverse(row as SettlementBill)"
+              >
+                退票冲正
               </el-button>
             </template>
           </template>

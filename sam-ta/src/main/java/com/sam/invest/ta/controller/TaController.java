@@ -19,7 +19,9 @@ import com.sam.invest.ta.dal.dataobject.ShareLedgerEntryDO;
 import com.sam.invest.ta.dal.dataobject.TaConfirmDO;
 import com.sam.invest.ta.service.EodBatchService;
 import com.sam.invest.ta.service.OfdExchangeService;
+import com.sam.invest.ta.service.OfdSftpService;
 import com.sam.invest.ta.service.TaService;
+import com.sam.invest.ta.service.ofd.OfdFixedCodec;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -46,6 +48,7 @@ public class TaController {
     private final TaService taService;
     private final EodBatchService eodBatchService;
     private final OfdExchangeService ofdExchangeService;
+    private final OfdSftpService ofdSftpService;
     private final ApprovalService approvalService;
     private final JsonMapper jsonMapper = JsonMapper.builder().build();
 
@@ -251,6 +254,32 @@ public class TaController {
                 com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
     }
 
+    @Operation(summary = "货币基金每日计提未付收益（挂入未付收益余额，待月末或全额赎回结转）")
+    @SaCheckPermission("ta:confirm")
+    @OperLog(module = "份额登记", operation = "货基未付收益计提")
+    @PostMapping("/money-fund/accrue-unpaid")
+    public CommonResult<Map<String, Object>> accrueMoneyFundUnpaidYield(
+            @RequestParam("productId") Long productId,
+            @RequestParam(value = "yieldDate", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate yieldDate,
+            @RequestParam("profit10k") BigDecimal profit10k,
+            @RequestParam(value = "annualized7d", required = false) BigDecimal annualized7d) {
+        return CommonResult.success(taService.accrueMoneyFundUnpaidYield(productId, yieldDate, profit10k, annualized7d,
+                com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
+    }
+
+    @Operation(summary = "货币基金月度自动结转未付收益为份额")
+    @SaCheckPermission("ta:confirm")
+    @OperLog(module = "份额登记", operation = "货基月度收益结转")
+    @PostMapping("/money-fund/carry-monthly")
+    public CommonResult<Map<String, Object>> carryForwardMoneyFundMonthly(
+            @RequestParam("productId") Long productId,
+            @RequestParam(value = "carryDate", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate carryDate) {
+        return CommonResult.success(taService.carryForwardMoneyFundMonthly(productId, carryDate,
+                com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
+    }
+
     @Operation(summary = "货币基金每日收益结转明细分页")
     @SaCheckPermission("ta:query")
     @GetMapping("/money-fund/accruals")
@@ -289,7 +318,7 @@ public class TaController {
                 deltaAmountFen, nav, reason, com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
     }
 
-    @Operation(summary = "产品管理费/托管费日计提执行")
+    @Operation(summary = "产品管理费/托管费/销售服务费日计提执行")
     @SaCheckPermission("ta:confirm")
     @OperLog(module = "份额登记", operation = "产品费用日计提")
     @PostMapping("/fee-accrual/run")
@@ -299,6 +328,22 @@ public class TaController {
             @RequestParam(value = "productId", required = false) Long productId) {
         return CommonResult.success(taService.accrueProductFees(accrualDate, productId,
                 com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
+    }
+
+    @Operation(summary = "按月/季汇总未划付产品费用并生成划款清算单（ACCRUED -> PAYING）")
+    @SaCheckPermission("ta:confirm")
+    @OperLog(module = "份额登记", operation = "汇总生成产品费用划款单")
+    @PostMapping("/fee-accrual/settle")
+    public CommonResult<Map<String, Object>> settleFees(
+            @RequestParam(value = "productId", required = false) Long productId,
+            @RequestParam(value = "periodType", defaultValue = "MONTH") String periodType,
+            @RequestParam(value = "periodValue", required = false) String periodValue,
+            @RequestParam(value = "startDate", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
+            @RequestParam(value = "endDate", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate) {
+        return CommonResult.success(taService.settleProductFees(productId, periodType, periodValue,
+                startDate, endDate, com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
     }
 
     @Operation(summary = "产品费用日计提台账分页")
@@ -350,25 +395,27 @@ public class TaController {
         return CommonResult.success(eodBatchService.getLogPage(bizDate, stepCode, pageNo, pageSize));
     }
 
-    @Operation(summary = "导出中登 OFD 01 申赎申请报盘文件")
+    @Operation(summary = "导出中登 OFD 01 申赎申请报盘文件（支持 PIPE / FIXED_GBK）")
     @SaCheckPermission("ta:query")
     @OperLog(module = "份额登记", operation = "导出OFD申请报盘")
     @PostMapping("/ofd/export-apply")
     public CommonResult<Map<String, Object>> exportApplyOfd(
             @RequestParam(value = "tradeDate", required = false)
-            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate tradeDate) {
-        return CommonResult.success(ofdExchangeService.exportApplyOfd(tradeDate,
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate tradeDate,
+            @RequestParam(value = "format", defaultValue = "PIPE") String format) {
+        return CommonResult.success(ofdExchangeService.exportApplyOfd(tradeDate, format,
                 com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
     }
 
-    @Operation(summary = "导出中登 OFD 02 份额确认回盘文件")
+    @Operation(summary = "导出中登 OFD 02 份额确认回盘文件（支持 PIPE / FIXED_GBK）")
     @SaCheckPermission("ta:query")
     @OperLog(module = "份额登记", operation = "导出OFD确认回盘")
     @PostMapping("/ofd/export-confirm")
     public CommonResult<Map<String, Object>> exportConfirmOfd(
             @RequestParam(value = "confirmDate", required = false)
-            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate confirmDate) {
-        return CommonResult.success(ofdExchangeService.exportConfirmOfd(confirmDate,
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate confirmDate,
+            @RequestParam(value = "format", defaultValue = "PIPE") String format) {
+        return CommonResult.success(ofdExchangeService.exportConfirmOfd(confirmDate, format,
                 com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
     }
 
@@ -393,15 +440,16 @@ public class TaController {
         return CommonResult.success(ofdExchangeService.getLogPage(fileType, direction, pageNo, pageSize));
     }
 
-    @Operation(summary = "导出中登 OFD 03 分红登记报盘文件")
+    @Operation(summary = "导出中登 OFD 03 分红登记报盘文件（支持 PIPE / FIXED_GBK）")
     @SaCheckPermission("ta:query")
     @OperLog(module = "份额登记", operation = "导出OFD分红报盘")
     @PostMapping("/ofd/export-dividend")
     public CommonResult<Map<String, Object>> exportDividendOfd(
             @RequestParam(value = "dividendDate", required = false)
             @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dividendDate,
-            @RequestParam(value = "productId", required = false) Long productId) {
-        return CommonResult.success(ofdExchangeService.exportDividendOfd(dividendDate, productId,
+            @RequestParam(value = "productId", required = false) Long productId,
+            @RequestParam(value = "format", defaultValue = "PIPE") String format) {
+        return CommonResult.success(ofdExchangeService.exportDividendOfd(dividendDate, productId, format,
                 com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
     }
 
@@ -412,6 +460,133 @@ public class TaController {
     public CommonResult<Map<String, Object>> reconcileHoldingOfd(@RequestBody Map<String, String> body) {
         return CommonResult.success(ofdExchangeService.reconcileHoldingOfd(
                 body.get("fileName"), body.get("content"),
+                com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
+    }
+
+    @Operation(summary = "导出中登 OFD A1 账户申请报盘（开户/销户/资料修改）")
+    @SaCheckPermission("ta:confirm")
+    @OperLog(module = "份额登记", operation = "导出OFD账户申请报盘")
+    @PostMapping("/ofd/account/export")
+    public CommonResult<Map<String, Object>> exportAccountOfd(
+            @RequestParam(value = "actionType", defaultValue = "OPEN") String actionType,
+            @RequestParam(value = "bizDate", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate bizDate,
+            @RequestParam(value = "format", defaultValue = "FIXED_GBK") String format) {
+        return CommonResult.success(ofdExchangeService.exportAccountOfd(actionType, bizDate, format,
+                com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
+    }
+
+    @Operation(summary = "导入中登 OFD A2 账户确认回盘并同步客户中登基金账号")
+    @SaCheckPermission("ta:confirm")
+    @OperLog(module = "份额登记", operation = "导入OFD账户确认回盘")
+    @PostMapping("/ofd/account/import")
+    public CommonResult<Map<String, Object>> importAccountConfirmOfd(@RequestBody Map<String, String> body) {
+        return CommonResult.success(ofdExchangeService.importAccountConfirmOfd(
+                body.get("fileName"), body.get("content"), "MANUAL",
+                com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
+    }
+
+    @Operation(summary = "导出中登 OFD 05 基金净值参数报盘")
+    @SaCheckPermission("ta:query")
+    @OperLog(module = "份额登记", operation = "导出OFD净值参数")
+    @PostMapping("/ofd/nav/export")
+    public CommonResult<Map<String, Object>> exportNavParamOfd(
+            @RequestParam(value = "navDate", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate navDate,
+            @RequestParam(value = "format", defaultValue = "FIXED_GBK") String format) {
+        return CommonResult.success(ofdExchangeService.exportNavParamOfd(navDate, format,
+                com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
+    }
+
+    @Operation(summary = "导入中登 OFD 05 基金净值参数报盘（正式净值入库）")
+    @SaCheckPermission("ta:confirm")
+    @OperLog(module = "份额登记", operation = "导入OFD净值参数")
+    @PostMapping("/ofd/nav/import")
+    public CommonResult<Map<String, Object>> importNavParamOfd(@RequestBody Map<String, String> body) {
+        return CommonResult.success(ofdExchangeService.importNavParamOfd(
+                body.get("fileName"), body.get("content"), "MANUAL",
+                com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
+    }
+
+    @Operation(summary = "导出中登 OFD 06 基金分红参数报盘")
+    @SaCheckPermission("ta:query")
+    @OperLog(module = "份额登记", operation = "导出OFD分红参数")
+    @PostMapping("/ofd/dividend-param/export")
+    public CommonResult<Map<String, Object>> exportDividendParamOfd(
+            @RequestParam(value = "bizDate", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate bizDate,
+            @RequestParam(value = "productId", required = false) Long productId,
+            @RequestParam(value = "format", defaultValue = "FIXED_GBK") String format) {
+        return CommonResult.success(ofdExchangeService.exportDividendParamOfd(bizDate, productId, format,
+                com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
+    }
+
+    @Operation(summary = "导入中登 OFD 06 基金分红参数报盘")
+    @SaCheckPermission("ta:confirm")
+    @OperLog(module = "份额登记", operation = "导入OFD分红参数")
+    @PostMapping("/ofd/dividend-param/import")
+    public CommonResult<Map<String, Object>> importDividendParamOfd(@RequestBody Map<String, String> body) {
+        return CommonResult.success(ofdExchangeService.importDividendParamOfd(
+                body.get("fileName"), body.get("content"), "MANUAL",
+                com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
+    }
+
+    @Operation(summary = "生成中登 OFDINDEX 索引文件")
+    @SaCheckPermission("ta:confirm")
+    @OperLog(module = "份额登记", operation = "生成OFDINDEX索引")
+    @PostMapping("/ofd/index/build")
+    public CommonResult<Map<String, Object>> buildOfdIndex(@RequestBody Map<String, Object> body) {
+        LocalDate bizDate = body.get("bizDate") != null
+                ? LocalDate.parse(String.valueOf(body.get("bizDate"))) : LocalDate.now();
+        String format = body.get("format") != null
+                ? String.valueOf(body.get("format")) : OfdFixedCodec.FORMAT_FIXED_GBK;
+        List<OfdFixedCodec.IndexEntry> entries = new java.util.ArrayList<>();
+        Object rawEntries = body.get("entries");
+        if (rawEntries instanceof List<?> list) {
+            for (Object o : list) {
+                if (o instanceof Map<?, ?> m) {
+                    entries.add(new OfdFixedCodec.IndexEntry(
+                            String.valueOf(m.get("fileName")),
+                            String.valueOf(m.get("fileType")),
+                            m.get("recordCount") instanceof Number n ? n.intValue() : 0,
+                            m.get("fileSizeBytes") instanceof Number n ? n.longValue() : 0L,
+                            m.get("checksum16") != null ? String.valueOf(m.get("checksum16")) : ""
+                    ));
+                }
+            }
+        }
+        return CommonResult.success(ofdExchangeService.exportOfdIndex(bizDate, entries, format, "MANUAL",
+                com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
+    }
+
+    @Operation(summary = "查询中登 OFD SFTP / 前置机自动收发通道状态")
+    @SaCheckPermission("ta:query")
+    @GetMapping("/ofd/sftp/status")
+    public CommonResult<Map<String, Object>> getOfdSftpStatus() {
+        return CommonResult.success(ofdSftpService.getSftpStatus());
+    }
+
+    @Operation(summary = "立即通过 SFTP / 前置机推送今日 OFD 申请报盘与 OFDINDEX 索引")
+    @SaCheckPermission("ta:confirm")
+    @OperLog(module = "份额登记", operation = "SFTP推送OFD报盘")
+    @PostMapping("/ofd/sftp/push")
+    public CommonResult<Map<String, Object>> pushOfdSftp(
+            @RequestParam(value = "bizDate", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate bizDate,
+            @RequestParam(value = "format", required = false) String format,
+            @RequestParam(value = "includeA1", defaultValue = "true") boolean includeA1,
+            @RequestParam(value = "include01", defaultValue = "true") boolean include01,
+            @RequestParam(value = "include03", defaultValue = "true") boolean include03) {
+        return CommonResult.success(ofdSftpService.pushDailyBatch(bizDate, includeA1, include01, include03, format,
+                com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
+    }
+
+    @Operation(summary = "立即扫描 SFTP / 前置机接收目录并自动校验索引导入回盘")
+    @SaCheckPermission("ta:confirm")
+    @OperLog(module = "份额登记", operation = "SFTP拉取导入OFD回盘")
+    @PostMapping("/ofd/sftp/pull")
+    public CommonResult<Map<String, Object>> pullOfdSftp() {
+        return CommonResult.success(ofdSftpService.pullAndProcess(
                 com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem()));
     }
 

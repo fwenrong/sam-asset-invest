@@ -12,4 +12,23 @@ public interface BankTransactionMapper extends BaseMapper<BankTransactionDO> {
         return selectOne(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<BankTransactionDO>()
                 .eq(BankTransactionDO::getTxnNo, txnNo));
     }
+
+    /** 查询返款单关联的未冲正出金银行流水（direction = 1） */
+    default BankTransactionDO selectLatestUnreversedOutflow(Long billId, String channelTxnNo) {
+        BankTransactionDO byBill = billId == null ? null : selectOne(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<BankTransactionDO>()
+                        .eq(BankTransactionDO::getBillId, billId)
+                        .eq(BankTransactionDO::getDirection, 1)
+                        .notExists("SELECT 1 FROM settlement_bounce_reversal r WHERE r.deleted = 0 AND r.orig_bank_txn_no = bank_transaction.txn_no")
+                        .orderByDesc(BankTransactionDO::getId)
+                        .last("LIMIT 1"));
+        if (byBill != null || !org.springframework.util.StringUtils.hasText(channelTxnNo)) {
+            return byBill;
+        }
+        BankTransactionDO byTxnNo = selectByTxnNo(channelTxnNo.trim());
+        if (byTxnNo != null && Integer.valueOf(1).equals(byTxnNo.getDirection())) {
+            return byTxnNo;
+        }
+        return null;
+    }
 }

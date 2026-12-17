@@ -109,6 +109,7 @@ public class CustomerServiceImpl implements CustomerService {
                 : (scope.getUserId() != null ? scope.getUserId() : 1L));
         customer.setCustomerNo(nextCustomerNo());
         customer.setStatus(0);
+        customer.setTaAccountStatus("UNOPENED");
         if (!StringUtils.hasText(customer.getRiskLevel())) {
             customer.setRiskLevel("R2");
         }
@@ -184,6 +185,27 @@ public class CustomerServiceImpl implements CustomerService {
         customerManager.updateStatusAtomically(id, status, getUsernameOrSystem());
     }
 
+    @Override
+    public List<CustomerDO> listCustomersForOfdAccount(String taAccountStatus) {
+        return customerMapper.selectList(new LambdaQueryWrapper<CustomerDO>()
+                .eq(StringUtils.hasText(taAccountStatus), CustomerDO::getTaAccountStatus, taAccountStatus)
+                .orderByAsc(CustomerDO::getId));
+    }
+
+    @Override
+    public CustomerDO getByCustomerNo(String customerNo) {
+        if (!StringUtils.hasText(customerNo)) {
+            return null;
+        }
+        return customerMapper.selectByCustomerNo(customerNo.trim());
+    }
+
+    @Override
+    public void updateTaAccountState(Long customerId, String taAccountNo, String taAccountStatus, String operator) {
+        String op = StringUtils.hasText(operator) ? operator : getUsernameOrSystem();
+        customerManager.updateTaAccountStateAtomically(customerId, taAccountNo, taAccountStatus, op);
+    }
+
     private CustomerFundAccountDO buildBankAccountEntity(CustomerSaveReqVO reqVO, Long customerId) {
         CustomerSaveReqVO.BankAccount bank = reqVO.getBankAccount();
         if (bank == null) {
@@ -252,6 +274,9 @@ public class CustomerServiceImpl implements CustomerService {
         vo.setRiskExpired(customer.getRiskExpireDate() != null && customer.getRiskExpireDate().isBefore(LocalDate.now()));
         vo.setProfessionalInvestor(customer.getProfessionalInvestor() == null ? 0 : customer.getProfessionalInvestor());
         vo.setStatus(customer.getStatus());
+        vo.setTaAccountNo(customer.getTaAccountNo());
+        vo.setTaAccountStatus(StringUtils.hasText(customer.getTaAccountStatus())
+                ? customer.getTaAccountStatus() : "UNOPENED");
         vo.setOrgCode(DataScopeServiceImpl.normalizeOrg(customer.getOrgCode()));
         vo.setOwnerUserId(customer.getOwnerUserId());
         vo.setRemark(customer.getRemark());

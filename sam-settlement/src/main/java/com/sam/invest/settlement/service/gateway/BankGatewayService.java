@@ -51,6 +51,9 @@ public interface BankGatewayService {
     /** 校验通道签名配置与直联参数就绪状态（不暴露密钥原文） */
     Map<String, Object> inspectChannelReadiness(String channelCode);
 
+    /** 执行通道协议、端点与 mTLS 证书联调体检 */
+    Map<String, Object> probeChannelConnectivity(String channelCode);
+
     /** 运营端受控触发仿真异步通道回调（到账 / 退票），仅限 MOCK / OFFLINE_FLOW */
     Map<String, Object> manualTriggerCallback(String gatewayTxnNo, String targetStatus, String failReason);
 

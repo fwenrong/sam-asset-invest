@@ -11,6 +11,15 @@ public class BankGatewayChannelSaveReqVO {
     @Size(max = 32)
     private String channelCode;
 
+    @Size(max = 24)
+    private String providerType;
+
+    @Size(max = 20)
+    private String bankCode;
+
+    @Size(max = 120)
+    private String supportBiz;
+
     private Integer enabled;
 
     private Integer asyncMode;

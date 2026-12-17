@@ -25,9 +25,13 @@ public class ProductFeeAccrualDO extends BaseDO {
     private Long aumFen;
     private BigDecimal managementFeeRate;
     private BigDecimal custodianFeeRate;
+    private BigDecimal salesServiceFeeRate;
     private Long managementFeeFen;
     private Long custodianFeeFen;
+    private Long salesServiceFeeFen;
     private Long totalFeeFen;
     private String status;
+    private String settlementBillNo;
+    private java.time.LocalDateTime settledTime;
     private String remark;
 }

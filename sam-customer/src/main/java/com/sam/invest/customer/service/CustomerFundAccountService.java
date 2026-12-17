@@ -34,6 +34,16 @@ public interface CustomerFundAccountService {
     void clawbackForNavCorrection(Long customerId, Long preferredAccountId,
                                   Long amountFen, String orderNo, String correctionNo, String remark);
 
+    record BounceReversalResult(boolean hasCreditedEntry, boolean reversed, String reversalTxnNo, String message) {
+    }
+
+    /** 跨日退票自动回冲已入账的返款/分红/清盘资金（余额不足时返回 reversed=false 挂起人工追回） */
+    BounceReversalResult reversePayoutInflow(Long customerId, Long preferredAccountId,
+                                             String orderNo, String billNo, String reversalNo, String reason);
+
+    /** 客户提现跨日退票自动退回资金账户余额 */
+    void refundWithdrawBounce(Long fundAccountId, Long amountFen, String gatewayTxnNo, String channelCode, String reason);
+
     /** 人工充值入账 */
     void recharge(Long accountId, Long amountFen, String remark);
 

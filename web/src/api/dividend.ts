@@ -10,8 +10,17 @@ export interface DividendPlan {
   exNavDate: string
   payDate: string
   dividendPerUnit: string
-  /** 分红总额（分） */
+  taxWithholdEnabled?: number
+  personalTaxRate?: string
+  institutionTaxRate?: string
+  totalGrossAmount?: string
+  totalTaxAmount?: string
+  /** 分红总额（税后实发，分） */
   totalAmount?: string
+  preExNav?: string
+  exNav?: string
+  xdCheckStatus?: string
+  xdCheckRemark?: string
   method: number // 0 现金 1 再投 2 按客户偏好
   status: string // DRAFT/ANNOUNCED/GENERATED/PAID
   remark?: string
@@ -24,6 +33,10 @@ export interface DividendDetail {
   customerId: string
   customerName: string
   holdingShares: string
+  customerType?: number
+  grossDividendAmount?: string
+  taxRate?: string
+  taxAmount?: string
   /** 分红金额（分） */
   dividendAmount: string
   method?: number
@@ -70,6 +83,9 @@ export function createPlan(data: {
   payDate: string
   dividendPerUnit: string
   method: number
+  taxWithholdEnabled?: number
+  personalTaxRate?: string
+  institutionTaxRate?: string
   remark?: string
 }) {
   return request.post('/dividend/plan/create', data) as Promise<DividendPlan>
@@ -85,6 +101,10 @@ export function generateDetails(planId: string) {
 
 export function payPlan(planId: string) {
   return request.post('/dividend/plan/pay', null, { params: { planId } })
+}
+
+export function verifyExDividendNav(planId: string, strict = false) {
+  return request.post('/dividend/plan/xd-check', null, { params: { planId, strict } }) as Promise<Record<string, any>>
 }
 
 export function getMethodChangePage(params: {

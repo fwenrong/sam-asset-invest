@@ -34,4 +34,13 @@ public interface CustomerService {
     void updateCustomerBankAccount(Long customerId, Long fundAccountId,
                                    String bankName, String bankNo,
                                    String bankAccountNo, String bankAccountName);
+
+    /** 按中登 TA 账户状态筛选客户（供 OFD A1 账户申请导出使用） */
+    List<CustomerDO> listCustomersForOfdAccount(String taAccountStatus);
+
+    /** 按客户编号（TransactionAccountID）查询客户 */
+    CustomerDO getByCustomerNo(String customerNo);
+
+    /** 原子更新客户中登基金账号与 TA 账户状态 */
+    void updateTaAccountState(Long customerId, String taAccountNo, String taAccountStatus, String operator);
 }

@@ -16,4 +16,13 @@ public interface CustomerFundTxnMapper extends BaseMapper<CustomerFundTxnDO> {
                         .eq(accountId != null, CustomerFundTxnDO::getAccountId, accountId)
                         .orderByDesc(CustomerFundTxnDO::getId));
     }
+
+    default java.util.List<CustomerFundTxnDO> selectPayoutEntriesByBillNo(String billNo) {
+        return selectList(new LambdaQueryWrapper<CustomerFundTxnDO>()
+                .eq(CustomerFundTxnDO::getBillNo, billNo)
+                .in(CustomerFundTxnDO::getBizType,
+                        "REDEEM_INFLOW", "DIVIDEND_INFLOW", "LIQUIDATE_INFLOW",
+                        "RAISE_FAIL_REFUND", "PAYOUT_BOUNCE_REVERSAL")
+                .orderByAsc(CustomerFundTxnDO::getId));
+    }
 }

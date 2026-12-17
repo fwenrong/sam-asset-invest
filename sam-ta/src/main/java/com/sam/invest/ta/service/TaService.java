@@ -94,6 +94,16 @@ public interface TaService {
     Map<String, Object> settleMoneyFundYield(Long productId, java.time.LocalDate yieldDate,
                                              BigDecimal profit10k, BigDecimal annualized7d, String operator);
 
+    /** 货币基金每日计提未付收益（挂入 holding.unpaid_yield，待月末或全额赎回自动结转） */
+    Map<String, Object> accrueMoneyFundUnpaidYield(Long productId, java.time.LocalDate yieldDate,
+                                                   BigDecimal profit10k, BigDecimal annualized7d, String operator);
+
+    /** 货币基金月度自动结转未付收益（将 holding.unpaid_yield 转为可用份额并记台账） */
+    Map<String, Object> carryForwardMoneyFundMonthly(Long productId, java.time.LocalDate carryDate, String operator);
+
+    /** 日终货币基金收益自动调度（遍历活跃货基计提当日收益；若为当月最后交易日则自动月度结转） */
+    Map<String, Object> runEodMoneyFundAccrual(java.time.LocalDate bizDate, String operator);
+
     /** 货币基金每日收益结转明细分页 */
     PageResult<com.sam.invest.ta.dal.dataobject.MoneyFundAccrualDO> getMoneyFundAccrualPage(
             Long productId, Long customerId, int pageNo, int pageSize);
@@ -105,8 +115,12 @@ public interface TaService {
     TaConfirmDO manualAdjustLedger(Long customerId, Long productId, BigDecimal deltaShares,
                                    Long deltaAmountFen, BigDecimal nav, String reason, String operator);
 
-    /** 产品管理费/托管费日计提（按当日持仓总份额 × 净值 / 365 计提，按产品+日期幂等） */
+    /** 产品管理费/托管费/销售服务费日计提（历史日优先读取 holding_daily_snapshot 时点份额，按产品+日期幂等） */
     Map<String, Object> accrueProductFees(java.time.LocalDate accrualDate, Long productId, String operator);
+
+    /** 按月/季汇总未划付产品费用并生成划款清算单（ACCRUED -> PAYING，待出账核销后置为 SETTLED） */
+    Map<String, Object> settleProductFees(Long productId, String periodType, String periodValue,
+                                          java.time.LocalDate startDate, java.time.LocalDate endDate, String operator);
 
     /** 产品费用计提台账分页 */
     PageResult<com.sam.invest.ta.dal.dataobject.ProductFeeAccrualDO> getFeeAccrualPage(

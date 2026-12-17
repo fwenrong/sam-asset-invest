@@ -3,13 +3,18 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/stores/user'
 import {
+  accrueMoneyFundUnpaidYield,
   batchConfirm,
+  carryForwardMoneyFundMonthly,
   checkHugeRedeem,
   dailyCheck,
   dispatchOfdApply,
+  exportAccountOfd,
   exportApplyOfd,
   exportConfirmOfd,
   exportDividendOfd,
+  exportDividendParamOfd,
+  exportNavParamOfd,
   getConfirmPage,
   getEodLogs,
   getFeeAccrualPage,
@@ -17,16 +22,23 @@ import {
   getLedgerPage,
   getMoneyFundAccruals,
   getOfdLogs,
+  getOfdSftpStatus,
   getTodaySummary,
+  importAccountConfirmOfd,
   importConfirmOfd,
+  importDividendParamOfd,
+  importNavParamOfd,
   manualAdjustLedger,
   processHugeRedeem,
+  pullOfdSftp,
+  pushOfdSftp,
   reconcileHoldingOfd,
   reverseConfirm,
   runEodStep,
   runFeeAccrual,
   runFullEod,
   settleMoneyFundYield,
+  settleProductFees,
   type EodBatchLogRow,
   type FeeAccrualRow,
   type HugeRedeemCheckResp,
@@ -226,6 +238,47 @@ async function openYieldDialog() {
   yieldDialogVisible.value = true
 }
 
+async function onAccrueUnpaidYield() {
+  if (!yieldForm.productId || !yieldForm.profit10k) {
+    ElMessage.warning('请选择货币基金并填写万份收益')
+    return
+  }
+  yieldWorking.value = true
+  try {
+    const r = await accrueMoneyFundUnpaidYield(
+      yieldForm.productId,
+      yieldForm.profit10k,
+      yieldForm.yieldDate || undefined,
+      yieldForm.annualized7d || undefined,
+    )
+    ElMessage.success(`未付收益计提完成：计提 ${r.accruedCount} 户，合计待结转 ${r.totalUnpaidGainShares} 份`)
+    yieldDialogVisible.value = false
+    activePane.value = 'accrual'
+    await loadAccruals()
+  } finally {
+    yieldWorking.value = false
+  }
+}
+
+async function onCarryMonthlyYield() {
+  await ensureProductsLoaded()
+  const pid = yieldForm.productId || moneyFunds.value[0]?.id
+  if (!pid) {
+    ElMessage.warning('暂无货币基金产品')
+    return
+  }
+  yieldWorking.value = true
+  try {
+    const r = await carryForwardMoneyFundMonthly(pid, yieldForm.yieldDate || undefined)
+    ElMessage.success(`月度未付收益结转完成：结转 ${r.carriedCount} 户，合计 ${r.totalCarriedShares} 份`)
+    activePane.value = 'accrual'
+    await loadAccruals()
+    await load()
+  } finally {
+    yieldWorking.value = false
+  }
+}
+
 async function onSettleYield() {
   if (!yieldForm.productId || !yieldForm.profit10k) {
     ElMessage.warning('请选择货币基金并填写万份收益')
@@ -325,6 +378,7 @@ async function onAdjustSubmit() {
 const feeAccruals = ref<FeeAccrualRow[]>([])
 const feeAccrualTotal = ref(0)
 const feeAccrualQuery = reactive({ pageNo: 1, pageSize: 10, accrualDate: '' })
+const feeSettleForm = reactive({ periodType: 'MONTH' as 'MONTH' | 'QUARTER', periodValue: '' })
 const feeAccrualRunning = ref(false)
 
 async function loadFeeAccruals() {
@@ -349,6 +403,21 @@ async function onRunFeeAccrual() {
   }
 }
 
+async function onSettleProductFees() {
+  feeAccrualRunning.value = true
+  try {
+    const r = await settleProductFees({
+      periodType: feeSettleForm.periodType,
+      periodValue: feeSettleForm.periodValue || undefined,
+    })
+    ElMessage.success(`汇总划款完成(${r.startDate}~${r.endDate})：生成清算单 ${r.billCount} 笔，绑定计提 ${r.accrualRowsBound} 条，合计 ¥${fmtMoney(r.totalAmountFen)}`)
+    activePane.value = 'feeAccrual'
+    await loadFeeAccruals()
+  } finally {
+    feeAccrualRunning.value = false
+  }
+}
+
 /* ---------- 日终批处理定时调度链路 ---------- */
 const eodLogs = ref<EodBatchLogRow[]>([])
 const eodTotal = ref(0)
@@ -359,6 +428,7 @@ const EOD_STEP_LABELS: Record<string, string> = {
   NAV_SYNC: '净值入库',
   AUTO_CANCEL_UNPAID: '超时撤单解冻',
   AUTO_CONFIRM: '自动定投+TA确认',
+  MONEY_FUND_YIELD: '货基收益结转',
   FEE_ACCRUAL: '产品费用计提',
   AUTO_RECONCILE: '自动核对+银企对账',
   HOLDING_SNAPSHOT: '每日持仓快照',
@@ -408,7 +478,13 @@ const ofdTotal = ref(0)
 const ofdQuery = reactive({ pageNo: 1, pageSize: 10, fileType: '', direction: '' })
 const ofdDialogVisible = ref(false)
 const ofdWorking = ref(false)
-const ofdForm = reactive({ fileName: 'OFDCFDAT_IMPORT.TXT', content: '' })
+const ofdForm = reactive({
+  fileName: 'OFDCFDAT_IMPORT.TXT',
+  format: 'FIXED_GBK' as 'FIXED_GBK' | 'PIPE',
+  accountAction: 'OPEN' as 'OPEN' | 'CLOSE' | 'MODIFY',
+  content: '',
+})
+const ofdSftpStatus = ref<Record<string, any> | null>(null)
 
 async function loadOfdLogs() {
   const res = await getOfdLogs({
@@ -421,14 +497,22 @@ async function loadOfdLogs() {
   ofdTotal.value = Number(res.total)
 }
 
+async function loadOfdSftpStatus() {
+  try {
+    ofdSftpStatus.value = await getOfdSftpStatus()
+  } catch {
+    ofdSftpStatus.value = null
+  }
+}
+
 async function onExportApplyOfd() {
   ofdWorking.value = true
   try {
-    const res = await exportApplyOfd()
+    const res = await exportApplyOfd(undefined, ofdForm.format)
     ofdForm.fileName = res.fileName
     ofdForm.content = res.content
     ofdDialogVisible.value = true
-    ElMessage.success(`已导出 01 申请报盘 ${res.recordCount} 条`)
+    ElMessage.success(`已导出 01 申请报盘(${res.formatType || ofdForm.format}) ${res.recordCount} 条`)
     activePane.value = 'ofd'
     await loadOfdLogs()
   } finally {
@@ -439,11 +523,11 @@ async function onExportApplyOfd() {
 async function onExportConfirmOfd() {
   ofdWorking.value = true
   try {
-    const res = await exportConfirmOfd()
+    const res = await exportConfirmOfd(undefined, ofdForm.format)
     ofdForm.fileName = res.fileName
     ofdForm.content = res.content
     ofdDialogVisible.value = true
-    ElMessage.success(`已导出 02 确认报盘 ${res.recordCount} 条`)
+    ElMessage.success(`已导出 02 确认报盘(${res.formatType || ofdForm.format}) ${res.recordCount} 条`)
     activePane.value = 'ofd'
     await loadOfdLogs()
   } finally {
@@ -459,7 +543,7 @@ async function onImportConfirmOfd() {
   ofdWorking.value = true
   try {
     const res = await importConfirmOfd({ fileName: ofdForm.fileName || undefined, content: ofdForm.content })
-    ElMessage.success(`导入完成：成功 ${res.successCount} 条，失败 ${res.failedCount} 条`)
+    ElMessage.success(`导入完成(${res.formatType || ''})：成功 ${res.successCount} 条，失败 ${res.failedCount} 条`)
     ofdDialogVisible.value = false
     activePane.value = 'ofd'
     await loadOfdLogs()
@@ -472,11 +556,11 @@ async function onImportConfirmOfd() {
 async function onExportDividendOfd() {
   ofdWorking.value = true
   try {
-    const res = await exportDividendOfd()
+    const res = await exportDividendOfd(undefined, undefined, ofdForm.format)
     ofdForm.fileName = res.fileName
     ofdForm.content = res.content
     ofdDialogVisible.value = true
-    ElMessage.success(`已导出 03 分红报盘 ${res.recordCount} 条`)
+    ElMessage.success(`已导出 03 分红报盘(${res.formatType || ofdForm.format}) ${res.recordCount} 条`)
     activePane.value = 'ofd'
     await loadOfdLogs()
   } finally {
@@ -495,6 +579,126 @@ async function onReconcileHoldingOfd() {
     ElMessage.success(`持仓核对完成：总 ${res.recordCount} 条，一致 ${res.matchedCount} 条，差异 ${res.mismatchCount} 条`)
     activePane.value = 'ofd'
     await loadOfdLogs()
+  } finally {
+    ofdWorking.value = false
+  }
+}
+
+async function onExportAccountOfd() {
+  ofdWorking.value = true
+  try {
+    const res = await exportAccountOfd(ofdForm.accountAction, undefined, ofdForm.format)
+    ofdForm.fileName = res.fileName
+    ofdForm.content = res.content
+    ofdDialogVisible.value = true
+    ElMessage.success(`已导出 A1 账户申请(${ofdForm.accountAction}/${res.formatType}) ${res.recordCount} 条`)
+    activePane.value = 'ofd'
+    await loadOfdLogs()
+  } finally {
+    ofdWorking.value = false
+  }
+}
+
+async function onImportAccountConfirmOfd() {
+  if (!ofdForm.content.trim()) {
+    ElMessage.warning('请粘贴 A2 账户确认回盘内容')
+    return
+  }
+  ofdWorking.value = true
+  try {
+    const res = await importAccountConfirmOfd({ fileName: ofdForm.fileName || undefined, content: ofdForm.content })
+    ElMessage.success(`A2 账户确认导入完成：成功 ${res.successCount} 条，失败 ${res.failedCount} 条`)
+    activePane.value = 'ofd'
+    await loadOfdLogs()
+  } finally {
+    ofdWorking.value = false
+  }
+}
+
+async function onExportNavParamOfd() {
+  ofdWorking.value = true
+  try {
+    const res = await exportNavParamOfd(undefined, ofdForm.format)
+    ofdForm.fileName = res.fileName
+    ofdForm.content = res.content
+    ofdDialogVisible.value = true
+    ElMessage.success(`已导出 05 净值参数 ${res.recordCount} 条`)
+    activePane.value = 'ofd'
+    await loadOfdLogs()
+  } finally {
+    ofdWorking.value = false
+  }
+}
+
+async function onImportNavParamOfd() {
+  if (!ofdForm.content.trim()) {
+    ElMessage.warning('请粘贴 05 净值参数报文内容')
+    return
+  }
+  ofdWorking.value = true
+  try {
+    const res = await importNavParamOfd({ fileName: ofdForm.fileName || undefined, content: ofdForm.content })
+    ElMessage.success(`05 净值参数导入完成：成功 ${res.successCount} 条，失败 ${res.failedCount} 条`)
+    activePane.value = 'ofd'
+    await loadOfdLogs()
+  } finally {
+    ofdWorking.value = false
+  }
+}
+
+async function onExportDividendParamOfd() {
+  ofdWorking.value = true
+  try {
+    const res = await exportDividendParamOfd(undefined, undefined, ofdForm.format)
+    ofdForm.fileName = res.fileName
+    ofdForm.content = res.content
+    ofdDialogVisible.value = true
+    ElMessage.success(`已导出 06 分红参数 ${res.recordCount} 条`)
+    activePane.value = 'ofd'
+    await loadOfdLogs()
+  } finally {
+    ofdWorking.value = false
+  }
+}
+
+async function onImportDividendParamOfd() {
+  if (!ofdForm.content.trim()) {
+    ElMessage.warning('请粘贴 06 分红参数报文内容')
+    return
+  }
+  ofdWorking.value = true
+  try {
+    const res = await importDividendParamOfd({ fileName: ofdForm.fileName || undefined, content: ofdForm.content })
+    ElMessage.success(`06 分红参数导入完成：成功 ${res.successCount} 条，失败 ${res.failedCount} 条`)
+    activePane.value = 'ofd'
+    await loadOfdLogs()
+  } finally {
+    ofdWorking.value = false
+  }
+}
+
+async function onPushOfdSftp() {
+  ofdWorking.value = true
+  try {
+    const res = await pushOfdSftp({ format: ofdForm.format })
+    ElMessage.success(`已通过 ${res.channelMode} 推送报盘与索引 ${res.indexFileName}`)
+    activePane.value = 'ofd'
+    await loadOfdLogs()
+    await loadOfdSftpStatus()
+  } finally {
+    ofdWorking.value = false
+  }
+}
+
+async function onPullOfdSftp() {
+  ofdWorking.value = true
+  try {
+    const res = await pullOfdSftp()
+    ElMessage.success(`自动接收完成(${res.channelMode})：处理 ${res.processedCount} 个文件，失败 ${res.failedCount}，归档 ${res.archivedCount}`)
+    activePane.value = 'ofd'
+    await loadOfdLogs()
+    await loadOfdSftpStatus()
+    await load()
   } finally {
     ofdWorking.value = false
   }
@@ -520,6 +724,7 @@ onMounted(async () => {
   loadFeeAccruals().catch(() => {})
   loadEodLogs().catch(() => {})
   loadOfdLogs().catch(() => {})
+  loadOfdSftpStatus().catch(() => {})
 })
 </script>
 
@@ -746,10 +951,26 @@ onMounted(async () => {
 
     <!-- 货币基金每日结转流水 -->
     <div v-show="activePane === 'accrual'" class="table card">
+      <div style="display: flex; gap: 8px; margin-bottom: 12px; align-items: center">
+        <el-button v-if="userStore.hasPerm('ta:confirm')" plain :loading="yieldWorking" @click="openYieldDialog">
+          录入万份收益 / 计提
+        </el-button>
+        <el-button v-if="userStore.hasPerm('ta:confirm')" type="primary" plain :loading="yieldWorking" @click="onCarryMonthlyYield">
+          月末未付收益结转份额
+        </el-button>
+      </div>
       <el-table :data="accruals" stripe>
         <el-table-column prop="accrualDate" label="结转日期" width="110" />
-        <el-table-column prop="productId" label="产品ID" width="110" />
-        <el-table-column prop="customerId" label="客户ID" width="110" />
+        <el-table-column prop="productId" label="产品ID" width="90" />
+        <el-table-column prop="customerId" label="客户ID" width="90" />
+        <el-table-column prop="accrualMode" label="模式" width="130" />
+        <el-table-column label="状态" width="90" align="center">
+          <template #default="{ row }">
+            <el-tag size="small" :type="row.settledFlag === 0 ? 'warning' : 'success'">
+              {{ row.settledFlag === 0 ? '未结转' : '已结转' }}
+            </el-tag>
+          </template>
+        </el-table-column>
         <el-table-column label="计息份额" width="120" align="right">
           <template #default="{ row }"><span class="num">{{ fmt(row.holdingShares) }}</span></template>
         </el-table-column>
@@ -773,7 +994,7 @@ onMounted(async () => {
 
     <!-- 产品费用日计提台账 -->
     <div v-show="activePane === 'feeAccrual'" class="table card">
-      <div style="display: flex; gap: 8px; margin-bottom: 12px; align-items: center">
+      <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; align-items: center">
         <el-date-picker
           v-model="feeAccrualQuery.accrualDate"
           type="date"
@@ -786,29 +1007,44 @@ onMounted(async () => {
         <el-button v-if="userStore.hasPerm('ta:confirm')" type="success" plain :loading="feeAccrualRunning" @click="onRunFeeAccrual">
           执行计提
         </el-button>
+        <el-select v-model="feeSettleForm.periodType" style="width: 100px; margin-left: 8px">
+          <el-option label="按月汇总" value="MONTH" />
+          <el-option label="按季汇总" value="QUARTER" />
+        </el-select>
+        <el-input
+          v-model="feeSettleForm.periodValue"
+          :placeholder="feeSettleForm.periodType === 'QUARTER' ? '如 2026-Q4' : '如 2026-12'"
+          clearable
+          style="width: 130px"
+        />
+        <el-button v-if="userStore.hasPerm('ta:confirm')" type="warning" plain :loading="feeAccrualRunning" @click="onSettleProductFees">
+          汇总生成划款单
+        </el-button>
       </div>
       <el-table :data="feeAccruals" stripe>
         <el-table-column prop="accrualDate" label="计提日期" width="108" />
-        <el-table-column prop="productCode" label="产品代码" width="95" />
-        <el-table-column prop="productName" label="产品名称" min-width="150" show-overflow-tooltip />
-        <el-table-column label="计提基准份额" width="125" align="right">
+        <el-table-column prop="productCode" label="产品代码" width="90" />
+        <el-table-column prop="productName" label="产品名称" min-width="140" show-overflow-tooltip />
+        <el-table-column label="计提基准份额" width="118" align="right">
           <template #default="{ row }"><span class="num">{{ fmt(row.totalShares) }}</span></template>
         </el-table-column>
-        <el-table-column label="净值" width="85" align="right">
+        <el-table-column label="净值" width="80" align="right">
           <template #default="{ row }"><span class="num">{{ Number(row.nav).toFixed(4) }}</span></template>
         </el-table-column>
-        <el-table-column label="AUM(元)" width="130" align="right">
-          <template #default="{ row }"><span class="num">{{ fmtMoney(row.aumFen) }}</span></template>
-        </el-table-column>
-        <el-table-column label="管理费(元)" width="105" align="right">
+        <el-table-column label="管理费(元)" width="98" align="right">
           <template #default="{ row }"><span class="num">{{ fmtMoney(row.managementFeeFen) }}</span></template>
         </el-table-column>
-        <el-table-column label="托管费(元)" width="105" align="right">
+        <el-table-column label="托管费(元)" width="98" align="right">
           <template #default="{ row }"><span class="num">{{ fmtMoney(row.custodianFeeFen) }}</span></template>
         </el-table-column>
-        <el-table-column label="合计费用(元)" width="115" align="right">
+        <el-table-column label="销售服务费(元)" width="112" align="right">
+          <template #default="{ row }"><span class="num">{{ fmtMoney(row.salesServiceFeeFen ?? '0') }}</span></template>
+        </el-table-column>
+        <el-table-column label="合计(元)" width="105" align="right">
           <template #default="{ row }"><span class="num gold">{{ fmtMoney(row.totalFeeFen) }}</span></template>
         </el-table-column>
+        <el-table-column prop="status" label="状态" width="92" align="center" />
+        <el-table-column prop="settlementBillNo" label="划款清算单号" width="150" show-overflow-tooltip />
       </el-table>
       <el-pagination
         v-model:current-page="feeAccrualQuery.pageNo"
@@ -866,12 +1102,41 @@ onMounted(async () => {
 
     <!-- 中登 OFD 报盘交换记录 -->
     <div v-show="activePane === 'ofd'" class="table card">
-      <div style="display: flex; gap: 8px; margin-bottom: 12px; align-items: center">
-        <el-select v-model="ofdQuery.fileType" placeholder="文件类型" clearable style="width: 130px">
+      <div
+        v-if="ofdSftpStatus"
+        style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; padding: 10px 12px; border-radius: 6px; background: var(--el-fill-color-light)"
+      >
+        <el-tag :type="ofdSftpStatus.enabled ? 'success' : 'info'" size="small">
+          SFTP 自动调度：{{ ofdSftpStatus.enabled ? '已开启' : '未开启' }}
+        </el-tag>
+        <span style="font-size: 12px; color: var(--el-text-color-secondary)">
+          通道：{{ ofdSftpStatus.mode }} · 默认格式：{{ ofdSftpStatus.autoFormat }} ·
+          待接收文件：{{ ofdSftpStatus.pendingDownloadCount ?? 0 }}
+          <template v-if="!ofdSftpStatus.reachable && ofdSftpStatus.statusMessage">
+            （{{ ofdSftpStatus.statusMessage }}）
+          </template>
+        </span>
+        <div style="margin-left: auto; display: flex; gap: 8px">
+          <el-button size="small" @click="loadOfdSftpStatus">刷新通道</el-button>
+          <el-button v-if="userStore.hasPerm('ta:confirm')" size="small" type="primary" plain :loading="ofdWorking" @click="onPushOfdSftp">
+            SFTP 推送日终报盘
+          </el-button>
+          <el-button v-if="userStore.hasPerm('ta:confirm')" size="small" type="success" plain :loading="ofdWorking" @click="onPullOfdSftp">
+            SFTP 拉取并导入回盘
+          </el-button>
+        </div>
+      </div>
+      <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; align-items: center">
+        <el-select v-model="ofdQuery.fileType" placeholder="文件类型" clearable style="width: 145px">
+          <el-option label="A1 账户申请" value="A1" />
+          <el-option label="A2 账户确认" value="A2" />
           <el-option label="01 申请报盘" value="01" />
           <el-option label="02 确认报盘" value="02" />
           <el-option label="03 分红报盘" value="03" />
           <el-option label="04 持仓对账" value="04" />
+          <el-option label="05 净值参数" value="05" />
+          <el-option label="06 分红参数" value="06" />
+          <el-option label="IDX 索引文件" value="IDX" />
         </el-select>
         <el-select v-model="ofdQuery.direction" placeholder="方向" clearable style="width: 110px">
           <el-option label="导出" value="EXPORT" />
@@ -879,6 +1144,9 @@ onMounted(async () => {
           <el-option label="联调发送" value="DISPATCH" />
         </el-select>
         <el-button type="primary" @click="loadOfdLogs">查询</el-button>
+        <el-button v-if="userStore.hasPerm('ta:confirm')" plain :loading="ofdWorking" @click="onExportAccountOfd">
+          导出 A1 账户报盘
+        </el-button>
         <el-button v-if="userStore.hasPerm('ta:confirm')" type="success" plain :loading="ofdWorking" @click="onExportConfirmOfd">
           导出 02 确认报盘
         </el-button>
@@ -886,14 +1154,16 @@ onMounted(async () => {
           导出 03 分红报盘
         </el-button>
         <el-button v-if="userStore.hasPerm('ta:confirm')" plain :loading="ofdWorking" @click="ofdDialogVisible = true">
-          导入/联调 OFD
+          定长/标准 OFD 工作台
         </el-button>
       </div>
       <el-table :data="ofdLogs" stripe>
         <el-table-column prop="batchNo" label="批次号" width="150" />
-        <el-table-column prop="fileType" label="类型" width="70" align="center" />
-        <el-table-column prop="direction" label="方向" width="85" align="center" />
-        <el-table-column prop="fileName" label="文件名" width="180" show-overflow-tooltip />
+        <el-table-column prop="fileType" label="类型" width="65" align="center" />
+        <el-table-column prop="direction" label="方向" width="80" align="center" />
+        <el-table-column prop="formatType" label="格式" width="100" align="center" />
+        <el-table-column prop="channelMode" label="通道" width="95" align="center" />
+        <el-table-column prop="fileName" label="文件名" width="210" show-overflow-tooltip />
         <el-table-column prop="bizDate" label="业务日" width="105" />
         <el-table-column label="总 / 成功 / 失败" width="120" align="center">
           <template #default="{ row }">{{ row.recordCount }} / {{ row.successCount }} / {{ row.failedCount }}</template>
@@ -971,6 +1241,7 @@ onMounted(async () => {
       </el-form>
       <template #footer>
         <el-button @click="yieldDialogVisible = false">取消</el-button>
+        <el-button type="warning" plain :loading="yieldWorking" @click="onAccrueUnpaidYield">计提未付收益</el-button>
         <el-button type="primary" :loading="yieldWorking" @click="onSettleYield">执行日结转</el-button>
       </template>
     </el-dialog>
@@ -1027,8 +1298,23 @@ onMounted(async () => {
     </el-dialog>
 
     <!-- 中登 OFD 报盘导入/导出弹窗 -->
-    <el-dialog v-model="ofdDialogVisible" title="中登 / 外接 TA 报盘文件（OFD 01/02）" width="680px">
+    <el-dialog v-model="ofdDialogVisible" title="中登 / 外接 TA 标准报盘工作台（支持定长 GBK 与管道符）" width="780px">
       <el-form label-width="88px">
+        <div style="display: flex; gap: 16px; flex-wrap: wrap">
+          <el-form-item label="报文格式" style="flex: 1; min-width: 240px">
+            <el-radio-group v-model="ofdForm.format">
+              <el-radio-button value="FIXED_GBK">中登定长 GBK</el-radio-button>
+              <el-radio-button value="PIPE">管道符(|)</el-radio-button>
+            </el-radio-group>
+          </el-form-item>
+          <el-form-item label="账户动作" style="flex: 1; min-width: 240px">
+            <el-select v-model="ofdForm.accountAction" style="width: 180px">
+              <el-option label="001 开户申请" value="OPEN" />
+              <el-option label="002 销户申请" value="CLOSE" />
+              <el-option label="003 资料修改" value="MODIFY" />
+            </el-select>
+          </el-form-item>
+        </div>
         <el-form-item label="文件名">
           <el-input v-model="ofdForm.fileName" />
         </el-form-item>
@@ -1037,17 +1323,25 @@ onMounted(async () => {
             v-model="ofdForm.content"
             type="textarea"
             :rows="10"
-            placeholder="OFDCFDAT ... orderNo|applyDate|confirmDate|productCode|nav|confirmShares|confirmAmountFen|feeFen|status"
+            placeholder="支持 OFDCFDAT 定长 GBK 标准报文、OFDCFIDX 索引报文及管道符简化格式"
           />
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button plain :loading="ofdWorking" @click="onExportApplyOfd">导出 01 申请报盘</el-button>
-        <el-button plain :loading="ofdWorking" @click="onExportConfirmOfd">导出 02 确认报盘</el-button>
-        <el-button plain :loading="ofdWorking" @click="onExportDividendOfd">导出 03 分红报盘</el-button>
-        <el-button type="warning" plain :loading="ofdWorking" @click="onDispatchOfdApply">发送 01 至外接 TA</el-button>
-        <el-button type="success" plain :loading="ofdWorking" @click="onReconcileHoldingOfd">导入 04 持仓对账</el-button>
-        <el-button type="primary" :loading="ofdWorking" @click="onImportConfirmOfd">导入 02 确认回盘</el-button>
+        <div style="display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end">
+          <el-button plain :loading="ofdWorking" @click="onExportAccountOfd">导出 A1 账户</el-button>
+          <el-button plain :loading="ofdWorking" @click="onExportApplyOfd">导出 01 申请</el-button>
+          <el-button plain :loading="ofdWorking" @click="onExportConfirmOfd">导出 02 确认</el-button>
+          <el-button plain :loading="ofdWorking" @click="onExportDividendOfd">导出 03 分红</el-button>
+          <el-button plain :loading="ofdWorking" @click="onExportNavParamOfd">导出 05 净值</el-button>
+          <el-button plain :loading="ofdWorking" @click="onExportDividendParamOfd">导出 06 分红参数</el-button>
+          <el-button type="warning" plain :loading="ofdWorking" @click="onDispatchOfdApply">HTTP 发送 01</el-button>
+          <el-button type="info" plain :loading="ofdWorking" @click="onImportAccountConfirmOfd">导入 A2 账户确认</el-button>
+          <el-button type="success" plain :loading="ofdWorking" @click="onReconcileHoldingOfd">导入 04 持仓对账</el-button>
+          <el-button type="primary" plain :loading="ofdWorking" @click="onImportNavParamOfd">导入 05 净值</el-button>
+          <el-button type="primary" plain :loading="ofdWorking" @click="onImportDividendParamOfd">导入 06 分红参数</el-button>
+          <el-button type="primary" :loading="ofdWorking" @click="onImportConfirmOfd">导入 02 确认回盘</el-button>
+        </div>
       </template>
     </el-dialog>
   </div>

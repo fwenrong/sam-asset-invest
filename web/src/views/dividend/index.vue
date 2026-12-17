@@ -13,6 +13,7 @@ import {
   getPlanPage,
   payPlan,
   submitMethodChange,
+  verifyExDividendNav,
   type DividendDetail,
   type DividendPlan,
   type MethodChangeRow,
@@ -110,6 +111,16 @@ async function onGenerate(row: DividendPlan) {
   await load()
 }
 
+async function onXdCheck(row: DividendPlan) {
+  const res = await verifyExDividendNav(row.id, false)
+  if (res.xdCheckStatus === 'PASSED') {
+    ElMessage.success(res.xdCheckRemark || '除息净值校核通过')
+  } else {
+    ElMessage.warning(res.xdCheckRemark || '除息净值存在偏离，请核查')
+  }
+  await load()
+}
+
 async function onPay(row: DividendPlan) {
   const tip =
     row.method === 0
@@ -134,6 +145,9 @@ const form = reactive({
   payDate: '',
   dividendPerUnit: undefined as number | undefined,
   method: 0 as number,
+  taxWithholdEnabled: 0 as number,
+  personalTaxRate: 0.2,
+  institutionTaxRate: 0,
   remark: '',
 })
 
@@ -156,6 +170,9 @@ async function openCreate() {
     payDate: '',
     dividendPerUnit: undefined,
     method: 0,
+    taxWithholdEnabled: 0,
+    personalTaxRate: 0.2,
+    institutionTaxRate: 0,
     remark: '',
   })
   dialogVisible.value = true
@@ -179,6 +196,9 @@ async function save() {
       payDate: form.payDate,
       dividendPerUnit: String(form.dividendPerUnit),
       method: form.method,
+      taxWithholdEnabled: form.taxWithholdEnabled,
+      personalTaxRate: String(form.personalTaxRate),
+      institutionTaxRate: String(form.institutionTaxRate),
       remark: form.remark || undefined,
     })
     ElMessage.success('方案已创建（预案状态）')
@@ -325,6 +345,16 @@ onMounted(async () => {
         </el-table-column>
         <el-table-column prop="recordDate" label="登记日" width="105" />
         <el-table-column prop="exNavDate" label="除息净值日" width="110" />
+        <el-table-column label="除息校核" width="95" align="center">
+          <template #default="{ row }">
+            <el-tag
+              size="small"
+              :type="(row as DividendPlan).xdCheckStatus === 'PASSED' ? 'success' : ((row as DividendPlan).xdCheckStatus === 'WARN' ? 'warning' : 'info')"
+            >
+              {{ (row as DividendPlan).xdCheckStatus === 'PASSED' ? '通过' : ((row as DividendPlan).xdCheckStatus === 'WARN' ? '预警' : '待核') }}
+            </el-tag>
+          </template>
+        </el-table-column>
         <el-table-column prop="payDate" label="发放日" width="105" />
         <el-table-column label="状态" width="105">
           <template #default="{ row }">
@@ -350,6 +380,14 @@ onMounted(async () => {
               @click.stop="onGenerate(row as DividendPlan)"
             >
               生成明细
+            </el-button>
+            <el-button
+              v-if="userStore.hasPerm('dividend:save') && ((row as DividendPlan).status === 'ANNOUNCED' || (row as DividendPlan).status === 'GENERATED')"
+              link
+              type="warning"
+              @click.stop="onXdCheck(row as DividendPlan)"
+            >
+              除息校核
             </el-button>
             <el-button
               v-if="userStore.hasPerm('dividend:pay') && (row as DividendPlan).status === 'GENERATED'"
@@ -444,16 +482,35 @@ onMounted(async () => {
             <el-descriptions-item label="除息净值日">{{ currentPlan.exNavDate }}</el-descriptions-item>
             <el-descriptions-item label="发放日">{{ currentPlan.payDate }}</el-descriptions-item>
             <el-descriptions-item label="每份额分红">{{ fmt(currentPlan.dividendPerUnit, 4) }}</el-descriptions-item>
+            <el-descriptions-item label="税前总额">{{ fmtMoney(currentPlan.totalGrossAmount ?? currentPlan.totalAmount) }}</el-descriptions-item>
+            <el-descriptions-item label="代扣红利税">{{ fmtMoney(currentPlan.totalTaxAmount ?? '0') }}</el-descriptions-item>
+            <el-descriptions-item label="除息前/当日净值">
+              {{ currentPlan.preExNav ?? '—' }} / {{ currentPlan.exNav ?? '—' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="除息校核">
+              {{ currentPlan.xdCheckStatus || 'PENDING' }}
+              <span v-if="currentPlan.xdCheckRemark" style="color: var(--text-3)"> · {{ currentPlan.xdCheckRemark }}</span>
+            </el-descriptions-item>
           </el-descriptions>
           <div class="section-title">明细（{{ details.length }}）</div>
           <el-table :data="details" size="small" border>
             <el-table-column prop="customerName" label="客户" min-width="120" show-overflow-tooltip />
-            <el-table-column label="登记份额" width="100" align="right">
+            <el-table-column label="登记份额" width="95" align="right">
               <template #default="{ row }">
                 <span class="num">{{ fmt(row.holdingShares) }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="分红金额" width="110" align="right">
+            <el-table-column label="税前金额" width="95" align="right">
+              <template #default="{ row }">
+                <span class="num">{{ fmtMoney(row.grossDividendAmount ?? row.dividendAmount) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="代扣税" width="80" align="right">
+              <template #default="{ row }">
+                <span class="num">{{ fmtMoney(row.taxAmount ?? '0') }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="税后实发" width="95" align="right">
               <template #default="{ row }">
                 <span class="num">{{ fmtMoney(row.dividendAmount) }}</span>
               </template>
@@ -507,6 +564,16 @@ onMounted(async () => {
             <el-radio :value="2">按持仓客户默认偏好</el-radio>
           </el-radio-group>
         </el-form-item>
+        <el-form-item label="代扣红利税">
+          <el-switch v-model="form.taxWithholdEnabled" :active-value="1" :inactive-value="0" active-text="按税率代扣" inactive-text="免税" />
+        </el-form-item>
+        <template v-if="form.taxWithholdEnabled === 1">
+          <el-form-item label="个人/机构税率">
+            <el-input-number v-model="form.personalTaxRate" :precision="4" :step="0.05" :min="0" :max="0.5" style="width: 140px" />
+            <span style="margin: 0 8px">/</span>
+            <el-input-number v-model="form.institutionTaxRate" :precision="4" :step="0.05" :min="0" :max="0.5" style="width: 140px" />
+          </el-form-item>
+        </template>
         <el-form-item label="备注">
           <el-input v-model="form.remark" type="textarea" :rows="2" />
           <div style="font-size: 11.5px; color: var(--text-3); margin-top: 4px">

@@ -155,4 +155,12 @@ public class BankGatewayController {
     public CommonResult<Map<String, Object>> inspectReadiness(@RequestParam("channelCode") String channelCode) {
         return CommonResult.success(gatewayService.inspectChannelReadiness(channelCode));
     }
+
+    @Operation(summary = "执行银行/三方通道协议、密钥与证书联调自检")
+    @SaCheckPermission("settle:confirm")
+    @OperLog(module = "资金清算", operation = "通道联调体检")
+    @PostMapping("/probe")
+    public CommonResult<Map<String, Object>> probeChannel(@RequestParam("channelCode") String channelCode) {
+        return CommonResult.success(gatewayService.probeChannelConnectivity(channelCode));
+    }
 }

@@ -44,6 +44,12 @@ public class BankGatewayManager {
     public BankGatewayChannelDO updateChannelAtomically(Long channelId, BankGatewayChannelSaveReqVO reqVO, String operator) {
         channelMapper.update(null, new LambdaUpdateWrapper<BankGatewayChannelDO>()
                 .eq(BankGatewayChannelDO::getId, channelId)
+                .set(StringUtils.hasText(reqVO.getProviderType()), BankGatewayChannelDO::getProviderType,
+                        reqVO.getProviderType() != null ? reqVO.getProviderType().trim().toUpperCase() : null)
+                .set(reqVO.getBankCode() != null, BankGatewayChannelDO::getBankCode,
+                        Objects.toString(reqVO.getBankCode(), "").trim().toUpperCase())
+                .set(StringUtils.hasText(reqVO.getSupportBiz()), BankGatewayChannelDO::getSupportBiz,
+                        reqVO.getSupportBiz() != null ? reqVO.getSupportBiz().trim().toUpperCase() : null)
                 .set(reqVO.getEnabled() != null, BankGatewayChannelDO::getEnabled, reqVO.getEnabled())
                 .set(reqVO.getAsyncMode() != null, BankGatewayChannelDO::getAsyncMode, reqVO.getAsyncMode())
                 .set(reqVO.getPriority() != null, BankGatewayChannelDO::getPriority, reqVO.getPriority())
@@ -155,22 +161,31 @@ public class BankGatewayManager {
         if (txn == null || (webhookChannel != null && !webhookChannel.equals(txn.getChannelCode()))) {
             throw new ServiceException(404, "未找到匹配的网关流水：" + (gatewayTxnNo != null ? gatewayTxnNo : providerTxnNo));
         }
-        if (!"PROCESSING".equals(txn.getStatus()) && !"PREPARED".equals(txn.getStatus())) {
-            return terminalReplay(txn, targetStatus);
-        }
-
         String finalStatus = normalizeTerminalStatus(targetStatus);
         if (!"SUCCESS".equals(finalStatus) && !"BOUNCED".equals(finalStatus) && !"FAILED".equals(finalStatus)) {
             throw new ServiceException(400, "非法回调状态：" + targetStatus);
+        }
+        boolean crossDayPostSuccessBounce = "SUCCESS".equals(txn.getStatus()) && "BOUNCED".equals(finalStatus)
+                && ("BILL_PAYOUT".equals(txn.getBizType())
+                || "BILL_WITHHOLD".equals(txn.getBizType())
+                || "CUSTOMER_WITHDRAW".equals(txn.getBizType()));
+        if (!"PROCESSING".equals(txn.getStatus()) && !"PREPARED".equals(txn.getStatus())
+                && !crossDayPostSuccessBounce) {
+            return terminalReplay(txn, targetStatus);
         }
 
         String finalReason = "SUCCESS".equals(finalStatus) ? null
                 : (StringUtils.hasText(failReason) ? failReason.trim() : "银行通道退票或交易失败");
         LocalDateTime now = LocalDateTime.now();
 
-        int updated = gatewayTxnMapper.update(null, new LambdaUpdateWrapper<BankGatewayTxnDO>()
-                .eq(BankGatewayTxnDO::getId, txn.getId())
-                .in(BankGatewayTxnDO::getStatus, "PROCESSING", "PREPARED")
+        LambdaUpdateWrapper<BankGatewayTxnDO> guard = new LambdaUpdateWrapper<BankGatewayTxnDO>()
+                .eq(BankGatewayTxnDO::getId, txn.getId());
+        if (crossDayPostSuccessBounce) {
+            guard.eq(BankGatewayTxnDO::getStatus, "SUCCESS");
+        } else {
+            guard.in(BankGatewayTxnDO::getStatus, "PROCESSING", "PREPARED");
+        }
+        int updated = gatewayTxnMapper.update(null, guard
                 .set(BankGatewayTxnDO::getStatus, finalStatus)
                 .set(StringUtils.hasText(providerTxnNo), BankGatewayTxnDO::getProviderTxnNo, providerTxnNo)
                 .set(BankGatewayTxnDO::getFailReason, finalReason)
@@ -181,7 +196,9 @@ public class BankGatewayManager {
         if (updated == 0) {
             BankGatewayTxnDO current = gatewayTxnMapper.selectOne(new LambdaQueryWrapper<BankGatewayTxnDO>()
                     .eq(BankGatewayTxnDO::getId, txn.getId()).last("FOR UPDATE"));
-            if (current != null && !"PROCESSING".equals(current.getStatus()) && !"PREPARED".equals(current.getStatus())) {
+            if (current != null && !"PROCESSING".equals(current.getStatus())
+                    && !"PREPARED".equals(current.getStatus())
+                    && !("SUCCESS".equals(current.getStatus()) && "BOUNCED".equals(finalStatus))) {
                 return terminalReplay(current, targetStatus);
             }
             throw new ServiceException(409, "网关流水状态并发变更，请刷新重试");
@@ -194,18 +211,24 @@ public class BankGatewayManager {
                 String pNo = StringUtils.hasText(providerTxnNo) ? providerTxnNo : txn.getGatewayTxnNo();
                 settleSvc.completeBillFromGateway(txn.getRefId(), pNo, source);
             } else {
-                settleSvc.bounceBillFromGateway(txn.getRefId(), finalReason);
+                settleSvc.bounceBillFromGateway(txn.getRefId(), finalReason, source);
             }
         } else if ("CUSTOMER_RECHARGE".equals(txn.getBizType()) || "CUSTOMER_WITHDRAW".equals(txn.getBizType())) {
-            fundAccountServiceProvider.getObject().settleAsyncCapitalOrder(
-                    txn.getBizType(),
-                    txn.getFundAccountId(),
-                    txn.getAmount(),
-                    txn.getGatewayTxnNo(),
-                    txn.getChannelCode(),
-                    success,
-                    finalReason
-            );
+            if (crossDayPostSuccessBounce && "CUSTOMER_WITHDRAW".equals(txn.getBizType())) {
+                fundAccountServiceProvider.getObject().refundWithdrawBounce(
+                        txn.getFundAccountId(), txn.getAmount(), txn.getGatewayTxnNo(),
+                        txn.getChannelCode(), finalReason);
+            } else {
+                fundAccountServiceProvider.getObject().settleAsyncCapitalOrder(
+                        txn.getBizType(),
+                        txn.getFundAccountId(),
+                        txn.getAmount(),
+                        txn.getGatewayTxnNo(),
+                        txn.getChannelCode(),
+                        success,
+                        finalReason
+                );
+            }
         }
 
         Map<String, Object> result = new HashMap<>();

@@ -17,4 +17,14 @@ public interface MoneyFundAccrualMapper extends BaseMapper<MoneyFundAccrualDO> {
                 .eq(MoneyFundAccrualDO::getAccrualDate, date)
                 .last("LIMIT 1"));
     }
+
+    default MoneyFundAccrualDO selectByProductCustomerDateAndMode(Long productId, Long customerId,
+                                                                 LocalDate date, String mode) {
+        return selectOne(new LambdaQueryWrapper<MoneyFundAccrualDO>()
+                .eq(MoneyFundAccrualDO::getProductId, productId)
+                .eq(MoneyFundAccrualDO::getCustomerId, customerId)
+                .eq(MoneyFundAccrualDO::getAccrualDate, date)
+                .eq(MoneyFundAccrualDO::getAccrualMode, mode)
+                .last("LIMIT 1"));
+    }
 }

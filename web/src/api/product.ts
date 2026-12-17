@@ -26,6 +26,7 @@ export interface ProductRow {
   name: string
   shortName?: string
   type: number // 0 股票 1 债券 2 混合 3 货币 4 指数 5 QDII
+  shareClass?: string
   riskLevel: string
   forbidMismatch?: number
   coolingPeriodHours?: number
@@ -41,6 +42,7 @@ export interface ProductRow {
   feeRedeem: string
   feeManagement: string
   feeCustodian?: string
+  feeSalesService?: string
   minPurchaseAmount?: string
   minAddPurchaseAmount?: string
   maxSinglePurchaseAmount?: string | null
@@ -110,6 +112,7 @@ export interface ProductSave {
   name: string
   shortName?: string
   type: number
+  shareClass?: string
   riskLevel?: string
   status?: number
   coolingPeriodHours?: number
@@ -132,6 +135,7 @@ export interface ProductSave {
   feeRedeem?: string
   feeManagement?: string
   feeCustodian?: string
+  feeSalesService?: string
   estDate?: string
   remark?: string
   /** 募集账户（缴款入金）：开户行 */

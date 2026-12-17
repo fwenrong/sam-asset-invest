@@ -24,6 +24,9 @@ public interface DividendService {
     /** 明细已生成 → 已发放（现金生成返款单；再投写 TA 确认并加持仓） */
     void pay(Long planId);
 
+    /** 除息日（XD）产品净值扣减校核（验证除息日净值是否已扣减分红额并落库校核结果） */
+    java.util.Map<String, Object> verifyExDividendNav(Long planId, boolean strict);
+
     PageResult<DividendPlanDO> getPlanPage(String status, String keyword, Long productId, int pageNo, int pageSize);
 
     /** 方案明细 */

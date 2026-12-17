@@ -28,6 +28,9 @@ public class ProductDO extends BaseDO {
     /** 类型：0-股票型 1-债券型 2-混合型 3-货币型 4-指数型 5-QDII */
     private Integer type;
 
+    /** 份额类别：A/B/C */
+    private String shareClass;
+
     /** 风险等级 R1-R5 */
     private String riskLevel;
 
@@ -64,6 +67,9 @@ public class ProductDO extends BaseDO {
 
     /** 托管费率（年化，默认 0.20%） */
     private BigDecimal feeCustodian;
+
+    /** 年化销售服务费率（C 类份额适用） */
+    private BigDecimal feeSalesService;
 
     /** 最低首次申购金额（分） */
     private Long minPurchaseAmount;

@@ -28,6 +28,12 @@ public interface ProductService {
     /** 查询全部非清算状态产品（日终计提与批处理使用） */
     List<ProductDO> listActiveProducts();
 
+    /** 按产品代码查询产品（供 OFD 参数导入/对账使用，无数据权限拦截） */
+    ProductDO findByProductCode(String productCode);
+
+    /** 查询指定净值日的全部净值记录（供 OFD 05 净值参数导出使用） */
+    List<ProductNavDO> listNavsByDate(java.time.LocalDate navDate);
+
     ProductDO getValidProduct(Long id);
 
     Long createProduct(ProductSaveReqVO reqVO);

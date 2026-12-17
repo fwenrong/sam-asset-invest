@@ -60,6 +60,13 @@ public class EodBatchJob {
                 eodBatchService.runStep(EodBatchService.STEP_AUTO_CONFIRM, today, null, "CRON", "eod-job"));
     }
 
+    @Scheduled(cron = "${sam.eod.money-fund-cron:0 5 18 * * ?}")
+    public void scheduledMoneyFundYield() {
+        LocalDate today = LocalDate.now();
+        lockService.tryRunWithLock("sam:lock:job:eod-money-fund", 120_000L, () ->
+                eodBatchService.runStep(EodBatchService.STEP_MONEY_FUND_YIELD, today, null, "CRON", "eod-job"));
+    }
+
     @Scheduled(cron = "${sam.eod.holding-snapshot-cron:0 10 18 * * ?}")
     public void scheduledHoldingSnapshot() {
         lockService.tryRunWithLock("sam:lock:job:eod-holding-snapshot", 120_000L, () ->

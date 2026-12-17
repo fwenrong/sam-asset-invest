@@ -40,8 +40,35 @@ public class DividendPlanDO extends BaseDO {
     /** 每份额分红金额（元，单位值与净值同类，保留 4 位小数粒度） */
     private BigDecimal dividendPerUnit;
 
-    /** 分红总额（生成明细后回填，分） */
+    /** 是否启用红利所得税代扣：0-否(默认) 1-是 */
+    private Integer taxWithholdEnabled;
+
+    /** 个人红利所得税率（默认 0.2000 = 20%） */
+    private BigDecimal personalTaxRate;
+
+    /** 机构红利所得税率（默认 0.0000 = 0%） */
+    private BigDecimal institutionTaxRate;
+
+    /** 税前分红总额（分） */
+    private Long totalGrossAmount;
+
+    /** 代扣红利所得税总额（分） */
+    private Long totalTaxAmount;
+
+    /** 分红总额（税后实发，生成明细后回填，分） */
     private Long totalAmount;
+
+    /** 除息前一日净值 */
+    private BigDecimal preExNav;
+
+    /** 除息日实际净值 */
+    private BigDecimal exNav;
+
+    /** 除息净值校核状态：PENDING/PASSED/WARN */
+    private String xdCheckStatus;
+
+    /** 除息净值校核说明 */
+    private String xdCheckRemark;
 
     /** 分红方式：0-现金分红 1-红利再投 */
     private Integer method;

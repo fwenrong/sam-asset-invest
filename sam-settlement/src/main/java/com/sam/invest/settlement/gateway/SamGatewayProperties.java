@@ -28,10 +28,21 @@ public class SamGatewayProperties {
     public static class ChannelSecretConfig {
         private String endpointUrl;
         private String merchantId;
+        private String appId;
+        private String corpNo;
+        private String loginName;
         private String signType;
         private String webhookSecret;
         private String privateKeyPem;
         private String publicKeyPem;
+        private String cipherKey;
+        private String encryptPublicKeyPem;
+        private String keyStorePath;
+        private String keyStorePassword;
+        private String keyStoreType = "PKCS12";
+        private String trustStorePath;
+        private String trustStorePassword;
+        private String trustStoreType = "PKCS12";
         private String statementPath;
         private boolean idempotentSubmit;
     }

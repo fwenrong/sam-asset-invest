@@ -49,6 +49,7 @@ public class ProductManager {
                 .set(ProductDO::getName, reqVO.getName())
                 .set(ProductDO::getShortName, reqVO.getShortName())
                 .set(ProductDO::getType, reqVO.getType())
+                .set(StringUtils.hasText(reqVO.getShareClass()), ProductDO::getShareClass, reqVO.getShareClass())
                 .set(ProductDO::getRiskLevel, reqVO.getRiskLevel())
                 .set(reqVO.getForbidMismatch() != null, ProductDO::getForbidMismatch, reqVO.getForbidMismatch())
                 .set(reqVO.getCoolingPeriodHours() != null, ProductDO::getCoolingPeriodHours, reqVO.getCoolingPeriodHours())
@@ -58,6 +59,7 @@ public class ProductManager {
                 .set(ProductDO::getFeeRedeem, reqVO.getFeeRedeem())
                 .set(ProductDO::getFeeManagement, reqVO.getFeeManagement())
                 .set(reqVO.getFeeCustodian() != null, ProductDO::getFeeCustodian, reqVO.getFeeCustodian())
+                .set(reqVO.getFeeSalesService() != null, ProductDO::getFeeSalesService, reqVO.getFeeSalesService())
                 .set(reqVO.getMinPurchaseAmount() != null, ProductDO::getMinPurchaseAmount, reqVO.getMinPurchaseAmount())
                 .set(reqVO.getMinAddPurchaseAmount() != null, ProductDO::getMinAddPurchaseAmount, reqVO.getMinAddPurchaseAmount())
                 .set(reqVO.getMaxSinglePurchaseAmount() != null, ProductDO::getMaxSinglePurchaseAmount, reqVO.getMaxSinglePurchaseAmount())
@@ -106,14 +108,15 @@ public class ProductManager {
             productNavMapper.insert(nav);
         } else {
             boolean existingOfficial = "manual".equals(existing.getSourceCode())
-                    || "valuation-file".equals(existing.getSourceCode());
+                    || "valuation-file".equals(existing.getSourceCode())
+                    || "ofd-05".equals(existing.getSourceCode());
             if (!isOfficial || existingOfficial) {
                 throw ErrorCodeConstants.PRODUCT_NAV_DATE_EXISTS.exception();
             }
             int updated = productNavMapper.update(null, new LambdaUpdateWrapper<ProductNavDO>()
                     .eq(ProductNavDO::getId, existing.getId())
                     .and(w -> w.isNull(ProductNavDO::getSourceCode)
-                            .or().notIn(ProductNavDO::getSourceCode, "manual", "valuation-file"))
+                            .or().notIn(ProductNavDO::getSourceCode, "manual", "valuation-file", "ofd-05"))
                     .set(ProductNavDO::getSourceCode, nav.getSourceCode())
                     .set(ProductNavDO::getNav, nav.getNav())
                     .set(ProductNavDO::getNavAcc, nav.getNavAcc())

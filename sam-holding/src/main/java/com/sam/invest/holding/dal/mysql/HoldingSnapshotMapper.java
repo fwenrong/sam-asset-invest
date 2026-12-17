@@ -32,4 +32,13 @@ public interface HoldingSnapshotMapper extends BaseMapper<HoldingSnapshotDO> {
             + "FROM holding_daily_snapshot WHERE deleted = 0 AND snapshot_date = #{snapshotDate} "
             + "AND (#{orgCode} IS NULL OR org_code = #{orgCode})")
     Map<String, Object> aggregateSummary(@Param("snapshotDate") LocalDate snapshotDate, @Param("orgCode") String orgCode);
+
+    @Select("SELECT COUNT(*) FROM holding_daily_snapshot WHERE deleted = 0 "
+            + "AND product_id = #{productId} AND snapshot_date = #{snapshotDate}")
+    long countByProductAndDate(@Param("productId") Long productId, @Param("snapshotDate") LocalDate snapshotDate);
+
+    @Select("SELECT COALESCE(SUM(shares), 0) FROM holding_daily_snapshot WHERE deleted = 0 "
+            + "AND product_id = #{productId} AND snapshot_date = #{snapshotDate}")
+    java.math.BigDecimal sumSharesByProductAndDate(@Param("productId") Long productId,
+                                                   @Param("snapshotDate") LocalDate snapshotDate);
 }

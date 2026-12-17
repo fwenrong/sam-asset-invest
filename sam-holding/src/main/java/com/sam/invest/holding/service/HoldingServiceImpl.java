@@ -250,6 +250,61 @@ public class HoldingServiceImpl implements HoldingService {
         return total == null ? BigDecimal.ZERO : total;
     }
 
+    @Override
+    public boolean hasProductSnapshot(Long productId, LocalDate snapshotDate) {
+        return productId != null && snapshotDate != null
+                && snapshotMapper.countByProductAndDate(productId, snapshotDate) > 0;
+    }
+
+    @Override
+    public BigDecimal sumProductSnapshotShares(Long productId, LocalDate snapshotDate) {
+        if (productId == null || snapshotDate == null) {
+            return BigDecimal.ZERO;
+        }
+        BigDecimal total = snapshotMapper.sumSharesByProductAndDate(productId, snapshotDate);
+        return total == null ? BigDecimal.ZERO : total;
+    }
+
+    @Override
+    public void addUnpaidYield(HoldingDO locked, BigDecimal deltaYield) {
+        if (locked == null || deltaYield == null || deltaYield.compareTo(BigDecimal.ZERO) == 0) {
+            return;
+        }
+        BigDecimal cur = locked.getUnpaidYield() == null ? BigDecimal.ZERO : locked.getUnpaidYield();
+        BigDecimal next = cur.add(deltaYield).max(BigDecimal.ZERO);
+        String operator = getUsernameOrSystem();
+        holdingMapper.update(null, new LambdaUpdateWrapper<HoldingDO>()
+                .eq(HoldingDO::getId, locked.getId())
+                .set(HoldingDO::getUnpaidYield, next)
+                .set(HoldingDO::getUpdater, operator));
+        locked.setUnpaidYield(next);
+        locked.setUpdater(operator);
+    }
+
+    @Override
+    public void clearUnpaidYield(HoldingDO locked) {
+        if (locked == null) {
+            return;
+        }
+        String operator = getUsernameOrSystem();
+        holdingMapper.update(null, new LambdaUpdateWrapper<HoldingDO>()
+                .eq(HoldingDO::getId, locked.getId())
+                .set(HoldingDO::getUnpaidYield, BigDecimal.ZERO)
+                .set(HoldingDO::getUpdater, operator));
+        locked.setUnpaidYield(BigDecimal.ZERO);
+        locked.setUpdater(operator);
+    }
+
+    @Override
+    public List<HoldingDO> listHoldingsWithUnpaidYieldByProductAfterId(Long productId, Long afterId, int limit) {
+        return holdingMapper.selectList(new LambdaQueryWrapper<HoldingDO>()
+                .eq(HoldingDO::getProductId, productId)
+                .gt(HoldingDO::getUnpaidYield, BigDecimal.ZERO)
+                .gt(HoldingDO::getId, afterId)
+                .orderByAsc(HoldingDO::getId)
+                .last("LIMIT " + limit));
+    }
+
     private List<HoldingRespVO> toVOs(List<HoldingDO> holdings) {
         if (holdings.isEmpty()) {
             return List.of();

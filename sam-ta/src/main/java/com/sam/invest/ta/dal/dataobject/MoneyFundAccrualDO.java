@@ -24,5 +24,7 @@ public class MoneyFundAccrualDO extends BaseDO {
     @TableField("profit_10k")
     private BigDecimal profit10k;
     private BigDecimal sharesGain;
+    private String accrualMode;
+    private Integer settledFlag;
     private String ledgerNo;
 }

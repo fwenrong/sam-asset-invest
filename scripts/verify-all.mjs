@@ -183,8 +183,13 @@ const pubB64 = publicKey.toString('base64');
 const privB64 = privateKey.toString('base64');
 const taSecret = randomBytes(24).toString('hex');
 const alertWebhookSecret = randomBytes(24).toString('hex');
+const unionpayCipherKey = randomBytes(16).toString('hex');
 
 const dbUrl = `jdbc:mysql://${dbHost}:${dbPort}/${dbName}?characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true&createDatabaseIfNotExist=true&rewriteBatchedStatements=true&cachePrepStmts=true&prepStmtCacheSize=250&prepStmtCacheSqlLimit=2048&useServerPrepStmts=true`;
+
+const ofdStageDir = path.join(rootDir, 'target', 'ofd-stage');
+rmSync(ofdStageDir, { recursive: true, force: true });
+mkdirSync(ofdStageDir, { recursive: true });
 
 const env = {
   ...process.env,
@@ -199,8 +204,18 @@ const env = {
   SAM_GATEWAY_ICBC_SIGN_TYPE: 'RSA_SHA256',
   SAM_GATEWAY_ICBC_PRIVATE_KEY: privB64,
   SAM_GATEWAY_ICBC_PUBLIC_KEY: pubB64,
+  SAM_GATEWAY_ALIPAY_APP_ID: '2026000012345678',
+  SAM_GATEWAY_ALIPAY_SIGN_TYPE: 'RSA2',
+  SAM_GATEWAY_ALIPAY_PRIVATE_KEY: privB64,
+  SAM_GATEWAY_ALIPAY_PUBLIC_KEY: pubB64,
+  SAM_GATEWAY_UNIONPAY_MERCHANT_ID: 'UP-MER-001',
+  SAM_GATEWAY_UNIONPAY_CIPHER_KEY: unionpayCipherKey,
+  SAM_GATEWAY_UNIONPAY_PRIVATE_KEY: privB64,
+  SAM_GATEWAY_UNIONPAY_PUBLIC_KEY: pubB64,
   SAM_TA_EXTERNAL_ENABLED: 'true',
   SAM_TA_EXTERNAL_SECRET: taSecret,
+  SAM_TA_SFTP_MODE: 'LOCAL_DIR',
+  SAM_TA_SFTP_LOCAL_DIR: ofdStageDir,
   SAM_ALERT_WEBHOOK_SECRET: alertWebhookSecret,
   SAM_TEST_RSA_PRIVATE_KEY: privB64,
   SAM_TEST_RSA_PUBLIC_KEY: pubB64,
@@ -251,6 +266,9 @@ try {
     'scripts/p0-settlement-test.mjs',
     'scripts/p03-p04-test.mjs',
     'scripts/p1-monitor-risk-export-test.mjs',
+    'scripts/p1-ofd-protocol-sftp-test.mjs',
+    'scripts/p1-fee-mf-dividend-test.mjs',
+    'scripts/p1-gateway-bounce-reversal-test.mjs',
     'scripts/p2-lifecycle-test.mjs',
   ]) {
     console.log(`\n--> node ${script}`);
@@ -337,6 +355,9 @@ if (dropDbAfter && dbName !== 'sam_invest') {
   mysqlQuery(`DROP DATABASE IF EXISTS \`${dbName}\`;`);
 }
 
+if (existsSync(ofdStageDir)) {
+  rmSync(ofdStageDir, { recursive: true, force: true });
+}
 if (existsSync(serverLogPath)) {
   rmSync(serverLogPath, { force: true });
 }

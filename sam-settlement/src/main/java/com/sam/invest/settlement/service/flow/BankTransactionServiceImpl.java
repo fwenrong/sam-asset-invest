@@ -134,6 +134,9 @@ public class BankTransactionServiceImpl implements BankTransactionService {
     }
 
     private Long resolveProductId(SettlementBillDO bill) {
+        if (bill.getProductId() != null) {
+            return bill.getProductId();
+        }
         if (bill.getOrderId() == null) {
             return null;
         }

@@ -123,26 +123,57 @@ sam:
       cmb-direct:
         endpoint-url: ${SAM_GATEWAY_CMB_ENDPOINT:}
         merchant-id: ${SAM_GATEWAY_CMB_MERCHANT_ID:}
+        corp-no: ${SAM_GATEWAY_CMB_CORP_NO:}
+        login-name: ${SAM_GATEWAY_CMB_LOGIN_NAME:}
         sign-type: ${SAM_GATEWAY_CMB_SIGN_TYPE:HMAC_SHA256}
         webhook-secret: ${SAM_GATEWAY_CMB_WEBHOOK_SECRET:}
         private-key-pem: ${SAM_GATEWAY_CMB_PRIVATE_KEY:}
         public-key-pem: ${SAM_GATEWAY_CMB_PUBLIC_KEY:}
+        key-store-path: ${SAM_GATEWAY_CMB_KEYSTORE_PATH:}
+        key-store-password: ${SAM_GATEWAY_CMB_KEYSTORE_PASS:}
+        key-store-type: ${SAM_GATEWAY_CMB_KEYSTORE_TYPE:PKCS12}
+        trust-store-path: ${SAM_GATEWAY_CMB_TRUSTSTORE_PATH:}
+        trust-store-password: ${SAM_GATEWAY_CMB_TRUSTSTORE_PASS:}
         idempotent-submit: true
       icbc-direct:
         endpoint-url: ${SAM_GATEWAY_ICBC_ENDPOINT:}
         merchant-id: ${SAM_GATEWAY_ICBC_MERCHANT_ID:}
+        corp-no: ${SAM_GATEWAY_ICBC_CIS:}
+        login-name: ${SAM_GATEWAY_ICBC_CERT_ID:}
         sign-type: ${SAM_GATEWAY_ICBC_SIGN_TYPE:HMAC_SHA256}
         webhook-secret: ${SAM_GATEWAY_ICBC_WEBHOOK_SECRET:}
         private-key-pem: ${SAM_GATEWAY_ICBC_PRIVATE_KEY:}
         public-key-pem: ${SAM_GATEWAY_ICBC_PUBLIC_KEY:}
+        key-store-path: ${SAM_GATEWAY_ICBC_KEYSTORE_PATH:}
+        key-store-password: ${SAM_GATEWAY_ICBC_KEYSTORE_PASS:}
+        key-store-type: ${SAM_GATEWAY_ICBC_KEYSTORE_TYPE:PKCS12}
+        trust-store-path: ${SAM_GATEWAY_ICBC_TRUSTSTORE_PATH:}
+        trust-store-password: ${SAM_GATEWAY_ICBC_TRUSTSTORE_PASS:}
         idempotent-submit: true
       alipay-gateway:
         endpoint-url: ${SAM_GATEWAY_ALIPAY_ENDPOINT:}
         merchant-id: ${SAM_GATEWAY_ALIPAY_MERCHANT_ID:}
-        sign-type: ${SAM_GATEWAY_ALIPAY_SIGN_TYPE:HMAC_SHA256}
+        app-id: ${SAM_GATEWAY_ALIPAY_APP_ID:}
+        sign-type: ${SAM_GATEWAY_ALIPAY_SIGN_TYPE:RSA2}
         webhook-secret: ${SAM_GATEWAY_ALIPAY_WEBHOOK_SECRET:}
         private-key-pem: ${SAM_GATEWAY_ALIPAY_PRIVATE_KEY:}
         public-key-pem: ${SAM_GATEWAY_ALIPAY_PUBLIC_KEY:}
+        key-store-path: ${SAM_GATEWAY_ALIPAY_KEYSTORE_PATH:}
+        key-store-password: ${SAM_GATEWAY_ALIPAY_KEYSTORE_PASS:}
+        idempotent-submit: true
+      unionpay-verify4:
+        endpoint-url: ${SAM_GATEWAY_UNIONPAY_ENDPOINT:}
+        merchant-id: ${SAM_GATEWAY_UNIONPAY_MERCHANT_ID:}
+        app-id: ${SAM_GATEWAY_UNIONPAY_APP_ID:}
+        sign-type: ${SAM_GATEWAY_UNIONPAY_SIGN_TYPE:RSA_SHA256}
+        webhook-secret: ${SAM_GATEWAY_UNIONPAY_WEBHOOK_SECRET:}
+        private-key-pem: ${SAM_GATEWAY_UNIONPAY_PRIVATE_KEY:}
+        public-key-pem: ${SAM_GATEWAY_UNIONPAY_PUBLIC_KEY:}
+        cipher-key: ${SAM_GATEWAY_UNIONPAY_CIPHER_KEY:}
+        key-store-path: ${SAM_GATEWAY_UNIONPAY_KEYSTORE_PATH:}
+        key-store-password: ${SAM_GATEWAY_UNIONPAY_KEYSTORE_PASS:}
+        trust-store-path: ${SAM_GATEWAY_UNIONPAY_TRUSTSTORE_PATH:}
+        trust-store-password: ${SAM_GATEWAY_UNIONPAY_TRUSTSTORE_PASS:}
         idempotent-submit: true
   # 外接中登 / TA 报盘联调通道（配置 endpoint-url 后自动启用 HTTP 报文联调发送）
   ta:
@@ -152,6 +183,25 @@ sam:
       merchant-id: ${SAM_TA_EXTERNAL_MERCHANT:SAM001}
       hmac-secret: ${SAM_TA_EXTERNAL_SECRET:}
       timeout-seconds: 15
+    # 中登 / TA SFTP 或前置机共享目录自动收发通道（默认关闭，开启后按 cron 自动推送/拉取定长 GBK 报盘与 OFDINDEX）
+    sftp:
+      enabled: ${SAM_TA_SFTP_ENABLED:false}
+      mode: ${SAM_TA_SFTP_MODE:SFTP}
+      host: ${SAM_TA_SFTP_HOST:127.0.0.1}
+      port: ${SAM_TA_SFTP_PORT:22}
+      username: ${SAM_TA_SFTP_USERNAME:}
+      password: ${SAM_TA_SFTP_PASSWORD:}
+      private-key-path: ${SAM_TA_SFTP_PRIVATE_KEY:}
+      remote-upload-dir: ${SAM_TA_SFTP_UPLOAD_DIR:/upload}
+      remote-download-dir: ${SAM_TA_SFTP_DOWNLOAD_DIR:/download}
+      remote-archive-dir: ${SAM_TA_SFTP_ARCHIVE_DIR:/archive}
+      local-stage-dir: ${SAM_TA_SFTP_LOCAL_DIR:}
+      sender-code: ${SAM_TA_SFTP_SENDER:SAM001}
+      receiver-code: ${SAM_TA_SFTP_RECEIVER:CSDSC}
+      auto-format: ${SAM_TA_SFTP_FORMAT:FIXED_GBK}
+      connect-timeout-seconds: 10
+      send-cron: ${SAM_TA_SFTP_SEND_CRON:0 30 16 * * ?}
+      receive-cron: ${SAM_TA_SFTP_RECEIVE_CRON:0 45 17 * * ?}
   # 安全策略（密码复杂度/有效期、失败锁定、图片验证码）
   security:
     password:

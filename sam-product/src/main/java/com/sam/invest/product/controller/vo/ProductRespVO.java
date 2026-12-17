@@ -15,6 +15,7 @@ public class ProductRespVO {
     private String name;
     private String shortName;
     private Integer type;
+    private String shareClass;
     private String riskLevel;
     private Integer forbidMismatch;
     private Integer coolingPeriodHours;
@@ -31,6 +32,7 @@ public class ProductRespVO {
     private BigDecimal feeRedeem;
     private BigDecimal feeManagement;
     private BigDecimal feeCustodian;
+    private BigDecimal feeSalesService;
     private Long minPurchaseAmount;
     private Long minAddPurchaseAmount;
     private Long maxSinglePurchaseAmount;

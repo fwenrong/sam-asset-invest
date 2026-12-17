@@ -9,8 +9,13 @@ import com.sam.invest.settlement.dal.dataobject.BankGatewayTxnDO;
  */
 public interface BankGatewayAdapter {
 
-    /** 该适配器支持的 providerType（如 MOCK / OFFLINE_FLOW / HTTP_REST） */
+    /** 该适配器支持的 providerType（如 MOCK / OFFLINE_FLOW / HTTP_REST / CMB_H2H / ICBC_H2H / ALIPAY_ENT / UNIONPAY_VERIFY4） */
     String providerType();
+
+    /** 是否为真实外部 HTTP 直联协议（开启 PREPARED 发件箱防丢单、证书校验与禁止手工仿真回调） */
+    default boolean isExternalHttpProtocol() {
+        return false;
+    }
 
     default void validateSubmission(BankGatewayChannelDO channel) {}
 

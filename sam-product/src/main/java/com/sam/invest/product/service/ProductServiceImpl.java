@@ -220,7 +220,7 @@ public class ProductServiceImpl implements ProductService {
     }
 
     private static boolean isOfficialSource(String sourceCode) {
-        return "manual".equals(sourceCode) || "valuation-file".equals(sourceCode);
+        return "manual".equals(sourceCode) || "valuation-file".equals(sourceCode) || "ofd-05".equals(sourceCode);
     }
 
     @Override
@@ -282,6 +282,7 @@ public class ProductServiceImpl implements ProductService {
         product.setName(reqVO.getName());
         product.setShortName(reqVO.getShortName());
         product.setType(reqVO.getType());
+        product.setShareClass(StringUtils.hasText(reqVO.getShareClass()) ? reqVO.getShareClass().trim().toUpperCase() : "A");
         product.setRiskLevel(reqVO.getRiskLevel());
         product.setForbidMismatch(reqVO.getForbidMismatch());
         product.setCoolingPeriodHours(reqVO.getCoolingPeriodHours());
@@ -291,6 +292,7 @@ public class ProductServiceImpl implements ProductService {
         product.setFeeRedeem(reqVO.getFeeRedeem());
         product.setFeeManagement(reqVO.getFeeManagement());
         product.setFeeCustodian(reqVO.getFeeCustodian());
+        product.setFeeSalesService(reqVO.getFeeSalesService() != null ? reqVO.getFeeSalesService() : BigDecimal.ZERO);
         product.setMinPurchaseAmount(reqVO.getMinPurchaseAmount());
         product.setMinAddPurchaseAmount(reqVO.getMinAddPurchaseAmount());
         product.setMaxSinglePurchaseAmount(reqVO.getMaxSinglePurchaseAmount());
@@ -332,6 +334,7 @@ public class ProductServiceImpl implements ProductService {
         vo.setName(product.getName());
         vo.setShortName(product.getShortName());
         vo.setType(product.getType());
+        vo.setShareClass(StringUtils.hasText(product.getShareClass()) ? product.getShareClass() : "A");
         vo.setRiskLevel(product.getRiskLevel());
         vo.setForbidMismatch(product.getForbidMismatch() == null ? 1 : product.getForbidMismatch());
         vo.setCoolingPeriodHours(product.getCoolingPeriodHours() == null ? 0 : product.getCoolingPeriodHours());
@@ -345,6 +348,7 @@ public class ProductServiceImpl implements ProductService {
         vo.setFeeRedeem(product.getFeeRedeem());
         vo.setFeeManagement(product.getFeeManagement());
         vo.setFeeCustodian(product.getFeeCustodian() != null ? product.getFeeCustodian() : new BigDecimal("0.0020"));
+        vo.setFeeSalesService(product.getFeeSalesService() != null ? product.getFeeSalesService() : BigDecimal.ZERO);
         vo.setMinPurchaseAmount(product.getMinPurchaseAmount() == null ? 10000L : product.getMinPurchaseAmount());
         vo.setMinAddPurchaseAmount(product.getMinAddPurchaseAmount() == null ? 10000L : product.getMinAddPurchaseAmount());
         vo.setMaxSinglePurchaseAmount(product.getMaxSinglePurchaseAmount());
@@ -624,6 +628,22 @@ public class ProductServiceImpl implements ProductService {
                 raiseBankName, raiseBankAccountNo, raiseBankAccountName, raiseBankNo,
                 productBankName, productBankAccountNo, productBankAccountName, productBankNo,
                 getUsernameOrSystem());
+    }
+
+    @Override
+    public ProductDO findByProductCode(String productCode) {
+        if (!StringUtils.hasText(productCode)) {
+            return null;
+        }
+        return productMapper.selectByProductCode(productCode.trim());
+    }
+
+    @Override
+    public List<ProductNavDO> listNavsByDate(LocalDate navDate) {
+        LocalDate target = navDate != null ? navDate : LocalDate.now();
+        return productNavMapper.selectList(new LambdaQueryWrapper<ProductNavDO>()
+                .eq(ProductNavDO::getNavDate, target.toString())
+                .orderByAsc(ProductNavDO::getProductId));
     }
 
     @Override
