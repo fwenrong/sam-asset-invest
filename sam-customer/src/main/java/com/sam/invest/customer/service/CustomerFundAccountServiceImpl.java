@@ -224,8 +224,9 @@ public class CustomerFundAccountServiceImpl implements CustomerFundAccountServic
         }
 
         String requestedChannel = StringUtils.hasText(reqVO.getChannelCode()) ? reqVO.getChannelCode().trim() : null;
-        if (requestedChannel != null && !"mock".equalsIgnoreCase(requestedChannel)
-                && !Integer.valueOf(1).equals(acc.getVerifyStatus())) {
+        boolean needVerified = (requestedChannel != null && !"mock".equalsIgnoreCase(requestedChannel))
+                || (gateway != null && gateway.requiresVerifiedCardForWithdraw(requestedChannel, acc.getBankName()));
+        if (needVerified && !Integer.valueOf(1).equals(acc.getVerifyStatus())) {
             throw new ServiceException(400, "使用外部/异步银行网关提现前，请先完成银行卡四要素实名认证");
         }
 
@@ -238,24 +239,33 @@ public class CustomerFundAccountServiceImpl implements CustomerFundAccountServic
         String msg = "提现已即时出金";
         boolean idempotentReplay = false;
 
+        String operator = getUsernameOrSystem();
         if (gateway != null) {
+            // 先在行锁内预冻结在途资金再调用外部网关，杜绝并发提现超额透支
+            Long freezeTxnId = customerManager.reserveForWithdrawAtomically(
+                    acc.getId(), amountFen, remarkText, nextTxnNo(), operator);
             CustomerDO customer = customerMapper.selectById(acc.getCustomerId());
-            CustomerFundGatewayPort.CapitalTransferResult gwRes = gateway.submitCustomerCapital(
-                    new CustomerFundGatewayPort.CapitalTransferRequest(
-                            "CUSTOMER_WITHDRAW",
-                            acc.getId(),
-                            acc.getAccountNo(),
-                            acc.getCustomerId(),
-                            customer != null ? customer.getName() : acc.getBankAccountName(),
-                            amountFen,
-                            acc.getBankName(),
-                            acc.getBankAccountNo(),
-                            requestedChannel,
-                            reqVO.getClientReqId(),
-                            remarkText
-                    ));
-            if (gwRes.asyncProcessing() && !Integer.valueOf(1).equals(acc.getVerifyStatus())) {
-                throw new ServiceException(400, "使用异步银行网关提现前，请先完成银行卡四要素实名认证");
+            CustomerFundGatewayPort.CapitalTransferResult gwRes;
+            try {
+                gwRes = gateway.submitCustomerCapital(
+                        new CustomerFundGatewayPort.CapitalTransferRequest(
+                                "CUSTOMER_WITHDRAW",
+                                acc.getId(),
+                                acc.getAccountNo(),
+                                acc.getCustomerId(),
+                                customer != null ? customer.getName() : acc.getBankAccountName(),
+                                amountFen,
+                                acc.getBankName(),
+                                acc.getBankAccountNo(),
+                                requestedChannel,
+                                reqVO.getClientReqId(),
+                                remarkText
+                        ));
+            } catch (RuntimeException ex) {
+                customerManager.finalizeWithdrawOutcomeAtomically(
+                        acc.getId(), freezeTxnId, amountFen, false, false,
+                        null, channelCode, remarkText, nextTxnNo(), operator);
+                throw ex;
             }
             channelCode = gwRes.channelCode();
             gatewayTxnNo = gwRes.gatewayTxnNo();
@@ -264,13 +274,17 @@ public class CustomerFundAccountServiceImpl implements CustomerFundAccountServic
             idempotentReplay = gwRes.idempotentReplay();
             if (gwRes.asyncProcessing()) {
                 status = "PROCESSING";
+            } else if (!gwRes.accepted()) {
+                status = "FAILED";
             }
-        }
-
-        if (!idempotentReplay) {
+            boolean finalizeAccepted = !idempotentReplay && gwRes.accepted();
+            customerManager.finalizeWithdrawOutcomeAtomically(
+                    acc.getId(), freezeTxnId, amountFen, finalizeAccepted, gwRes.asyncProcessing(),
+                    gatewayTxnNo, channelCode, remarkText, nextTxnNo(), operator);
+        } else {
             customerManager.applyWithdrawOutcomeAtomically(
-                    acc.getId(), amountFen, "PROCESSING".equals(status),
-                    gatewayTxnNo, channelCode, remarkText, nextTxnNo(), getUsernameOrSystem());
+                    acc.getId(), amountFen, false,
+                    gatewayTxnNo, channelCode, remarkText, nextTxnNo(), operator);
         }
 
         Map<String, Object> result = new HashMap<>();

@@ -35,5 +35,9 @@ public interface CustomerFundGatewayPort {
         return null;
     }
 
+    default boolean requiresVerifiedCardForWithdraw(String requestedChannelCode, String bankName) {
+        return requestedChannelCode != null && !"mock".equalsIgnoreCase(requestedChannelCode.trim());
+    }
+
     CapitalTransferResult submitCustomerCapital(CapitalTransferRequest req);
 }

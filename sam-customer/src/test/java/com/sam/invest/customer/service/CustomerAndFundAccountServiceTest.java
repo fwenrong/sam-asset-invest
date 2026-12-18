@@ -40,6 +40,8 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import org.mockito.InOrder;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -293,5 +295,65 @@ class CustomerAndFundAccountServiceTest {
         realManager.updateCustomerAtomically(profile, null);
         verify(customerMapper, never()).updateById(any(CustomerDO.class));
         verify(customerMapper, times(3)).update(eq(null), any());
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    void withdrawReservesBalanceBeforeGatewayCallAndBlocksUnverifiedAutoRoutedChannel() {
+        CustomerFundAccountMapper accountMapper = mock(CustomerFundAccountMapper.class);
+        CustomerFundTxnMapper txnMapper = mock(CustomerFundTxnMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        SerialService serialService = mock(SerialService.class);
+        ObjectProvider<BankCardVerifyPort> verifyProvider = mock(ObjectProvider.class);
+        ObjectProvider<CustomerFundGatewayPort> gatewayProvider = mock(ObjectProvider.class);
+        CustomerManager customerManager = mock(CustomerManager.class);
+
+        when(serialService.dateKey(anyString())).thenReturn("FT261219");
+        when(serialService.nextFormatted(anyString(), anyInt())).thenReturn("00000001", "00000002");
+
+        CustomerFundAccountDO acc = new CustomerFundAccountDO();
+        acc.setId(8L);
+        acc.setCustomerId(10L);
+        acc.setAccountNo("FA008");
+        acc.setStatus(0);
+        acc.setVerifyStatus(0);
+        acc.setBalance(100_000L);
+        acc.setFrozenBalance(0L);
+        when(accountMapper.selectById(8L)).thenReturn(acc);
+
+        CustomerFundGatewayPort gwPort = mock(CustomerFundGatewayPort.class);
+        when(gatewayProvider.getIfAvailable()).thenReturn(gwPort);
+        when(gwPort.requiresVerifiedCardForWithdraw(null, null)).thenReturn(true);
+
+        CustomerFundAccountServiceImpl svc = new CustomerFundAccountServiceImpl(
+                accountMapper, txnMapper, customerMapper, serialService, verifyProvider, gatewayProvider, customerManager);
+
+        // 1. Unverified account routed to external/async channel without explicit channelCode must fail BEFORE gateway call
+        FundAccountAdjustReqVO autoReq = new FundAccountAdjustReqVO();
+        autoReq.setAccountId(8L);
+        autoReq.setAmount(10_000L);
+        assertThrows(ServiceException.class, () -> svc.withdrawWithGateway(autoReq));
+        verify(gwPort, never()).submitCustomerCapital(any());
+
+        // 2. Verified account reserves funds atomically BEFORE calling gateway, and finalizes after
+        acc.setVerifyStatus(1);
+        when(gwPort.requiresVerifiedCardForWithdraw("cmb-direct", null)).thenReturn(true);
+        when(customerManager.reserveForWithdrawAtomically(eq(8L), eq(10_000L), anyString(), anyString(), anyString()))
+                .thenReturn(777L);
+        when(gwPort.submitCustomerCapital(any())).thenReturn(
+                new CustomerFundGatewayPort.CapitalTransferResult(
+                        true, true, false, "cmb-direct", "GW001", "CMB001", "accepted"));
+
+        FundAccountAdjustReqVO okReq = new FundAccountAdjustReqVO();
+        okReq.setAccountId(8L);
+        okReq.setAmount(10_000L);
+        okReq.setChannelCode("cmb-direct");
+        svc.withdrawWithGateway(okReq);
+
+        InOrder order = inOrder(customerManager, gwPort);
+        order.verify(customerManager).reserveForWithdrawAtomically(eq(8L), eq(10_000L), anyString(), anyString(), anyString());
+        order.verify(gwPort).submitCustomerCapital(any());
+        order.verify(customerManager).finalizeWithdrawOutcomeAtomically(
+                eq(8L), eq(777L), eq(10_000L), eq(true), eq(true), eq("GW001"), eq("cmb-direct"), anyString(), anyString(), anyString());
     }
 }

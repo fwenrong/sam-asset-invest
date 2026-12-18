@@ -190,6 +190,12 @@ public class BankGatewayServiceImpl implements BankGatewayService, BankCardVerif
     }
 
     @Override
+    public boolean requiresVerifiedCardForWithdraw(String requestedChannelCode, String bankName) {
+        BankGatewayChannelDO channel = resolveChannel(requestedChannelCode, "WITHDRAW", bankName);
+        return !"mock".equalsIgnoreCase(channel.getChannelCode()) || Integer.valueOf(1).equals(channel.getAsyncMode());
+    }
+
+    @Override
     public CapitalTransferResult submitCustomerCapital(CapitalTransferRequest req) {
         CapitalTransferResult existing = findByClientReqId(req.clientReqId(), req.bizType(), req.fundAccountId(), req.amountFen());
         if (existing != null) {

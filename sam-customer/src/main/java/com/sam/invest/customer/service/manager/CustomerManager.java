@@ -332,6 +332,71 @@ public class CustomerManager {
         }
     }
 
+    /** 提现外呼网关前在行锁内预先核验可用余额并冻结在途资金，返回冻结流水主键 */
+    @Transactional(rollbackFor = Exception.class)
+    public Long reserveForWithdrawAtomically(Long accountId, Long amountFen, String remarkText,
+                                             String txnNo, String operator) {
+        CustomerFundAccountDO acc = lockAccountForManualOp(accountId);
+        long balance = nonNull(acc.getBalance());
+        long frozen = nonNull(acc.getFrozenBalance());
+        long available = balance - frozen;
+        if (available < amountFen) {
+            throw ErrorCodeConstants.FUND_ACCOUNT_BALANCE_INSUFFICIENT.exception(
+                    "可用余额 ¥" + MoneyUtil.toYuanPlain(available) + " 不足以提现 ¥" + MoneyUtil.toYuanPlain(amountFen));
+        }
+        long newFrozen = frozen + amountFen;
+        updateAccountAmounts(acc.getId(), balance, newFrozen, operator);
+        CustomerFundTxnDO entry = new CustomerFundTxnDO();
+        entry.setTxnNo(txnNo);
+        entry.setAccountId(acc.getId());
+        entry.setCustomerId(acc.getCustomerId());
+        entry.setBizType("WITHDRAW_FREEZE");
+        entry.setAmount(amountFen);
+        entry.setBeforeBalance(balance);
+        entry.setAfterBalance(balance);
+        entry.setBeforeFrozen(frozen);
+        entry.setAfterFrozen(newFrozen);
+        entry.setRemark(remarkText + "（提现预冻结）");
+        txnMapper.insert(entry);
+        return entry.getId();
+    }
+
+    /** 提现网关返回后落地结果：异步仅回填通道流水号，同步实扣余额并解冻，失败或重放释放预冻结 */
+    @Transactional(rollbackFor = Exception.class)
+    public void finalizeWithdrawOutcomeAtomically(Long accountId, Long freezeTxnId, Long amountFen,
+                                                  boolean accepted, boolean asyncProcessing,
+                                                  String gatewayTxnNo, String channelCode,
+                                                  String remarkText, String txnNo, String operator) {
+        if (accepted && asyncProcessing) {
+            if (freezeTxnId != null) {
+                txnMapper.update(null, new LambdaUpdateWrapper<CustomerFundTxnDO>()
+                        .eq(CustomerFundTxnDO::getId, freezeTxnId)
+                        .set(StringUtils.hasText(gatewayTxnNo), CustomerFundTxnDO::getBillNo, gatewayTxnNo)
+                        .set(CustomerFundTxnDO::getRemark, remarkText + "（异步受理在途冻结：" + channelCode + "）"));
+            }
+            return;
+        }
+        CustomerFundAccountDO acc = accountMapper.lockById(accountId);
+        if (acc == null) {
+            throw ErrorCodeConstants.FUND_ACCOUNT_NOT_EXISTS.exception();
+        }
+        long balance = nonNull(acc.getBalance());
+        long frozen = nonNull(acc.getFrozenBalance());
+        long release = Math.min(frozen, amountFen);
+        if (accepted) {
+            long newBalance = balance - amountFen;
+            long newFrozen = frozen - release;
+            updateAccountAmounts(acc.getId(), newBalance, newFrozen, operator);
+            insertTxn(acc, txnNo, "WITHDRAW", amountFen, balance, newBalance, frozen, newFrozen,
+                    null, gatewayTxnNo, remarkText + (StringUtils.hasText(channelCode) ? "（" + channelCode + "）" : ""));
+        } else {
+            long newFrozen = frozen - release;
+            updateAccountAmounts(acc.getId(), balance, newFrozen, operator);
+            insertTxn(acc, txnNo, "WITHDRAW_UNFREEZE", amountFen, balance, balance, frozen, newFrozen,
+                    null, gatewayTxnNo, remarkText + "（提现未受理/异常释放预冻结）");
+        }
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public void updateVerifyResultAtomically(Long accountId, int newStatus, String mobile,
                                              String channelCode, LocalDateTime verifyTime, String operator) {
