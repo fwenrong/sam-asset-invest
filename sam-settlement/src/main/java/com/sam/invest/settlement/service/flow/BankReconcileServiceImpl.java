@@ -7,10 +7,13 @@ import com.sam.invest.common.pojo.PageResult;
 import com.sam.invest.common.sequence.SerialService;
 import com.sam.invest.settlement.controller.flow.vo.BankReconcileImportReqVO;
 import com.sam.invest.settlement.dal.dataobject.BankStatementReconcileDO;
+import com.sam.invest.settlement.dal.dataobject.SettlementBillDO;
 import com.sam.invest.settlement.dal.mysql.BankStatementReconcileMapper;
+import com.sam.invest.settlement.dal.mysql.SettlementBillMapper;
 import com.sam.invest.settlement.service.BankReconcileService;
 import com.sam.invest.settlement.service.manager.BankFlowManager;
 import com.sam.invest.system.enums.ApprovalActionType;
+import com.sam.invest.system.service.DataScopeService;
 import com.sam.invest.system.service.approval.ApprovalPolicyChecker;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -34,8 +37,10 @@ public class BankReconcileServiceImpl implements BankReconcileService {
     private static final String BANK_ONLY = "BANK_ONLY";
 
     private final BankStatementReconcileMapper reconcileMapper;
+    private final SettlementBillMapper billMapper;
     private final SerialService serialService;
     private final ApprovalPolicyChecker approvalPolicyChecker;
+    private final DataScopeService dataScopeService;
     private final BankFlowManager bankFlowManager;
 
     @Override
@@ -108,6 +113,25 @@ public class BankReconcileServiceImpl implements BankReconcileService {
         }
         if (Integer.valueOf(1).equals(rec.getResolved())) {
             throw new ServiceException(400, "该对账差异已核销平账");
+        }
+        if (rec.getBillId() != null) {
+            SettlementBillDO recBill = billMapper.selectById(rec.getBillId());
+            if (recBill != null) {
+                dataScopeService.checkOrg(recBill.getOrgCode());
+                if (StringUtils.hasText(recBill.getBookCode())) {
+                    dataScopeService.checkBook(recBill.getBookCode());
+                }
+            }
+        }
+        if (billId != null) {
+            SettlementBillDO targetBill = billMapper.selectById(billId);
+            if (targetBill == null) {
+                throw new ServiceException(404, "指定清算单据不存在");
+            }
+            dataScopeService.checkOrg(targetBill.getOrgCode());
+            if (StringUtils.hasText(targetBill.getBookCode())) {
+                dataScopeService.checkBook(targetBill.getBookCode());
+            }
         }
         long amt = rec.getBankAmount() != null ? Math.abs(rec.getBankAmount())
                 : (rec.getBillAmount() != null ? Math.abs(rec.getBillAmount()) : 0L);

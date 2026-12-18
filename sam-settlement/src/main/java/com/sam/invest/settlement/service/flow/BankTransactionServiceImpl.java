@@ -130,6 +130,17 @@ public class BankTransactionServiceImpl implements BankTransactionService {
         if (bill == null) {
             throw ErrorCodeConstants.BILL_NOT_EXISTS.exception();
         }
+        if (StringUtils.hasText(txn.getBookCode())) {
+            dataScopeService.checkBook(txn.getBookCode());
+        }
+        dataScopeService.checkOrg(bill.getOrgCode());
+        if (StringUtils.hasText(bill.getBookCode())) {
+            dataScopeService.checkBook(bill.getBookCode());
+        }
+        if (StringUtils.hasText(txn.getBookCode()) && StringUtils.hasText(bill.getBookCode())
+                && !txn.getBookCode().equalsIgnoreCase(bill.getBookCode())) {
+            throw new ServiceException(403, "银行流水与清算单据所属账套不一致，禁止跨账套匹配");
+        }
         if (bill.getBizType() == null || bill.getBizType() != BIZ_REDEEM_BILL) {
             throw new ServiceException(400, "仅返款单可进行流水匹配");
         }

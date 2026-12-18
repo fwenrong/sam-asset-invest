@@ -405,8 +405,13 @@ public class SettlementServiceImpl implements SettlementService {
 
     @Override
     public Map<String, Object> getSummary() {
-        // 单次聚合 SQL 替代 4 次全状态扫描（百万级单据友好）
-        List<BillAggRow> rows = billMapper.aggregateByBizStatus();
+        // 单次聚合 SQL 替代 4 次全状态扫描（百万级单据友好，遵循机构与账套隔离）
+        DataScopeInfo scope = dataScopeService.getCurrentUserScope();
+        List<BillAggRow> rows = (scope.isAllOrg() && !scope.isBookRestricted())
+                ? billMapper.aggregateByBizStatus()
+                : billMapper.aggregateByBizStatusScoped(
+                        scope.isAllOrg() ? null : scope.getOrgCode(),
+                        scope.isBookRestricted() ? scope.getAllowedBookCodes() : null);
         Map<String, Map<String, Object>> byKey = new HashMap<>();
         for (BillAggRow row : rows) {
             String key = (row.getBizType() == BIZ_PURCHASE_BILL ? "purchase" : "redeem")

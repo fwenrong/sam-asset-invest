@@ -337,6 +337,13 @@ public class BankFlowManager {
             if (bill == null) {
                 throw new ServiceException(404, "指定清算单据不存在");
             }
+            if ("CANCELLED".equals(bill.getStatus()) || "BOUNCED".equals(bill.getStatus())) {
+                throw new ServiceException(400, "已作废或已退票的清算单据不允许平账匹配");
+            }
+            if (rec.getDirection() != null && bill.getBizType() != null
+                    && !Objects.equals(rec.getDirection(), bill.getBizType())) {
+                throw new ServiceException(400, "银行流水收支方向与清算单据业务类型不匹配");
+            }
             finalBillNo = bill.getBillNo();
             finalBillAmt = bill.getAmount();
             if (rec.getBankAmount() != null && Objects.equals(rec.getBankAmount(), bill.getAmount())) {

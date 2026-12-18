@@ -49,6 +49,28 @@ public interface SettlementBillMapper extends BaseMapper<SettlementBillDO> {
             + "GROUP BY biz_type, status")
     List<BillAggRow> aggregateByBizStatus();
 
+    /** 业务类型 × 状态按机构/账套作用域聚合 */
+    @Select("""
+            <script>
+            SELECT biz_type AS bizType, status, COUNT(*) AS cnt,
+                   COALESCE(SUM(amount), 0) AS total
+            FROM settlement_bill
+            WHERE deleted = 0
+            <if test="orgCode != null and orgCode != ''">
+              AND org_code = #{orgCode}
+            </if>
+            <if test="allowedBooks != null and allowedBooks.size() > 0">
+              AND book_code IN
+              <foreach collection="allowedBooks" item="bk" open="(" separator="," close=")">
+                #{bk}
+              </foreach>
+            </if>
+            GROUP BY biz_type, status
+            </script>
+            """)
+    List<BillAggRow> aggregateByBizStatusScoped(@Param("orgCode") String orgCode,
+                                                  @Param("allowedBooks") java.util.Collection<String> allowedBooks);
+
     @Select("""
             SELECT COUNT(*) FROM (
                 SELECT b.id
