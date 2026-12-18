@@ -324,6 +324,7 @@ public class TradeOrderServiceImpl implements TradeOrderService {
         sub.setOrderKind(0);
         sub.setCustomerId(sourceOrder.getCustomerId());
         sub.setCustomerName(sourceOrder.getCustomerName());
+        sub.setOrgCode(StringUtils.hasText(sourceOrder.getOrgCode()) ? sourceOrder.getOrgCode() : "HQ");
         sub.setProductId(sourceOrder.getProductId());
         sub.setProductCode(sourceOrder.getProductCode());
         sub.setProductName(sourceOrder.getProductName());

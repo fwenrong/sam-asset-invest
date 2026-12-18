@@ -171,7 +171,7 @@ class TradeOrderServiceImplTest {
         src.setProductCode("910002");
         src.setProductName("均衡混合");
         src.setNav(new BigDecimal("1.2500"));
-        src.setOrgCode("HQ");
+        src.setOrgCode("SH");
 
         TradeOrderServiceImpl svc = createService(orderMapper, logMapper, customerService, productService,
                 serialService, calendarService, dataScopeService, manager, publisher);
@@ -181,6 +181,7 @@ class TradeOrderServiceImplTest {
         verify(manager).insertSplitDeferredOrderAtomically(
                 cap.capture(), eq("SH26121800000001"), eq(new BigDecimal("400.00")), eq("ta_ops"));
         assertEquals(prefix + "00000077", cap.getValue().getOrderNo());
+        assertEquals("SH", cap.getValue().getOrgCode());
         assertEquals(nextDay, cap.getValue().getApplyDate());
         assertEquals(confirmDay, cap.getValue().getConfirmDate());
         assertEquals(50_000L, cap.getValue().getAmount()); // 400.00 * 1.25 = 500.00 yuan = 50,000 fen
