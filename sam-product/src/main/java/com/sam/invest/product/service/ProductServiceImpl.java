@@ -123,6 +123,9 @@ public class ProductServiceImpl implements ProductService {
             throw ErrorCodeConstants.PRODUCT_NOT_EXISTS.exception();
         }
         dataScopeService.checkProduct(product.getOrgCode(), product.getType());
+        if (StringUtils.hasText(product.getBookCode())) {
+            dataScopeService.checkBook(product.getBookCode());
+        }
         return product;
     }
 
@@ -134,7 +137,9 @@ public class ProductServiceImpl implements ProductService {
         dataScopeService.checkProductType(reqVO.getType());
         ProductDO product = new ProductDO();
         copyFromReq(reqVO, product);
-        product.setOrgCode(dataScopeService.resolveOrgForWrite(reqVO.getOrgCode()));
+        String org = dataScopeService.resolveOrgForWrite(reqVO.getOrgCode());
+        product.setOrgCode(org);
+        product.setBookCode(dataScopeService.resolveBookForWrite(reqVO.getBookCode(), org));
         // 新产品以面值 1.0 起步，等首条净值录入后更新
         product.setNav(BigDecimal.ONE);
         product.setNavAcc(BigDecimal.ONE);
@@ -377,6 +382,7 @@ public class ProductServiceImpl implements ProductService {
         vo.setAnnualized7d(product.getAnnualized7d());
         vo.setStatus(product.getStatus());
         vo.setOrgCode(DataScopeServiceImpl.normalizeOrg(product.getOrgCode()));
+        vo.setBookCode(StringUtils.hasText(product.getBookCode()) ? product.getBookCode() : "BOOK-HQ");
         vo.setRemark(product.getRemark());
         vo.setCreateTime(product.getCreateTime());
         vo.setRaiseBankName(product.getRaiseBankName());

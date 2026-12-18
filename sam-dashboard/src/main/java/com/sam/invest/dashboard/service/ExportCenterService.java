@@ -7,8 +7,13 @@ import com.sam.invest.common.pojo.PageResult;
 import com.sam.invest.common.sequence.SerialService;
 import com.sam.invest.common.util.CryptoHashUtil;
 import com.sam.invest.common.util.MoneyUtil;
+import com.sam.invest.customer.dal.dataobject.CustomerFundTxnDO;
+import com.sam.invest.customer.dal.mysql.CustomerFundTxnMapper;
+import com.sam.invest.dashboard.dal.dataobject.AmlReportRecordDO;
 import com.sam.invest.dashboard.dal.dataobject.ExportRecordDO;
+import com.sam.invest.dashboard.dal.mysql.AmlReportRecordMapper;
 import com.sam.invest.dashboard.dal.mysql.ExportRecordMapper;
+import com.sam.invest.dashboard.service.manager.AmlComplianceManager;
 import com.sam.invest.dashboard.service.manager.ExportCenterManager;
 import com.sam.invest.holding.dal.dataobject.HoldingDO;
 import com.sam.invest.holding.dal.dataobject.HoldingSnapshotDO;
@@ -17,8 +22,12 @@ import com.sam.invest.holding.dal.mysql.HoldingSnapshotMapper;
 import com.sam.invest.product.dal.dataobject.ProductDO;
 import com.sam.invest.product.dal.mysql.ProductMapper;
 import com.sam.invest.settlement.dal.dataobject.BankStatementReconcileDO;
+import com.sam.invest.settlement.dal.dataobject.FinVoucherEntryDO;
 import com.sam.invest.settlement.dal.mysql.BankStatementReconcileMapper;
+import com.sam.invest.settlement.dal.mysql.FinVoucherEntryMapper;
+import com.sam.invest.system.dal.dataobject.FinLedgerBookDO;
 import com.sam.invest.system.service.DataScopeService;
+import com.sam.invest.system.service.FinLedgerBookService;
 import com.sam.invest.system.service.scope.DataScopeInfo;
 import com.sam.invest.system.service.scope.DataScopeServiceImpl;
 import com.sam.invest.trade.dal.dataobject.TradeOrderDO;
@@ -53,6 +62,11 @@ public class ExportCenterService {
     private final HoldingMapper holdingMapper;
     private final HoldingSnapshotMapper holdingSnapshotMapper;
     private final ProductMapper productMapper;
+    private final AmlReportRecordMapper amlReportMapper;
+    private final CustomerFundTxnMapper customerFundTxnMapper;
+    private final FinVoucherEntryMapper finVoucherEntryMapper;
+    private final FinLedgerBookService ledgerBookService;
+    private final AmlComplianceManager amlComplianceManager;
     private final DataScopeService dataScopeService;
     private final SerialService serialService;
     private final ExportCenterManager exportCenterManager;
@@ -328,6 +342,177 @@ public class ExportCenterService {
         String fileName = "risk_evidence_ledger_" + LocalDate.now() + ".csv";
         return saveAuditRecord("RISK_EVIDENCE", fileName, "text/csv; charset=UTF-8", "CSV",
                 Map.of("decision", nonNullStr(decision)),
+                rows.size(), bytes, scope.isAllOrg() ? "HQ" : scope.getOrgCode(), operator);
+    }
+
+    public ExportFileResult exportAmlXml(Long reportId, String bookCode, LocalDate reportDate,
+                                         String reportType, String operator) {
+        DataScopeInfo scope = dataScopeService.getCurrentUserScope();
+        if (reportId != null) {
+            AmlReportRecordDO rec = amlReportMapper.selectById(reportId);
+            if (rec == null) {
+                throw new ServiceException(1_010_002_001, "反洗钱监管报送记录不存在");
+            }
+            dataScopeService.checkBook(rec.getBookCode());
+            FinLedgerBookDO book = ledgerBookService.getByBookCode(rec.getBookCode());
+            String xml = rec.getXmlContent();
+            if (!StringUtils.hasText(xml)) {
+                List<CustomerFundTxnDO> txns = customerFundTxnMapper.selectList(
+                        new LambdaQueryWrapper<CustomerFundTxnDO>()
+                                .eq(CustomerFundTxnDO::getBookCode, rec.getBookCode())
+                                .eq(CustomerFundTxnDO::getCustomerId, rec.getCustomerId())
+                                .ge(rec.getReportDate() != null, CustomerFundTxnDO::getCreateTime,
+                                        rec.getReportDate() != null ? rec.getReportDate().atStartOfDay() : LocalDate.now().atStartOfDay())
+                                .lt(rec.getReportDate() != null, CustomerFundTxnDO::getCreateTime,
+                                        rec.getReportDate() != null ? rec.getReportDate().plusDays(1).atStartOfDay() : LocalDate.now().plusDays(1).atStartOfDay()));
+                xml = AmlXmlBuilder.buildSingleReportXml(rec, book, txns);
+            }
+            byte[] bytes = xml.getBytes(StandardCharsets.UTF_8);
+            String exportType = "LARGE_VALUE".equals(rec.getReportType()) ? "AML_LVTR_XML" : "AML_STR_XML";
+            String fileName = "AML_" + rec.getBookCode() + "_" + rec.getReportNo() + ".xml";
+            ExportFileResult audit = saveAuditRecord(exportType, fileName, "application/xml; charset=UTF-8", "XML",
+                    Map.of("reportId", reportId, "reportNo", rec.getReportNo(), "bookCode", rec.getBookCode()),
+                    1, bytes, rec.getOrgCode(), operator);
+            amlComplianceManager.markAmlExportedAtomically(
+                    List.of(rec.getId()), audit.exportNo(), xml, audit.sha256());
+            return audit;
+        }
+
+        String reqBook = null;
+        if (StringUtils.hasText(bookCode)) {
+            dataScopeService.checkBook(bookCode);
+            reqBook = bookCode.trim().toUpperCase();
+        }
+        LocalDate targetDate = reportDate != null ? reportDate : LocalDate.now();
+        LambdaQueryWrapper<AmlReportRecordDO> qw = new LambdaQueryWrapper<AmlReportRecordDO>()
+                .eq(reqBook != null, AmlReportRecordDO::getBookCode, reqBook)
+                .eq(AmlReportRecordDO::getReportDate, targetDate)
+                .eq(StringUtils.hasText(reportType), AmlReportRecordDO::getReportType, reportType)
+                .orderByAsc(AmlReportRecordDO::getId);
+        if (reqBook == null && !scope.isAllOrg()) {
+            if (scope.getAllowedBookCodes() != null && !scope.getAllowedBookCodes().isEmpty()) {
+                qw.in(AmlReportRecordDO::getBookCode, scope.getAllowedBookCodes());
+            } else {
+                qw.eq(AmlReportRecordDO::getBookCode, scope.getBookCode());
+            }
+        }
+        List<AmlReportRecordDO> records = amlReportMapper.selectList(qw);
+        String effectiveBook = reqBook != null ? reqBook
+                : (!records.isEmpty() ? records.get(0).getBookCode() : scope.getBookCode());
+        FinLedgerBookDO book = ledgerBookService.getByBookCode(effectiveBook);
+        List<List<CustomerFundTxnDO>> txnsPerRecord = records.stream()
+                .map(r -> customerFundTxnMapper.selectList(
+                        new LambdaQueryWrapper<CustomerFundTxnDO>()
+                                .eq(CustomerFundTxnDO::getBookCode, r.getBookCode())
+                                .eq(CustomerFundTxnDO::getCustomerId, r.getCustomerId())
+                                .ge(CustomerFundTxnDO::getCreateTime, targetDate.atStartOfDay())
+                                .lt(CustomerFundTxnDO::getCreateTime, targetDate.plusDays(1).atStartOfDay())))
+                .toList();
+        String packetNo = "PBOC-" + effectiveBook + "-" + targetDate.toString().replace("-", "");
+        String xml = AmlXmlBuilder.buildBatchXml(packetNo, targetDate, book, records, txnsPerRecord);
+        byte[] bytes = xml.getBytes(StandardCharsets.UTF_8);
+        String fileName = "AML_PACKET_" + effectiveBook + "_" + targetDate + ".xml";
+        String auditOrg = book != null ? book.getOrgCode() : (scope.isAllOrg() ? "HQ" : scope.getOrgCode());
+        ExportFileResult audit = saveAuditRecord("AML_PACKET_XML", fileName, "application/xml; charset=UTF-8", "XML",
+                Map.of("bookCode", nonNullStr(reqBook), "reportDate", targetDate.toString(), "reportType", nonNullStr(reportType)),
+                records.size(), bytes, auditOrg, operator);
+        if (!records.isEmpty()) {
+            amlComplianceManager.markAmlExportedAtomically(
+                    records.stream().map(AmlReportRecordDO::getId).toList(),
+                    audit.exportNo(), null, audit.sha256());
+        }
+        return audit;
+    }
+
+    public ExportFileResult exportAmlLedger(String bookCode, String reportType,
+                                            LocalDate beginDate, LocalDate endDate, String operator) {
+        DataScopeInfo scope = dataScopeService.getCurrentUserScope();
+        String reqBook = null;
+        if (StringUtils.hasText(bookCode)) {
+            dataScopeService.checkBook(bookCode);
+            reqBook = bookCode.trim().toUpperCase();
+        }
+        LambdaQueryWrapper<AmlReportRecordDO> qw = new LambdaQueryWrapper<AmlReportRecordDO>()
+                .eq(reqBook != null, AmlReportRecordDO::getBookCode, reqBook)
+                .eq(StringUtils.hasText(reportType), AmlReportRecordDO::getReportType, reportType)
+                .ge(beginDate != null, AmlReportRecordDO::getReportDate, beginDate)
+                .le(endDate != null, AmlReportRecordDO::getReportDate, endDate)
+                .orderByDesc(AmlReportRecordDO::getId)
+                .last("LIMIT 2000");
+        if (reqBook == null && !scope.isAllOrg()) {
+            if (scope.getAllowedBookCodes() != null && !scope.getAllowedBookCodes().isEmpty()) {
+                qw.in(AmlReportRecordDO::getBookCode, scope.getAllowedBookCodes());
+            } else {
+                qw.eq(AmlReportRecordDO::getBookCode, scope.getBookCode());
+            }
+        }
+        List<AmlReportRecordDO> rows = amlReportMapper.selectList(qw);
+        StringBuilder sb = new StringBuilder();
+        sb.append(CryptoHashUtil.toCsvLine(List.of(
+                "报送编号", "账套编码", "法人主体", "人行机构码", "类型", "特征码", "业务日期",
+                "客户名称", "客户类别", "证件号", "资金账号", "涉及金额(元)", "交易笔数", "风险评分",
+                "报送状态", "人行回执号", "报文SHA256", "触发依据")));
+        for (AmlReportRecordDO r : rows) {
+            sb.append(CryptoHashUtil.toCsvLine(List.of(
+                    r.getReportNo(), r.getBookCode(), nonNullStr(r.getLegalEntityName()), nonNullStr(r.getPbocOrgCode()),
+                    r.getReportType(), r.getFeatureCode(), r.getReportDate() != null ? r.getReportDate().toString() : "",
+                    r.getCustomerName(), Integer.valueOf(1).equals(r.getCustomerType()) ? "机构" : "自然人",
+                    nonNullStr(r.getCertNo()), nonNullStr(r.getAccountNo()),
+                    MoneyUtil.toYuanPlain(r.getTotalAmountFen()),
+                    String.valueOf(r.getTxnCount() != null ? r.getTxnCount() : 0),
+                    String.valueOf(r.getRiskScore() != null ? r.getRiskScore() : 0),
+                    r.getStatus(), nonNullStr(r.getPbocReceiptNo()), nonNullStr(r.getXmlSha256()),
+                    nonNullStr(r.getReason()))));
+        }
+        byte[] bytes = CryptoHashUtil.toUtf8BomBytes(sb.toString());
+        String fileName = "aml_report_ledger_" + LocalDate.now() + ".csv";
+        return saveAuditRecord("AML_REPORT_CSV", fileName, "text/csv; charset=UTF-8", "CSV",
+                Map.of("bookCode", nonNullStr(reqBook), "reportType", nonNullStr(reportType)),
+                rows.size(), bytes, scope.isAllOrg() ? "HQ" : scope.getOrgCode(), operator);
+    }
+
+    public ExportFileResult exportFinVouchers(String bookCode, String voucherType,
+                                              LocalDate beginDate, LocalDate endDate, String operator) {
+        DataScopeInfo scope = dataScopeService.getCurrentUserScope();
+        String targetBook = StringUtils.hasText(bookCode)
+                ? bookCode.trim().toUpperCase()
+                : (scope.isAllOrg() ? null : scope.getBookCode());
+        if (StringUtils.hasText(targetBook)) {
+            dataScopeService.checkBook(targetBook);
+        }
+        LambdaQueryWrapper<FinVoucherEntryDO> qw = new LambdaQueryWrapper<FinVoucherEntryDO>()
+                .eq(StringUtils.hasText(targetBook), FinVoucherEntryDO::getBookCode, targetBook)
+                .eq(StringUtils.hasText(voucherType), FinVoucherEntryDO::getVoucherType, voucherType)
+                .ge(beginDate != null, FinVoucherEntryDO::getBizDate, beginDate)
+                .le(endDate != null, FinVoucherEntryDO::getBizDate, endDate)
+                .orderByAsc(FinVoucherEntryDO::getBookCode, FinVoucherEntryDO::getId)
+                .last("LIMIT 5000");
+        if (!StringUtils.hasText(targetBook) && !scope.isAllOrg()) {
+            if (scope.getAllowedBookCodes() != null && !scope.getAllowedBookCodes().isEmpty()) {
+                qw.in(FinVoucherEntryDO::getBookCode, scope.getAllowedBookCodes());
+            } else {
+                qw.eq(FinVoucherEntryDO::getBookCode, scope.getBookCode());
+            }
+        }
+        List<FinVoucherEntryDO> rows = finVoucherEntryMapper.selectList(qw);
+        StringBuilder sb = new StringBuilder();
+        sb.append(CryptoHashUtil.toCsvLine(List.of(
+                "账套编码", "机构编码", "凭证号", "业务日期", "凭证类型", "来源单号",
+                "会计科目编码", "会计科目名称", "借贷方向", "发生额(元)", "摘要", "过账人")));
+        for (FinVoucherEntryDO v : rows) {
+            sb.append(CryptoHashUtil.toCsvLine(List.of(
+                    v.getBookCode(), v.getOrgCode(), v.getVoucherNo(),
+                    v.getBizDate() != null ? v.getBizDate().toString() : "",
+                    v.getVoucherType(), v.getSourceBizNo(),
+                    v.getSubjectCode(), v.getSubjectName(),
+                    "D".equals(v.getDcFlag()) ? "借" : "贷",
+                    MoneyUtil.toYuanPlain(v.getAmount()),
+                    nonNullStr(v.getSummary()), nonNullStr(v.getPostedBy()))));
+        }
+        byte[] bytes = CryptoHashUtil.toUtf8BomBytes(sb.toString());
+        String fileName = "fin_vouchers_" + (targetBook != null ? targetBook : "ALL") + "_" + LocalDate.now() + ".csv";
+        return saveAuditRecord("FIN_VOUCHER_CSV", fileName, "text/csv; charset=UTF-8", "CSV",
+                Map.of("bookCode", nonNullStr(targetBook), "voucherType", nonNullStr(voucherType)),
                 rows.size(), bytes, scope.isAllOrg() ? "HQ" : scope.getOrgCode(), operator);
     }
 

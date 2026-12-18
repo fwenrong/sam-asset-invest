@@ -79,6 +79,11 @@ const router = createRouter({
           meta: { title: '对账单与凭证导出' },
         },
         {
+          path: 'aml',
+          component: () => import('@/views/aml/index.vue'),
+          meta: { title: '反洗钱监管报送' },
+        },
+        {
           path: 'system/user',
           component: () => import('@/views/system/user/index.vue'),
           meta: { title: '用户管理' },
@@ -117,6 +122,11 @@ const router = createRouter({
           path: 'system/risk-control',
           component: () => import('@/views/system/risk-control/index.vue'),
           meta: { title: '风控规则与黑名单' },
+        },
+        {
+          path: 'system/books',
+          component: () => import('@/views/system/books/index.vue'),
+          meta: { title: '多法人账套管理' },
         },
         {
           path: 'profile',

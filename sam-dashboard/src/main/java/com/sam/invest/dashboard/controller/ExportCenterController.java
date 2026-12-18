@@ -96,6 +96,45 @@ public class ExportCenterController {
                 decision, blacklistHit, SecurityUtils.getUsernameOrSystem()));
     }
 
+    @Operation(summary = "导出反洗钱人行标准报送 XML 报文（单条或按日/账套批量打包 + SHA256 审计留痕）")
+    @SaCheckPermission("compliance:aml:manage")
+    @OperLog(module = "导出中心", operation = "导出AML人行XML报文")
+    @GetMapping("/aml-xml")
+    public ResponseEntity<byte[]> exportAmlXml(
+            @RequestParam(value = "reportId", required = false) Long reportId,
+            @RequestParam(value = "bookCode", required = false) String bookCode,
+            @RequestParam(value = "reportDate", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate reportDate,
+            @RequestParam(value = "reportType", required = false) String reportType) {
+        return buildDownload(exportCenterService.exportAmlXml(
+                reportId, bookCode, reportDate, reportType, SecurityUtils.getUsernameOrSystem()));
+    }
+
+    @Operation(summary = "导出反洗钱监管报送台账明细（CSV + SHA256 审计留痕）")
+    @SaCheckPermission("compliance:aml:query")
+    @OperLog(module = "导出中心", operation = "导出AML报送台账")
+    @GetMapping("/aml-ledger")
+    public ResponseEntity<byte[]> exportAmlLedger(
+            @RequestParam(value = "bookCode", required = false) String bookCode,
+            @RequestParam(value = "reportType", required = false) String reportType,
+            @RequestParam(value = "beginDate", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate beginDate,
+            @RequestParam(value = "endDate", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate) {
+        return buildDownload(exportCenterService.exportAmlLedger(
+                bookCode, reportType, beginDate, endDate, SecurityUtils.getUsernameOrSystem()));
+    }
+
+    @Operation(summary = "导出多法人账套复式记账凭证分录（CSV + 按账套严格隔离）")
+    @SaCheckPermission("system:book:query")
+    @OperLog(module = "导出中心", operation = "导出财务账套凭证")
+    @GetMapping("/fin-vouchers")
+    public ResponseEntity<byte[]> exportFinVouchers(
+            @RequestParam(value = "bookCode", required = false) String bookCode,
+            @RequestParam(value = "voucherType", required = false) String voucherType,
+            @RequestParam(value = "beginDate", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate beginDate,
+            @RequestParam(value = "endDate", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate) {
+        return buildDownload(exportCenterService.exportFinVouchers(
+                bookCode, voucherType, beginDate, endDate, SecurityUtils.getUsernameOrSystem()));
+    }
+
     private ResponseEntity<byte[]> buildDownload(ExportCenterService.ExportFileResult res) {
         String encoded = URLEncoder.encode(res.fileName(), StandardCharsets.UTF_8).replace("+", "%20");
         return ResponseEntity.ok()

@@ -31,6 +31,9 @@ public class SysRoleDO extends BaseDO {
     /** 允许访问的产品类型逗号分隔（空表示全部） */
     private String scopeProductTypes;
 
+    /** 允许访问的独立财务账套编码逗号分隔（空表示按机构默认账套） */
+    private String scopeBookCodes;
+
     /** 备注 */
     private String remark;
 }

@@ -59,5 +59,6 @@ public class CustomerRespVO {
         private String verifyMobile;
         private String verifyChannel;
         private LocalDateTime verifyTime;
+        private String bookCode;
     }
 }

@@ -18,6 +18,9 @@ const forms = reactive({
   holdingCustomerId: '',
   snapshotDate: '',
   evidenceDecision: '',
+  amlBookCode: '',
+  amlReportDate: new Date().toISOString().slice(0, 10),
+  finBookCode: '',
 })
 
 async function loadHistory() {
@@ -125,6 +128,29 @@ onMounted(loadHistory)
           </el-button>
         </div>
       </div>
+
+      <div class="card exp-card">
+        <div class="exp-title">反洗钱人行标准 XML 报文包</div>
+        <div class="exp-desc">导出 PBOC-JR-0053 标准大额(LVTR)/可疑(STR) XML 报送包并登记审计留痕。</div>
+        <div class="exp-controls">
+          <el-input v-model="forms.amlBookCode" placeholder="账套(空=权限内)" style="width: 135px" />
+          <el-date-picker v-model="forms.amlReportDate" type="date" value-format="YYYY-MM-DD" style="width: 140px" />
+          <el-button v-if="userStore.hasPerm('compliance:aml:manage')" type="warning" :loading="working" @click="runExport('/export/aml-xml', { bookCode: forms.amlBookCode || undefined, reportDate: forms.amlReportDate || undefined })">
+            导出 AML XML
+          </el-button>
+        </div>
+      </div>
+
+      <div class="card exp-card">
+        <div class="exp-title">多法人账套复式凭证分录 (CSV)</div>
+        <div class="exp-desc">按独立账套隔离导出申购到账、返款核销、退票冲正与费用计提凭证分录。</div>
+        <div class="exp-controls">
+          <el-input v-model="forms.finBookCode" placeholder="账套编码(如 BOOK-HQ)" style="width: 165px" />
+          <el-button v-if="userStore.hasPerm('system:book:query')" type="primary" :loading="working" @click="runExport('/export/fin-vouchers', { bookCode: forms.finBookCode || undefined })">
+            导出账套凭证
+          </el-button>
+        </div>
+      </div>
     </div>
 
     <div class="card" style="padding: 14px 16px">
@@ -137,6 +163,11 @@ onMounted(loadHistory)
             <el-option label="交易订单台账" value="TRADE_ORDER_LEDGER" />
             <el-option label="持仓对账单" value="HOLDING_STATEMENT" />
             <el-option label="风控证据台账" value="RISK_EVIDENCE" />
+            <el-option label="AML 批量XML报文" value="AML_PACKET_XML" />
+            <el-option label="AML 大额XML报文" value="AML_LVTR_XML" />
+            <el-option label="AML 可疑XML报文" value="AML_STR_XML" />
+            <el-option label="AML 报送台账" value="AML_REPORT_CSV" />
+            <el-option label="账套财务凭证" value="FIN_VOUCHER_CSV" />
           </el-select>
           <el-button @click="loadHistory">刷新</el-button>
         </div>

@@ -61,6 +61,7 @@ public class ProductRespVO {
     private BigDecimal annualized7d;
     private Integer status;
     private String orgCode;
+    private String bookCode;
     private String remark;
     private LocalDateTime createTime;
 

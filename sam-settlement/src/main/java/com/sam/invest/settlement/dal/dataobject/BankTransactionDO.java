@@ -57,4 +57,7 @@ public class BankTransactionDO extends BaseDO {
 
     /** 匹配时间 */
     private LocalDateTime matchedTime;
+
+    /** 独立财务账套编码 */
+    private String bookCode;
 }

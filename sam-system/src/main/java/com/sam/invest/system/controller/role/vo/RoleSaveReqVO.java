@@ -32,6 +32,10 @@ public class RoleSaveReqVO {
     @Size(max = 64, message = "产品线范围配置过长")
     private String scopeProductTypes;
 
+    /** 允许访问的独立财务账套编码逗号分隔（如 "BOOK-HQ,BOOK-SH"） */
+    @Size(max = 255, message = "账套范围配置过长")
+    private String scopeBookCodes;
+
     @Size(max = 200, message = "备注最长 200 字符")
     private String remark;
 }

@@ -102,6 +102,9 @@ public class TaServiceImpl implements TaService, NavCorrectionPort {
     private final TaManager taManager;
 
     @Autowired(required = false)
+    private com.sam.invest.settlement.service.FinVoucherService finVoucherService;
+
+    @Autowired(required = false)
     private ApplicationEventPublisher eventPublisher;
 
     @Override
@@ -1175,12 +1178,19 @@ public class TaServiceImpl implements TaService, NavCorrectionPort {
             record.setSalesServiceFeeFen(salesServiceFen);
             record.setTotalFeeFen(sumFen);
             record.setStatus("ACCRUED");
+            record.setBookCode(org.springframework.util.StringUtils.hasText(prod.getBookCode())
+                    ? prod.getBookCode() : "BOOK-HQ");
             record.setRemark(usedSnapshot ? "按历史持仓快照规模/365补提" : "按日持仓净值规模/365计提");
             record.setCreator(operator);
             record.setUpdater(operator);
             if (!taManager.insertFeeAccrualNewTx(record)) {
                 skippedCount++;
                 continue;
+            }
+            if (finVoucherService != null && sumFen > 0L) {
+                finVoucherService.postFeeAccrualVoucher(
+                        record.getBookCode(), prod.getOrgCode(), targetDate,
+                        prod.getId(), prod.getProductCode(), sumFen, operator);
             }
 
             accruedCount++;

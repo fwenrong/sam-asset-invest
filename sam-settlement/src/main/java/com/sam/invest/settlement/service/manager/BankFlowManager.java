@@ -113,6 +113,7 @@ public class BankFlowManager {
                 .in(SettlementBillDO::getStatus, "TRANSFERRED", "PROCESSING")
                 .eq(SettlementBillDO::getAmount, txn.getAmount())
                 .eq(SettlementBillDO::getChannelAccountNo, txn.getAccountNo())
+                .eq(StringUtils.hasText(txn.getBookCode()), SettlementBillDO::getBookCode, txn.getBookCode())
                 .orderByAsc(SettlementBillDO::getId)
                 .last("LIMIT 1"));
         if (bill == null) {

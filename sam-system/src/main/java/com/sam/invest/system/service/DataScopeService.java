@@ -24,4 +24,10 @@ public interface DataScopeService {
 
     /** 写操作规范化机构编码：非 ALL 权限禁止写入跨机构数据 */
     String resolveOrgForWrite(String requestedOrgCode);
+
+    /** 校验独立财务账套访问权限（多法人隔离） */
+    void checkBook(String bookCode);
+
+    /** 解析写操作归属财务账套编码 */
+    String resolveBookForWrite(String requestedBookCode, String effectiveOrgCode);
 }

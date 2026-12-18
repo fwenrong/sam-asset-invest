@@ -33,5 +33,6 @@ public class ProductFeeAccrualDO extends BaseDO {
     private String status;
     private String settlementBillNo;
     private java.time.LocalDateTime settledTime;
+    private String bookCode;
     private String remark;
 }

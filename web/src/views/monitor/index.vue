@@ -8,13 +8,17 @@ import {
   ackAlert,
   getAlertPage,
   getAlertRules,
+  getFundAnomaliesPage,
   getIntradayOverview,
+  handleFundAnomaly,
   resolveAlert,
   saveAlertRule,
+  scanFundAnomalies,
   testAlertWebhook,
   triggerMonitorScan,
   type AlertRecordRow,
   type AlertRuleRow,
+  type FundAnomalyRow,
 } from '@/api/monitor'
 import {
   getRecentRealtimeEvents,
@@ -26,7 +30,7 @@ import {
 const userStore = useUserStore()
 const router = useRouter()
 
-const activeTab = ref<'anomalies' | 'alerts' | 'rules' | 'stream'>('anomalies')
+const activeTab = ref<'anomalies' | 'fundAnomalies' | 'alerts' | 'rules' | 'stream'>('anomalies')
 const loading = ref(false)
 const scanning = ref(false)
 const sseConnected = ref(false)
@@ -47,6 +51,9 @@ const alertTotal = ref(0)
 const alertQuery = reactive({ status: '', severity: '', pageNo: 1, pageSize: 10 })
 
 const rules = ref<AlertRuleRow[]>([])
+const fundAnomalies = ref<FundAnomalyRow[]>([])
+const fundAnomalyTotal = ref(0)
+const fundAnomalyQuery = reactive({ anomalyType: '', status: '', severity: '', pageNo: 1, pageSize: 10 })
 const ruleDialogVisible = ref(false)
 const ruleForm = ref({
   id: '',
@@ -93,6 +100,34 @@ async function loadAlerts() {
 
 async function loadRules() {
   rules.value = await getAlertRules()
+}
+
+async function loadFundAnomalies() {
+  const res = await getFundAnomaliesPage({
+    anomalyType: fundAnomalyQuery.anomalyType || undefined,
+    status: fundAnomalyQuery.status || undefined,
+    severity: fundAnomalyQuery.severity || undefined,
+    pageNo: fundAnomalyQuery.pageNo,
+    pageSize: fundAnomalyQuery.pageSize,
+  })
+  fundAnomalies.value = res.list
+  fundAnomalyTotal.value = Number(res.total)
+}
+
+async function onScanFundAnomalies() {
+  const res = await scanFundAnomalies()
+  ElMessage.success(`资金异常扫描完成：排查 ${res.scannedAccounts ?? 0} 个账户，新增 ${res.newAnomalies ?? 0} 条异常`)
+  await Promise.all([loadFundAnomalies(), loadOverview(), loadAlerts()])
+}
+
+async function onHandleFundAnomaly(row: FundAnomalyRow, targetStatus: string, escalateToAml: boolean) {
+  const title = escalateToAml ? `确认可疑并转AML报送 · ${row.anomalyNo}` : `核查处置 · ${row.anomalyNo}`
+  const { value } = await ElMessageBox.prompt('请输入核查说明', title, {
+    inputPlaceholder: escalateToAml ? '如：确认资金快进快出/拆分特征，提交人行 STR' : '核查结论说明',
+  })
+  await handleFundAnomaly(row.id, { targetStatus, handleRemark: value, escalateToAml })
+  ElMessage.success(escalateToAml ? '已确认可疑并生成 AML STR 报送记录' : '异常处理状态已更新')
+  await Promise.all([loadFundAnomalies(), loadOverview()])
 }
 
 async function loadRecentStream() {
@@ -182,7 +217,7 @@ async function onTestWebhook(row: any) {
 }
 
 onMounted(async () => {
-  await Promise.all([loadOverview(), loadAlerts(), loadRules(), loadRecentStream()])
+  await Promise.all([loadOverview(), loadFundAnomalies(), loadAlerts(), loadRules(), loadRecentStream()])
 })
 
 onBeforeUnmount(() => {
@@ -240,6 +275,10 @@ onBeforeUnmount(() => {
       <div class="card kpi info">
         <div class="kpi-label">待双人复核工单</div>
         <div class="kpi-val">{{ summary.pendingApprovalCount ?? 0 }}</div>
+      </div>
+      <div class="card kpi danger">
+        <div class="kpi-label">资金账户异常监控</div>
+        <div class="kpi-val">{{ summary.fundAnomalyCount ?? 0 }}</div>
       </div>
     </div>
 
@@ -299,6 +338,57 @@ onBeforeUnmount(() => {
               </el-table>
             </div>
           </div>
+        </el-tab-pane>
+
+        <el-tab-pane :label="`资金账户异常 (${summary.fundAnomalyCount ?? 0})`" name="fundAnomalies">
+          <div style="display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap">
+            <el-select v-model="fundAnomalyQuery.anomalyType" placeholder="异常类型" clearable style="width: 170px" @change="loadFundAnomalies">
+              <el-option label="快进快出 FAST_IN_OUT" value="FAST_IN_OUT" />
+              <el-option label="拆单规避 STRUCTURED_SPLIT" value="STRUCTURED_SPLIT" />
+              <el-option label="睡眠户激活 DORMANT_REACTIVATED" value="DORMANT_REACTIVATED" />
+              <el-option label="高频认证失败 FREQ_VERIFY_FAIL" value="FREQ_VERIFY_FAIL" />
+              <el-option label="超额冻结/透支 OVERFREEZE_OR_SPIKE" value="OVERFREEZE_OR_SPIKE" />
+            </el-select>
+            <el-select v-model="fundAnomalyQuery.status" placeholder="状态" clearable style="width: 140px" @change="loadFundAnomalies">
+              <el-option label="待核查 OPEN" value="OPEN" />
+              <el-option label="核查中 INVESTIGATING" value="INVESTIGATING" />
+              <el-option label="已转可疑 CONFIRMED_SUSPICIOUS" value="CONFIRMED_SUSPICIOUS" />
+              <el-option label="已排除 DISMISSED" value="DISMISSED" />
+            </el-select>
+            <el-button @click="loadFundAnomalies">查询</el-button>
+            <el-button v-if="userStore.hasPerm('monitor:alert:manage')" type="primary" @click="onScanFundAnomalies">
+              扫描资金异常
+            </el-button>
+          </div>
+          <el-table :data="fundAnomalies" stripe>
+            <el-table-column prop="anomalyNo" label="异常编号" width="155" />
+            <el-table-column prop="bookCode" label="账套" width="95" />
+            <el-table-column prop="customerName" label="客户" width="120" />
+            <el-table-column prop="accountNo" label="资金账号" width="145" />
+            <el-table-column prop="anomalyType" label="特征类型" width="165" />
+            <el-table-column label="涉及金额(元)" width="120" align="right">
+              <template #default="{ row }">{{ fenToYuan(row.triggerAmountFen) }}</template>
+            </el-table-column>
+            <el-table-column prop="status" label="处置状态" width="155" />
+            <el-table-column prop="relatedAmlReportNo" label="关联AML报告" width="155" />
+            <el-table-column prop="summary" label="特征说明" min-width="240" show-overflow-tooltip />
+            <el-table-column label="操作" width="210" fixed="right">
+              <template #default="{ row }">
+                <template v-if="(row.status === 'OPEN' || row.status === 'INVESTIGATING') && userStore.hasPerm('monitor:alert:manage')">
+                  <el-button link type="danger" @click="onHandleFundAnomaly(row as FundAnomalyRow, 'CONFIRMED_SUSPICIOUS', true)">转AML可疑</el-button>
+                  <el-button link type="info" @click="onHandleFundAnomaly(row as FundAnomalyRow, 'DISMISSED', false)">排除</el-button>
+                </template>
+              </template>
+            </el-table-column>
+          </el-table>
+          <el-pagination
+            v-model:current-page="fundAnomalyQuery.pageNo"
+            v-model:page-size="fundAnomalyQuery.pageSize"
+            :total="fundAnomalyTotal"
+            layout="total, prev, pager, next"
+            style="margin-top: 12px; justify-content: flex-end"
+            @change="loadFundAnomalies"
+          />
         </el-tab-pane>
 
         <el-tab-pane :label="`告警通知台 (${summary.openAlertCount ?? 0} 待处理)`" name="alerts">

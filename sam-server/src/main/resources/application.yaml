@@ -244,6 +244,11 @@ management:
     tags:
       application: ${spring.application.name}
 
+info:
+  app:
+    name: sam-invest
+    version: 1.0.0
+
 springdoc:
   swagger-ui:
     enabled: true

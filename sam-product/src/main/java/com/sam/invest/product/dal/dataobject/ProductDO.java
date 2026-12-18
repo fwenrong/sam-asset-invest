@@ -183,6 +183,9 @@ public class ProductDO extends BaseDO {
     /** 发行/管理机构编码 */
     private String orgCode;
 
+    /** 独立财务核算账套编码 */
+    private String bookCode;
+
     /** 货币型产品类型值 */
     public static final int TYPE_MONEY = 3;
     public static final int STATUS_NORMAL = 0;

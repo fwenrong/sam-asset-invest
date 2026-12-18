@@ -104,7 +104,11 @@ INSERT INTO `sys_menu` (`id`, `name`, `permission`, `type`, `parent_id`, `path`,
 (56, '对账单与凭证导出', 'export:center:query',  'M', 0,  '/export',              'export/index',              'Download',           9, 0, 'system', 'system'),
 (57, '生成导出文件',   'export:center:run',      'B', 56, NULL,                   NULL,                        NULL,                 2, 0, 'system', 'system'),
 (58, '风控规则与黑名单', 'trade:risk:query',     'M', 9,  '/system/risk-control', 'system/risk-control/index', 'WarnTriangleFilled', 8, 0, 'system', 'system'),
-(59, '维护风控规则与黑名单', 'trade:risk:manage', 'B', 58, NULL,                  NULL,                        NULL,                 1, 0, 'system', 'system');
+(59, '维护风控规则与黑名单', 'trade:risk:manage', 'B', 58, NULL,                  NULL,                        NULL,                 1, 0, 'system', 'system'),
+(60, '多法人财务账套', 'system:book:query',        'M', 9,  '/system/books',        'system/books/index',        'Collection',         9, 0, 'system', 'system'),
+(61, '维护账套与财务总账', 'system:book:manage',   'B', 60, NULL,                  NULL,                        NULL,                 1, 0, 'system', 'system'),
+(62, '反洗钱合规报送', 'compliance:aml:query',     'M', 0,  '/aml',                 'aml/index',                 'Document',           10, 0, 'system', 'system'),
+(63, '反洗钱筛查与导出', 'compliance:aml:manage',  'B', 62, NULL,                  NULL,                        NULL,                 1, 0, 'system', 'system');
 
 -- ============================================================================
 -- 三、角色菜单授权矩阵（来源：V2 + V7 + V13）
@@ -118,15 +122,15 @@ SELECT 1, `id` FROM `sys_menu` WHERE `deleted` = 0;
 INSERT INTO `sys_role_menu` (`role_id`, `menu_id`)
 SELECT 2, `id` FROM `sys_menu`
 WHERE `deleted` = 0
-  AND (`id` IN (1, 2, 3, 4, 5, 45, 53, 56, 58)
-       OR `permission` IN ('customer:query', 'product:query', 'trade:query', 'trade:save', 'trade:cancel', 'trade:aip:query', 'trade:aip:save', 'holding:query', 'system:approval:list', 'system:approval:submit', 'monitor:intraday:view', 'export:center:query', 'export:center:run', 'trade:risk:query'));
+  AND (`id` IN (1, 2, 3, 4, 5, 45, 53, 56, 58, 62)
+       OR `permission` IN ('customer:query', 'product:query', 'trade:query', 'trade:save', 'trade:cancel', 'trade:aip:query', 'trade:aip:save', 'holding:query', 'system:approval:list', 'system:approval:submit', 'monitor:intraday:view', 'export:center:query', 'export:center:run', 'trade:risk:query', 'compliance:aml:query'));
 
 -- 清算岗（settle_ops）：工作台 + 客户/产品查询 + 交易查询 + 持仓查询 + 清算全操作 + 监控告警处置/导出
 INSERT INTO `sys_role_menu` (`role_id`, `menu_id`)
 SELECT 3, `id` FROM `sys_menu`
 WHERE `deleted` = 0
-  AND (`id` IN (1, 2, 3, 4, 5, 6, 53, 56)
-       OR `permission` IN ('customer:query', 'product:query', 'trade:query', 'holding:query', 'settle:query', 'settle:confirm', 'settle:flow', 'system:approval:list', 'system:approval:submit', 'system:approval:check', 'monitor:intraday:view', 'monitor:alert:manage', 'export:center:query', 'export:center:run'));
+  AND (`id` IN (1, 2, 3, 4, 5, 6, 53, 56, 60, 62)
+       OR `permission` IN ('customer:query', 'product:query', 'trade:query', 'holding:query', 'settle:query', 'settle:confirm', 'settle:flow', 'system:approval:list', 'system:approval:submit', 'system:approval:check', 'monitor:intraday:view', 'monitor:alert:manage', 'export:center:query', 'export:center:run', 'system:book:query', 'compliance:aml:query'));
 
 -- TA 登记岗（ta_ops）：工作台 + 客户/产品查询 + 交易查询 + 持仓查询 + 份额登记 + 监控/导出
 INSERT INTO `sys_role_menu` (`role_id`, `menu_id`)
@@ -136,7 +140,7 @@ WHERE `deleted` = 0
        OR `permission` IN ('customer:query', 'product:query', 'trade:query', 'holding:query', 'ta:query', 'ta:confirm', 'product:nav:correct', 'system:approval:list', 'system:approval:submit', 'system:approval:check', 'monitor:intraday:view', 'export:center:query', 'export:center:run'));
 
 -- ============================================================================
--- 四、数据字典（13 个字典类型 + 55 个字典项，对齐 V5 + V6 + V7）
+-- 四、数据字典（13 个字典类型 + 58 个字典项）
 -- ============================================================================
 
 INSERT INTO `sys_dict_type` (`name`, `code`, `remark`, `status`, `creator`, `updater`) VALUES
@@ -196,7 +200,8 @@ JOIN (
     UNION ALL SELECT 'settle_status', '已到账', 'ARRIVED', 3, NULL
     UNION ALL SELECT 'settle_status', '已划出', 'TRANSFERRED', 4, NULL
     UNION ALL SELECT 'settle_status', '已完成', 'COMPLETED', 5, NULL
-    UNION ALL SELECT 'settle_status', '已作废', 'CANCELLED', 6, NULL
+    UNION ALL SELECT 'settle_status', '退票待追回', 'BOUNCE_HOLD', 6, '跨日退票客户余额不足待追回挂账'
+    UNION ALL SELECT 'settle_status', '已作废', 'CANCELLED', 7, NULL
     UNION ALL SELECT 'dividend_method', '现金分红', '0', 1, NULL
     UNION ALL SELECT 'dividend_method', '红利再投', '1', 2, NULL
     UNION ALL SELECT 'dividend_status', '预案', 'DRAFT', 1, NULL
@@ -207,10 +212,12 @@ JOIN (
     UNION ALL SELECT 'ledger_biz_type', '赎回', '1', 2, NULL
     UNION ALL SELECT 'ledger_biz_type', '红利再投', '2', 3, NULL
     UNION ALL SELECT 'ledger_biz_type', '初始登记', '3', 4, NULL
-    UNION ALL SELECT 'ledger_biz_type', '货币收益结转', '6', 5, '货币基金万份收益每日结转'
-    UNION ALL SELECT 'ledger_biz_type', 'T+0快赎', '7', 6, '货币基金T+0快速赎回'
-    UNION ALL SELECT 'ledger_biz_type', '冲正调账', '8', 7, 'TA红冲及人工调账分录'
-    UNION ALL SELECT 'ledger_biz_type', '基金清盘', '9', 8, '产品清盘份额清零与资产结算'
+    UNION ALL SELECT 'ledger_biz_type', '基金转出', '4', 5, '基金转换转出扣减份额'
+    UNION ALL SELECT 'ledger_biz_type', '基金转入', '5', 6, '基金转换转入增加份额'
+    UNION ALL SELECT 'ledger_biz_type', '货币收益结转', '6', 7, '货币基金万份收益每日结转'
+    UNION ALL SELECT 'ledger_biz_type', 'T+0快赎', '7', 8, '货币基金T+0快速赎回'
+    UNION ALL SELECT 'ledger_biz_type', '冲正调账', '8', 9, 'TA红冲及人工调账分录'
+    UNION ALL SELECT 'ledger_biz_type', '基金清盘', '9', 10, '产品清盘份额清零与资产结算'
     UNION ALL SELECT 'common_status', '启用', '0', 1, NULL
     UNION ALL SELECT 'common_status', '停用', '1', 2, NULL
 ) d ON d.`code` = t.`code`;
@@ -367,6 +374,62 @@ WHERE `verify_no` LIKE CONCAT('YZ', DATE_FORMAT(CURDATE(), '%y%m%d'), '%')
   AND RIGHT(`verify_no`, 8) REGEXP '^[0-9]{8}$'
 ON DUPLICATE KEY UPDATE `current_value` = GREATEST(`current_value`, VALUES(`current_value`));
 
+INSERT INTO `biz_serial` (`serial_key`, `current_value`)
+SELECT CONCAT('ZH', DATE_FORMAT(CURDATE(), '%y%m%d')),
+       COALESCE(MAX(CAST(RIGHT(`switch_no`, 6) AS UNSIGNED)), 0)
+FROM `fund_switch_order`
+WHERE `switch_no` LIKE CONCAT('ZH', DATE_FORMAT(CURDATE(), '%y%m%d'), '%')
+  AND RIGHT(`switch_no`, 6) REGEXP '^[0-9]{6}$'
+ON DUPLICATE KEY UPDATE `current_value` = GREATEST(`current_value`, VALUES(`current_value`));
+
+INSERT INTO `biz_serial` (`serial_key`, `current_value`)
+SELECT CONCAT('DT', DATE_FORMAT(CURDATE(), '%y%m%d')),
+       COALESCE(MAX(CAST(RIGHT(`plan_no`, 5) AS UNSIGNED)), 0)
+FROM `aip_plan`
+WHERE `plan_no` LIKE CONCAT('DT', DATE_FORMAT(CURDATE(), '%y%m%d'), '%')
+  AND RIGHT(`plan_no`, 5) REGEXP '^[0-9]{5}$'
+ON DUPLICATE KEY UPDATE `current_value` = GREATEST(`current_value`, VALUES(`current_value`));
+
+INSERT INTO `biz_serial` (`serial_key`, `current_value`)
+SELECT CONCAT('TPR', DATE_FORMAT(CURDATE(), '%y%m%d')),
+       COALESCE(MAX(CAST(RIGHT(`reversal_no`, 8) AS UNSIGNED)), 0)
+FROM `settlement_bounce_reversal`
+WHERE `reversal_no` LIKE CONCAT('TPR', DATE_FORMAT(CURDATE(), '%y%m%d'), '%')
+  AND RIGHT(`reversal_no`, 8) REGEXP '^[0-9]{8}$'
+ON DUPLICATE KEY UPDATE `current_value` = GREATEST(`current_value`, VALUES(`current_value`));
+
+INSERT INTO `biz_serial` (`serial_key`, `current_value`)
+SELECT CONCAT('PZ', DATE_FORMAT(CURDATE(), '%y%m%d')),
+       COALESCE(MAX(CAST(RIGHT(`voucher_no`, 8) AS UNSIGNED)), 0)
+FROM `fin_voucher_entry`
+WHERE `voucher_no` LIKE CONCAT('PZ', DATE_FORMAT(CURDATE(), '%y%m%d'), '%')
+  AND RIGHT(`voucher_no`, 8) REGEXP '^[0-9]{8}$'
+ON DUPLICATE KEY UPDATE `current_value` = GREATEST(`current_value`, VALUES(`current_value`));
+
+INSERT INTO `biz_serial` (`serial_key`, `current_value`)
+SELECT CONCAT('AML', DATE_FORMAT(CURDATE(), '%y%m%d')),
+       COALESCE(MAX(CAST(RIGHT(`report_no`, 8) AS UNSIGNED)), 0)
+FROM `aml_report_record`
+WHERE `report_no` LIKE CONCAT('AML', DATE_FORMAT(CURDATE(), '%y%m%d'), '%')
+  AND RIGHT(`report_no`, 8) REGEXP '^[0-9]{8}$'
+ON DUPLICATE KEY UPDATE `current_value` = GREATEST(`current_value`, VALUES(`current_value`));
+
+INSERT INTO `biz_serial` (`serial_key`, `current_value`)
+SELECT CONCAT('AL', DATE_FORMAT(CURDATE(), '%y%m%d')),
+       COALESCE(MAX(CAST(RIGHT(`alert_no`, 8) AS UNSIGNED)), 0)
+FROM `alert_record`
+WHERE `alert_no` LIKE CONCAT('AL', DATE_FORMAT(CURDATE(), '%y%m%d'), '%')
+  AND RIGHT(`alert_no`, 8) REGEXP '^[0-9]{8}$'
+ON DUPLICATE KEY UPDATE `current_value` = GREATEST(`current_value`, VALUES(`current_value`));
+
+INSERT INTO `biz_serial` (`serial_key`, `current_value`)
+SELECT CONCAT('EX', DATE_FORMAT(CURDATE(), '%y%m%d')),
+       COALESCE(MAX(CAST(RIGHT(`export_no`, 8) AS UNSIGNED)), 0)
+FROM `export_record`
+WHERE `export_no` LIKE CONCAT('EX', DATE_FORMAT(CURDATE(), '%y%m%d'), '%')
+  AND RIGHT(`export_no`, 8) REGEXP '^[0-9]{8}$'
+ON DUPLICATE KEY UPDATE `current_value` = GREATEST(`current_value`, VALUES(`current_value`));
+
 -- ============================================================================
 -- 七、多银行资金网关默认通道配置（来源：V7）
 -- ============================================================================
@@ -415,4 +478,21 @@ INSERT INTO `alert_rule` (`rule_code`, `rule_name`, `category`, `severity`, `thr
     ('BANK_RECON_DIFF',     '银行对账单未平账差异',         'RECONCILE_DIFF',   'WARN',     1,  30, 1, 1, '存在未核销的 BANK_ONLY/SYS_ONLY/AMOUNT_MISMATCH 差异'),
     ('NAV_TODAY_MISSING',   '交易日正常产品缺失今日净值',   'NAV_MISSING',      'WARN',     1,  60, 1, 1, '交易日状态正常产品未录入当日净值'),
     ('APPROVAL_BACKLOG',    '双人复核工单积压待办',         'APPROVAL_BACKLOG', 'WARN',     3,  30, 1, 1, '待复核高风险工单达到或超过阈值'),
-    ('RISK_BLACKLIST_HIT',  '交易风控/黑名单拦截事件',      'RISK_BLOCK',       'CRITICAL', 1,   5, 1, 1, '命中风控黑名单或全局硬限额拦截');
+    ('RISK_BLACKLIST_HIT',  '交易风控/黑名单拦截事件',      'RISK_BLOCK',       'CRITICAL', 1,   5, 1, 1, '命中风控黑名单或全局硬限额拦截'),
+    ('FUND_FAST_IN_OUT',    '客户资金账户快进快出异动',     'FUND_ANOMALY',     'CRITICAL', 10000000, 30, 1, 1, '短时间内大额充值后快速高比例提现而无真实投资留存'),
+    ('FUND_SPLIT_TXN',      '资金账户拆分化整为零可疑交易', 'FUND_ANOMALY',     'CRITICAL', 3,  60, 1, 1, '单日多笔接近大额标准拆分交易'),
+    ('FUND_DORMANT_WAKE',   '睡眠资金账户突发大额异动',     'FUND_ANOMALY',     'WARN',     5000000, 60, 1, 1, '长期静默客户突然大额资金划转'),
+    ('FUND_VERIFY_ABUSE',   '四要素鉴权连续失败/频繁换卡',  'FUND_ANOMALY',     'WARN',     3,  30, 1, 1, '同资金账户短时间银行卡四要素认证连续失败');
+
+-- ============================================================================
+-- 十、P2-3 默认独立财务账套（主法人总账套 BOOK-HQ）
+-- ============================================================================
+
+INSERT INTO `fin_ledger_book`
+    (`book_code`, `book_name`, `org_code`, `legal_entity_name`, `unified_credit_code`, `pboc_org_code`,
+     `base_currency`, `fiscal_year`, `accounting_standard`, `aml_large_person_fen`, `aml_large_inst_fen`,
+     `aml_split_window_hours`, `aml_dormant_days`, `status`, `remark`, `creator`, `updater`)
+VALUES
+    ('BOOK-HQ', '汇盈通总公司独立主账套', 'HQ', '汇盈通基金管理有限公司', '91310000SAMHQ0001A', 'F1000000000001',
+     'CNY', 2026, 'CAS_FUND', 50000000, 200000000, 24, 90, 0, '系统默认主法人实体与独立核算财务账套', 'system', 'system')
+ON DUPLICATE KEY UPDATE `book_name` = VALUES(`book_name`), `legal_entity_name` = VALUES(`legal_entity_name`);

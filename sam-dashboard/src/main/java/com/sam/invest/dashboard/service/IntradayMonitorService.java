@@ -1,6 +1,8 @@
 package com.sam.invest.dashboard.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.sam.invest.dashboard.dal.dataobject.FundAccountAnomalyDO;
+import com.sam.invest.dashboard.dal.mysql.FundAccountAnomalyMapper;
 import com.sam.invest.product.dal.dataobject.ProductDO;
 import com.sam.invest.product.dal.dataobject.ProductNavDO;
 import com.sam.invest.product.dal.mysql.ProductMapper;
@@ -56,6 +58,8 @@ public class IntradayMonitorService {
     private final ApprovalRequestMapper approvalRequestMapper;
     private final AlertRuleMapper alertRuleMapper;
     private final AlertRecordMapper alertRecordMapper;
+    private final FundAccountAnomalyMapper fundAnomalyMapper;
+    private final FundAnomalyService fundAnomalyService;
     private final AlertService alertService;
     private final DataScopeService dataScopeService;
     private final TradeCalendarService tradeCalendarService;
@@ -137,6 +141,19 @@ public class IntradayMonitorService {
                 .eq(AlertRecordDO::getStatus, "OPEN")
                 .eq(AlertRecordDO::getSeverity, "CRITICAL"));
 
+        LambdaQueryWrapper<FundAccountAnomalyDO> anomalyQw = new LambdaQueryWrapper<FundAccountAnomalyDO>()
+                .in(FundAccountAnomalyDO::getStatus, List.of("OPEN", "INVESTIGATING"))
+                .orderByDesc(FundAccountAnomalyDO::getId)
+                .last("LIMIT 20");
+        if (!scope.isAllOrg()) {
+            if (scope.getAllowedBookCodes() != null && !scope.getAllowedBookCodes().isEmpty()) {
+                anomalyQw.in(FundAccountAnomalyDO::getBookCode, scope.getAllowedBookCodes());
+            } else {
+                anomalyQw.eq(FundAccountAnomalyDO::getBookCode, scope.getBookCode());
+            }
+        }
+        List<FundAccountAnomalyDO> openAnomalies = fundAnomalyMapper.selectList(anomalyQw);
+
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("bizDate", today.toString());
         summary.put("tradingDay", isTradingDay);
@@ -150,6 +167,7 @@ public class IntradayMonitorService {
         summary.put("pendingApprovalCount", pendingApprovals.size());
         summary.put("openAlertCount", openAlertCount);
         summary.put("criticalAlertCount", criticalAlertCount);
+        summary.put("fundAnomalyCount", openAnomalies.size());
 
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("summary", summary);
@@ -161,6 +179,7 @@ public class IntradayMonitorService {
         res.put("missingNavProducts", missingNavProducts);
         res.put("riskBlocksToday", riskBlocksToday);
         res.put("pendingApprovals", pendingApprovals);
+        res.put("fundAnomalies", openAnomalies);
         return res;
     }
 
@@ -179,6 +198,7 @@ public class IntradayMonitorService {
         boolean isTradingDay = tradeCalendarService.isTradingDay(today);
         List<AlertRuleDO> rules = alertRuleMapper.selectAllEnabled();
         int triggered = 0;
+        boolean fundAnomalyScanned = false;
 
         for (AlertRuleDO rule : rules) {
             long threshold = rule.getThresholdVal() != null && rule.getThresholdVal() > 0 ? rule.getThresholdVal() : 1L;
@@ -277,6 +297,16 @@ public class IntradayMonitorService {
                                 "{\"pendingCount\":" + cnt + "}");
                         if (rec != null) {
                             triggered++;
+                        }
+                    }
+                }
+                case "FUND_ANOMALY" -> {
+                    if (!fundAnomalyScanned) {
+                        fundAnomalyScanned = true;
+                        Map<String, Object> anoRes = fundAnomalyService.scanFundAccountAnomalies(null, today);
+                        Object cntObj = anoRes.get("newAnomalies");
+                        if (cntObj instanceof Number n) {
+                            triggered += n.intValue();
                         }
                     }
                 }

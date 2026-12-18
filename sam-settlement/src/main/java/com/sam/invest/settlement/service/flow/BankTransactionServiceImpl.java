@@ -13,6 +13,8 @@ import com.sam.invest.settlement.dal.mysql.SettlementBillMapper;
 import com.sam.invest.settlement.enums.ErrorCodeConstants;
 import com.sam.invest.settlement.service.BankTransactionService;
 import com.sam.invest.settlement.service.manager.BankFlowManager;
+import com.sam.invest.system.service.DataScopeService;
+import com.sam.invest.system.service.scope.DataScopeInfo;
 import com.sam.invest.trade.dal.dataobject.TradeOrderDO;
 import com.sam.invest.trade.service.TradeOrderService;
 import lombok.RequiredArgsConstructor;
@@ -46,11 +48,15 @@ public class BankTransactionServiceImpl implements BankTransactionService {
     private final SettlementBillMapper billMapper;
     private final TradeOrderService tradeOrderService;
     private final BankFlowManager bankFlowManager;
+    private final DataScopeService dataScopeService;
 
     @Override
     public PageResult<BankTransactionDO> getFlowPage(FlowPageReqVO pageReqVO) {
+        DataScopeInfo scope = dataScopeService.getCurrentUserScope();
         Page<BankTransactionDO> page = txnMapper.selectPage(new Page<>(pageReqVO.getPageNo(), pageReqVO.getPageSize()),
                 new LambdaQueryWrapper<BankTransactionDO>()
+                        .eq(!scope.isAllOrg() && !scope.isBookRestricted(), BankTransactionDO::getBookCode, scope.getBookCode())
+                        .in(scope.isBookRestricted(), BankTransactionDO::getBookCode, scope.getAllowedBookCodes())
                         .eq(pageReqVO.getDirection() != null, BankTransactionDO::getDirection, pageReqVO.getDirection())
                         .eq(StringUtils.hasText(pageReqVO.getStatus()), BankTransactionDO::getStatus, pageReqVO.getStatus())
                         .and(StringUtils.hasText(pageReqVO.getKeyword()), w -> w
@@ -80,6 +86,7 @@ public class BankTransactionServiceImpl implements BankTransactionService {
         txn.setTxnTime(reqVO.getTxnTime() != null ? reqVO.getTxnTime() : LocalDateTime.now());
         txn.setChannel("manual");
         txn.setStatus(STATUS_UNMATCHED);
+        txn.setBookCode(dataScopeService.resolveBookForWrite(null, null));
         txn.setCreator(operator);
         txn.setUpdater(operator);
         return bankFlowManager.recordManualAndAutoMatchAtomically(txn, operator);
@@ -103,6 +110,8 @@ public class BankTransactionServiceImpl implements BankTransactionService {
         txn.setTxnTime(LocalDateTime.now());
         txn.setChannel(channelName);
         txn.setStatus(STATUS_UNMATCHED);
+        txn.setBookCode(StringUtils.hasText(bill.getBookCode()) ? bill.getBookCode()
+                : dataScopeService.resolveBookForWrite(null, bill.getOrgCode()));
         txn.setCreator(operator);
         txn.setUpdater(operator);
         bankFlowManager.recordOutflowAtomically(txn, bill, operator);

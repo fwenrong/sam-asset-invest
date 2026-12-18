@@ -412,6 +412,7 @@ public class CustomerManager {
         txn.setAfterFrozen(afterFrozen);
         txn.setOrderNo(orderNo);
         txn.setBillNo(billNo);
+        txn.setBookCode(StringUtils.hasText(acc.getBookCode()) ? acc.getBookCode() : "BOOK-HQ");
         txn.setRemark(remark);
         txnMapper.insert(txn);
     }

@@ -15,6 +15,7 @@ import com.sam.invest.settlement.dal.mysql.SettlementBillMapper;
 import com.sam.invest.settlement.dal.mysql.SettlementBounceReversalMapper;
 import com.sam.invest.settlement.enums.ErrorCodeConstants;
 import com.sam.invest.settlement.service.BankTransactionService;
+import com.sam.invest.settlement.service.FinVoucherService;
 import com.sam.invest.settlement.service.gateway.BankGatewayService;
 import com.sam.invest.settlement.service.port.ProductFeeSettledPort;
 import com.sam.invest.system.service.scope.DataScopeServiceImpl;
@@ -58,6 +59,7 @@ public class SettlementManager {
     private final BankTransactionService bankTransactionService;
     private final ObjectProvider<BankGatewayService> bankGatewayServiceProvider;
     private final ObjectProvider<ProductFeeSettledPort> productFeeSettledPortProvider;
+    private final ObjectProvider<FinVoucherService> finVoucherServiceProvider;
     private final ApplicationEventPublisher eventPublisher;
 
     @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
@@ -214,6 +216,10 @@ public class SettlementManager {
             }
             tradeOrderService.advanceStatus(bill.getOrderId(), OrderActionEnum.PAY_CONFIRM, operator, "缴款到账 " + bill.getBillNo());
         }
+        FinVoucherService voucherSvc = finVoucherServiceProvider.getIfAvailable();
+        if (voucherSvc != null) {
+            voucherSvc.postPurchaseArrivalVoucher(bill, operator);
+        }
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -246,6 +252,10 @@ public class SettlementManager {
             if (port != null) {
                 port.markFeeAccrualsSettled(bill.getBillNo(), bill.getSourceRefNo(), operator);
             }
+            FinVoucherService voucherSvc = finVoucherServiceProvider.getIfAvailable();
+            if (voucherSvc != null) {
+                voucherSvc.postPayoutSettledVoucher(bill, operator);
+            }
             return;
         }
         String bizType = switch (srcType) {
@@ -261,6 +271,10 @@ public class SettlementManager {
         fundAccountService.creditInflow(
                 bill.getCustomerId(), preferredAccId, bizType, bill.getAmount(),
                 bill.getOrderNo(), bill.getBillNo(), inflowRemark);
+        FinVoucherService voucherSvc = finVoucherServiceProvider.getIfAvailable();
+        if (voucherSvc != null) {
+            voucherSvc.postPayoutSettledVoucher(bill, operator);
+        }
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -450,6 +464,13 @@ public class SettlementManager {
         reversal.setCreator(operator);
         reversal.setUpdater(operator);
         bounceReversalMapper.insert(reversal);
+
+        if (origBankTxnNo != null || "COMPLETED".equals(origStatus)) {
+            FinVoucherService voucherSvc = finVoucherServiceProvider.getIfAvailable();
+            if (voucherSvc != null) {
+                voucherSvc.postBounceReversalVoucher(locked, reversalNo, operator);
+            }
+        }
 
         eventPublisher.publishEvent(RealtimeEventCmd.builder()
                 .topic(RealtimeEventCmd.TOPIC_SETTLE)

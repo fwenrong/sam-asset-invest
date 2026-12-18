@@ -151,6 +151,8 @@ public class AdminRoleServiceImpl implements AdminRoleService {
         role.setDataScope(scope);
         role.setScopeProductTypes(StringUtils.hasText(reqVO.getScopeProductTypes())
                 ? reqVO.getScopeProductTypes().trim() : null);
+        role.setScopeBookCodes(StringUtils.hasText(reqVO.getScopeBookCodes())
+                ? reqVO.getScopeBookCodes().trim().toUpperCase() : null);
         role.setRemark(reqVO.getRemark());
     }
 
@@ -186,6 +188,7 @@ public class AdminRoleServiceImpl implements AdminRoleService {
         vo.setStatus(role.getStatus());
         vo.setDataScope(StringUtils.hasText(role.getDataScope()) ? role.getDataScope() : "ALL");
         vo.setScopeProductTypes(role.getScopeProductTypes());
+        vo.setScopeBookCodes(role.getScopeBookCodes());
         vo.setRemark(role.getRemark());
         vo.setCreateTime(role.getCreateTime());
         return vo;

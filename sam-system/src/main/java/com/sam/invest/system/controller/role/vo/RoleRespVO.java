@@ -14,6 +14,7 @@ public class RoleRespVO {
     private Integer status;
     private String dataScope;
     private String scopeProductTypes;
+    private String scopeBookCodes;
     private String remark;
     private LocalDateTime createTime;
 }

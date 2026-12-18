@@ -129,4 +129,8 @@ public class ProductSaveReqVO {
     /** 发行/管理机构编码（默认当前操作员机构） */
     @Size(max = 32, message = "机构编码最长 32 字符")
     private String orgCode;
+
+    /** 独立财务账套编码（可选，默认按机构映射） */
+    @Size(max = 32, message = "账套编码最长 32 字符")
+    private String bookCode;
 }

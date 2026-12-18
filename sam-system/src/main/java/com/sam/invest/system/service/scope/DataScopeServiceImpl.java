@@ -2,9 +2,11 @@ package com.sam.invest.system.service.scope;
 
 import cn.dev33.satoken.stp.StpUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.sam.invest.system.dal.dataobject.FinLedgerBookDO;
 import com.sam.invest.system.dal.dataobject.SysRoleDO;
 import com.sam.invest.system.dal.dataobject.SysUserDO;
 import com.sam.invest.system.dal.dataobject.SysUserRoleDO;
+import com.sam.invest.system.dal.mysql.FinLedgerBookMapper;
 import com.sam.invest.system.dal.mysql.SysRoleMapper;
 import com.sam.invest.system.dal.mysql.SysUserMapper;
 import com.sam.invest.system.dal.mysql.SysUserRoleMapper;
@@ -30,6 +32,7 @@ public class DataScopeServiceImpl implements DataScopeService {
     private final SysUserMapper userMapper;
     private final SysUserRoleMapper userRoleMapper;
     private final SysRoleMapper roleMapper;
+    private final FinLedgerBookMapper bookMapper;
 
     @Override
     public DataScopeInfo getCurrentUserScope() {
@@ -42,6 +45,9 @@ public class DataScopeServiceImpl implements DataScopeService {
             return DataScopeInfo.systemUnrestricted();
         }
         String userOrg = normalizeOrg(user.getOrgCode());
+        FinLedgerBookDO orgBook = bookMapper.selectActiveByOrgCode(userOrg);
+        String userBook = orgBook != null && StringUtils.hasText(orgBook.getBookCode())
+                ? orgBook.getBookCode() : DataScopeInfo.DEFAULT_BOOK;
         List<Long> roleIds = userRoleMapper.selectList(new LambdaQueryWrapper<SysUserRoleDO>()
                         .eq(SysUserRoleDO::getUserId, userId)).stream()
                 .map(SysUserRoleDO::getRoleId).toList();
@@ -50,8 +56,10 @@ public class DataScopeServiceImpl implements DataScopeService {
                     .userId(userId)
                     .username(user.getUsername())
                     .orgCode(userOrg)
+                    .bookCode(userBook)
                     .dataScope(DataScopeInfo.SCOPE_SELF)
                     .allowedProductTypes(null)
+                    .allowedBookCodes(Set.of(userBook))
                     .build();
         }
         List<SysRoleDO> roles = roleMapper.selectList(new LambdaQueryWrapper<SysRoleDO>()
@@ -62,8 +70,10 @@ public class DataScopeServiceImpl implements DataScopeService {
                     .userId(userId)
                     .username(user.getUsername())
                     .orgCode(userOrg)
+                    .bookCode(userBook)
                     .dataScope(DataScopeInfo.SCOPE_SELF)
                     .allowedProductTypes(null)
+                    .allowedBookCodes(Set.of(userBook))
                     .build();
         }
 
@@ -71,6 +81,7 @@ public class DataScopeServiceImpl implements DataScopeService {
         String bestScope = DataScopeInfo.SCOPE_SELF;
         boolean hasUnrestrictedProductRole = false;
         Set<Integer> unionProductTypes = new HashSet<>();
+        Set<String> unionBookCodes = new HashSet<>();
         for (SysRoleDO role : roles) {
             if ("super_admin".equals(role.getCode())) {
                 bestScope = DataScopeInfo.SCOPE_ALL;
@@ -95,16 +106,28 @@ public class DataScopeServiceImpl implements DataScopeService {
                     }
                 }
             }
+            if (StringUtils.hasText(role.getScopeBookCodes())) {
+                for (String bk : role.getScopeBookCodes().split(",")) {
+                    String b = bk.trim().toUpperCase();
+                    if (!b.isEmpty()) {
+                        unionBookCodes.add(b);
+                    }
+                }
+            }
         }
         Set<Integer> finalProductTypes = hasUnrestrictedProductRole || unionProductTypes.isEmpty()
                 ? null : Collections.unmodifiableSet(unionProductTypes);
+        Set<String> finalBookCodes = DataScopeInfo.SCOPE_ALL.equalsIgnoreCase(bestScope)
+                ? null : (unionBookCodes.isEmpty() ? Set.of(userBook) : Collections.unmodifiableSet(unionBookCodes));
 
         return DataScopeInfo.builder()
                 .userId(userId)
                 .username(user.getUsername())
                 .orgCode(userOrg)
+                .bookCode(userBook)
                 .dataScope(bestScope)
                 .allowedProductTypes(finalProductTypes)
+                .allowedBookCodes(finalBookCodes)
                 .build();
     }
 
@@ -160,6 +183,32 @@ public class DataScopeServiceImpl implements DataScopeService {
             throw ErrorCodeConstants.DATA_SCOPE_FORBIDDEN.exception();
         }
         return normalizedReq;
+    }
+
+    @Override
+    public void checkBook(String bookCode) {
+        DataScopeInfo scope = getCurrentUserScope();
+        if (!scope.isBookAllowed(bookCode)) {
+            throw ErrorCodeConstants.DATA_SCOPE_FORBIDDEN.exception();
+        }
+    }
+
+    @Override
+    public String resolveBookForWrite(String requestedBookCode, String effectiveOrgCode) {
+        DataScopeInfo scope = getCurrentUserScope();
+        if (StringUtils.hasText(requestedBookCode)) {
+            String normBook = requestedBookCode.trim().toUpperCase();
+            if (!scope.isBookAllowed(normBook)) {
+                throw ErrorCodeConstants.DATA_SCOPE_FORBIDDEN.exception();
+            }
+            return normBook;
+        }
+        String normOrg = normalizeOrg(effectiveOrgCode);
+        FinLedgerBookDO orgBook = bookMapper.selectActiveByOrgCode(normOrg);
+        if (orgBook != null && StringUtils.hasText(orgBook.getBookCode())) {
+            return orgBook.getBookCode();
+        }
+        return StringUtils.hasText(scope.getBookCode()) ? scope.getBookCode() : DataScopeInfo.DEFAULT_BOOK;
     }
 
     private Long safeLoginUserId() {

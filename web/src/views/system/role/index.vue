@@ -15,6 +15,7 @@ import {
   type RoleRow,
   type RoleSave,
 } from '@/api/system'
+import { listLedgerBooks, type FinLedgerBookRow } from '@/api/book'
 
 const userStore = useUserStore()
 
@@ -33,8 +34,10 @@ const form = reactive({
   sort: 0 as number,
   dataScope: 'ALL',
   scopeProductTypes: [] as number[],
+  scopeBookCodes: [] as string[],
   remark: '',
 })
+const books = ref<FinLedgerBookRow[]>([])
 
 const PRODUCT_TYPE_OPTS = [
   { label: '股票型(0)', value: 0 },
@@ -53,9 +56,13 @@ function isBuiltIn(row: RoleRow) {
 async function load() {
   loading.value = true
   try {
-    const data = await getRolePage({ ...query })
+    const [data, bookList] = await Promise.all([
+      getRolePage({ ...query }),
+      listLedgerBooks().catch(() => [] as FinLedgerBookRow[]),
+    ])
     rows.value = data.list
     total.value = Number(data.total)
+    books.value = bookList
   } finally {
     loading.value = false
   }
@@ -63,7 +70,7 @@ async function load() {
 
 function openCreate() {
   dialogTitle.value = '新增角色'
-  Object.assign(form, { id: undefined, name: '', code: '', sort: 0, dataScope: 'ALL', scopeProductTypes: [], remark: '' })
+  Object.assign(form, { id: undefined, name: '', code: '', sort: 0, dataScope: 'ALL', scopeProductTypes: [], scopeBookCodes: [], remark: '' })
   dialogVisible.value = true
 }
 
@@ -72,6 +79,9 @@ function openEdit(row: RoleRow) {
   const pts = row.scopeProductTypes
     ? row.scopeProductTypes.split(',').map((s) => Number(s.trim())).filter((n) => !Number.isNaN(n))
     : []
+  const bks = row.scopeBookCodes
+    ? row.scopeBookCodes.split(',').map((s) => s.trim()).filter(Boolean)
+    : []
   Object.assign(form, {
     id: row.id,
     name: row.name,
@@ -79,6 +89,7 @@ function openEdit(row: RoleRow) {
     sort: row.sort,
     dataScope: row.dataScope || 'ALL',
     scopeProductTypes: pts,
+    scopeBookCodes: bks,
     remark: row.remark || '',
   })
   dialogVisible.value = true
@@ -98,6 +109,7 @@ async function save() {
       sort: form.sort,
       dataScope: form.dataScope,
       scopeProductTypes: form.scopeProductTypes.length ? form.scopeProductTypes.join(',') : '',
+      scopeBookCodes: form.scopeBookCodes.length ? form.scopeBookCodes.join(',') : '',
       remark: form.remark || undefined,
     }
     if (form.id) {
@@ -230,6 +242,9 @@ onMounted(load)
             <span v-if="(row as RoleRow).scopeProductTypes" style="margin-left: 6px; font-size: 12px; color: var(--text-3)">
               产品线:[{{ (row as RoleRow).scopeProductTypes }}]
             </span>
+            <span v-if="(row as RoleRow).scopeBookCodes" style="margin-left: 6px; font-size: 12px; color: var(--text-3)">
+              账套:[{{ (row as RoleRow).scopeBookCodes }}]
+            </span>
           </template>
         </el-table-column>
         <el-table-column prop="sort" label="排序" width="80" align="center" />
@@ -293,6 +308,11 @@ onMounted(load)
         <el-form-item label="限定产品线">
           <el-select v-model="form.scopeProductTypes" multiple clearable placeholder="留空表示不限全部产品类型" style="width: 100%">
             <el-option v-for="o in PRODUCT_TYPE_OPTS" :key="o.value" :label="o.label" :value="o.value" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="限定账套">
+          <el-select v-model="form.scopeBookCodes" multiple clearable allow-create filterable placeholder="留空表示按用户所属机构默认账套" style="width: 100%">
+            <el-option v-for="b in books" :key="b.bookCode" :label="`${b.bookCode} · ${b.bookName}`" :value="b.bookCode" />
           </el-select>
         </el-form-item>
         <el-form-item label="备注">

@@ -45,5 +45,8 @@
   - 暴露 `/actuator/health`（含 `samBusiness` 探针）及业务 Prometheus 指标。
 - [x] **P2-2：全链路 MDC TraceId、Service/Manager 最小原子事务重构与 CI 全链路自动化门禁**
   - 所有 9 个业务模块落地 `service.manager.*Manager` 最小原子事务边界；全部 SQL 脚本归并整理至 `db/init/`；`scripts/verify-all.mjs` 与 `.github/workflows/ci.yml` 打通空库初始化 + P0/P1/并发/压测 + 备份恢复全自动验证门禁。
-- [ ] **P2-3：监管合规报送与多法人账套隔离（演进项）**
-  - 反洗钱大额/可疑交易报送报文导出、多机构独立财务账套隔离及更细粒度的资金账户异常监控。
+- [x] **P2-3：监管合规报送与多法人账套隔离（演进项）**
+  - *已完成*：
+    1. **多法人独立财务账套隔离**：新增 `fin_ledger_book`（独立法人编码、统一社会信用代码、人行报送机构码、独立自然人/机构 AML 阈值）与 `fin_voucher_entry` 复式凭证分录表；`sys_role` 新增 `scope_book_codes` 并通过 `DataScopeService.checkBook` / `resolveBookForWrite` 在客户资金户、资金流水、基金产品、费用计提、清算单、银行流水及财务凭证间建立全链路 `book_code` 账套隔离；`SettlementManager` 与 `TaServiceImpl` 自动过账申购到账、返款/费用划付、跨日退票冲正与日计提凭证，`BankFlowManager.autoMatch` 强制禁止跨账套现金勾兑，`FinVoucherController` 提供分账套复式分录查询与科目试算平衡（`SUM(debit) == SUM(credit)`）；
+    2. **更细粒度的资金账户异常监控**：新增 `fund_account_anomaly` 台账与 `FundAnomalyServiceImpl` 扫描引擎，覆盖短时快进快出（`FAST_IN_OUT`）、中额多笔拆单规避大额标准（`STRUCTURED_SPLIT`）、长期睡眠户突发大额启用（`DORMANT_REACTIVATED`）、高频银行卡四要素认证失败（`FREQ_VERIFY_FAIL`）与异常透支/超额冻结（`OVERFREEZE_OR_SPIKE`），联动 4 条 `FUND_ANOMALY` 告警规则自动写站内通知 + SSE 推送，支持异常核查处置与一键升级转 AML 可疑报告；
+    3. **反洗钱大额/可疑交易监管报送与标准 XML 导出**：新增 `aml_report_record` 台账、`AmlReportServiceImpl` 与 `AmlXmlBuilder`，支持按账套分别对自然人 `0503` 与机构 `0502` 大额交易（LVTR）及黑名单/异常账户可疑交易（STR）自动筛查，生成符合 PBOC-JR-0053 规范的 UTF-8 XML 报送包（`/aml/**`、`/export/aml-xml`、`/export/aml-ledger`、`/export/fin-vouchers`），强制写入 `export_record` SHA-256 不可篡改审计摘要并支持人行回执核销（`SUBMITTED`）。

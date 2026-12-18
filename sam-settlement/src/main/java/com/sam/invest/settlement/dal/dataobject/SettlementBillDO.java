@@ -93,4 +93,7 @@ public class SettlementBillDO extends BaseDO {
 
     /** 清算机构编码 */
     private String orgCode;
+
+    /** 独立财务账套编码 */
+    private String bookCode;
 }

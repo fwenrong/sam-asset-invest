@@ -47,4 +47,7 @@ public class CustomerFundAccountDO extends BaseDO {
 
     /** 最近认证时间 */
     private java.time.LocalDateTime verifyTime;
+
+    /** 归属独立财务账套编码 */
+    private String bookCode;
 }

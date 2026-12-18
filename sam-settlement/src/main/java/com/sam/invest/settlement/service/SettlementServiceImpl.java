@@ -262,6 +262,7 @@ public class SettlementServiceImpl implements SettlementService {
         bill.setDividendDetailId(dividendDetailId);
         bill.setCustomerId(order.getCustomerId());
         bill.setCustomerName(order.getCustomerName());
+        bill.setProductId(order.getProductId());
         bill.setAmount(order.getAmount());
         bill.setOrgCode(DataScopeServiceImpl.normalizeOrg(order.getOrgCode()));
         fillBankInfo(bill, order.getCustomerId());
@@ -383,6 +384,8 @@ public class SettlementServiceImpl implements SettlementService {
         DataScopeInfo scope = dataScopeService.getCurrentUserScope();
         LambdaQueryWrapper<SettlementBillDO> qw = new LambdaQueryWrapper<SettlementBillDO>()
                 .eq(!scope.isAllOrg(), SettlementBillDO::getOrgCode, scope.getOrgCode())
+                .eq(!scope.isAllOrg() && !scope.isBookRestricted(), SettlementBillDO::getBookCode, scope.getBookCode())
+                .in(scope.isBookRestricted(), SettlementBillDO::getBookCode, scope.getAllowedBookCodes())
                 .eq(bizType != null, SettlementBillDO::getBizType, bizType)
                 .eq(StringUtils.hasText(status), SettlementBillDO::getStatus, status)
                 .and(StringUtils.hasText(keyword), w -> w
@@ -449,6 +452,7 @@ public class SettlementServiceImpl implements SettlementService {
         bill.setOrderNo(order.getOrderNo());
         bill.setCustomerId(order.getCustomerId());
         bill.setCustomerName(order.getCustomerName());
+        bill.setProductId(order.getProductId());
         bill.setAmount(order.getAmount());
         bill.setOrgCode(DataScopeServiceImpl.normalizeOrg(order.getOrgCode()));
         fillBankInfo(bill, order.getCustomerId());
@@ -463,6 +467,15 @@ public class SettlementServiceImpl implements SettlementService {
      */
     private void fillChannelAccount(SettlementBillDO bill, Long productId) {
         ProductDO product = productService.getValidProduct(productId);
+        if (bill.getProductId() == null) {
+            bill.setProductId(product.getId());
+        }
+        if (!StringUtils.hasText(bill.getOrgCode()) && StringUtils.hasText(product.getOrgCode())) {
+            bill.setOrgCode(DataScopeServiceImpl.normalizeOrg(product.getOrgCode()));
+        }
+        bill.setBookCode(StringUtils.hasText(product.getBookCode())
+                ? product.getBookCode()
+                : dataScopeService.resolveBookForWrite(null, bill.getOrgCode()));
         boolean purchase = bill.getBizType() != null && bill.getBizType() == BIZ_PURCHASE_BILL;
         bill.setChannelBankName(purchase ? product.getRaiseBankName() : product.getProductBankName());
         bill.setChannelAccountNo(purchase ? product.getRaiseBankAccountNo() : product.getProductBankAccountNo());
@@ -484,6 +497,9 @@ public class SettlementServiceImpl implements SettlementService {
             throw ErrorCodeConstants.BILL_NOT_EXISTS.exception();
         }
         dataScopeService.checkOrg(bill.getOrgCode());
+        if (StringUtils.hasText(bill.getBookCode())) {
+            dataScopeService.checkBook(bill.getBookCode());
+        }
         return bill;
     }
 

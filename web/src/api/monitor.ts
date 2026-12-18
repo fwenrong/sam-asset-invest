@@ -87,6 +87,56 @@ export function getUnreadAlertCount() {
   }>
 }
 
+export interface FundAnomalyRow {
+  id: string
+  anomalyNo: string
+  bookCode: string
+  orgCode: string
+  customerId: string
+  customerName: string
+  fundAccountId: string
+  accountNo: string
+  anomalyType: string
+  severity: string
+  triggerAmountFen: string
+  txnCount: number
+  windowHours: number
+  summary: string
+  status: string
+  relatedAlertNo?: string
+  relatedAmlReportNo?: string
+  handledBy?: string
+  handledTime?: string
+  handleRemark?: string
+  createTime: string
+}
+
+export function getFundAnomaliesPage(params: {
+  bookCode?: string
+  anomalyType?: string
+  status?: string
+  severity?: string
+  pageNo: number
+  pageSize: number
+}) {
+  return request.get('/monitor/fund-anomalies/page', { params }) as Promise<{
+    total: number
+    list: FundAnomalyRow[]
+  }>
+}
+
+export function scanFundAnomalies(params?: { bookCode?: string; bizDate?: string }) {
+  return request.post('/monitor/fund-anomalies/scan', null, { params }) as Promise<Record<string, any>>
+}
+
+export function handleFundAnomaly(id: string, data: {
+  targetStatus: string
+  handleRemark?: string
+  escalateToAml?: boolean
+}) {
+  return request.post(`/monitor/fund-anomalies/${id}/handle`, data) as Promise<FundAnomalyRow>
+}
+
 export function ackAlert(id: string) {
   return request.post(`/alert/${id}/ack`) as Promise<AlertRecordRow>
 }

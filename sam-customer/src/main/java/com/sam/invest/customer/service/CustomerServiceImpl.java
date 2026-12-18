@@ -123,6 +123,9 @@ public class CustomerServiceImpl implements CustomerService {
             customer.setProfessionalInvestor(0);
         }
         CustomerFundAccountDO initAccount = buildBankAccountEntity(reqVO, null);
+        if (initAccount != null) {
+            initAccount.setBookCode(dataScopeService.resolveBookForWrite(null, customer.getOrgCode()));
+        }
         return customerManager.createCustomerAtomically(customer, initAccount);
     }
 
@@ -147,6 +150,9 @@ public class CustomerServiceImpl implements CustomerService {
         }
         copyFromReq(reqVO, customer);
         CustomerFundAccountDO newBankAccount = hasNewBankAccount ? buildBankAccountEntity(reqVO, customer.getId()) : null;
+        if (newBankAccount != null) {
+            newBankAccount.setBookCode(dataScopeService.resolveBookForWrite(null, customer.getOrgCode()));
+        }
         customerManager.updateCustomerAtomically(customer, newBankAccount);
     }
 
@@ -168,6 +174,7 @@ public class CustomerServiceImpl implements CustomerService {
             account.setBalance(0L);
             account.setFrozenBalance(0L);
             account.setStatus(0);
+            account.setBookCode(dataScopeService.resolveBookForWrite(null, customer.getOrgCode()));
             customerManager.upsertCustomerBankAccountAtomically(account, null, null, null, null, null, getUsernameOrSystem());
             return;
         }
@@ -302,6 +309,7 @@ public class CustomerServiceImpl implements CustomerService {
         vo.setVerifyMobile(account.getVerifyMobile());
         vo.setVerifyChannel(account.getVerifyChannel());
         vo.setVerifyTime(account.getVerifyTime());
+        vo.setBookCode(StringUtils.hasText(account.getBookCode()) ? account.getBookCode() : "BOOK-HQ");
         return vo;
     }
 }

@@ -37,5 +37,8 @@ public class CustomerFundTxnDO extends BaseDO {
 
     private String billNo;
 
+    /** 归属独立财务账套编码 */
+    private String bookCode;
+
     private String remark;
 }

@@ -141,6 +141,7 @@ export interface RoleRow {
   status: number
   dataScope?: string
   scopeProductTypes?: string
+  scopeBookCodes?: string
   remark?: string
   createTime: string
 }
@@ -162,6 +163,7 @@ export interface RoleSave {
   status?: number
   dataScope?: string
   scopeProductTypes?: string
+  scopeBookCodes?: string
   remark?: string
 }
 

@@ -270,6 +270,7 @@ try {
     'scripts/p1-fee-mf-dividend-test.mjs',
     'scripts/p1-gateway-bounce-reversal-test.mjs',
     'scripts/p2-lifecycle-test.mjs',
+    'scripts/p2-compliance-multibook-test.mjs',
   ]) {
     console.log(`\n--> node ${script}`);
     execFileSync(process.execPath, [script], { env, stdio: 'inherit' });
