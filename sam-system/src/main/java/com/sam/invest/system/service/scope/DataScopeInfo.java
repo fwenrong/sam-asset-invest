@@ -56,16 +56,16 @@ public class DataScopeInfo {
     }
 
     public boolean isBookRestricted() {
-        return !isAllOrg() && allowedBookCodes != null && !allowedBookCodes.isEmpty();
+        return allowedBookCodes != null && !allowedBookCodes.isEmpty();
     }
 
     public boolean isBookAllowed(String targetBookCode) {
-        if (isAllOrg()) {
-            return true;
-        }
         String norm = (targetBookCode == null || targetBookCode.isBlank()) ? DEFAULT_BOOK : targetBookCode.trim().toUpperCase();
         if (allowedBookCodes != null && !allowedBookCodes.isEmpty()) {
             return allowedBookCodes.contains(norm);
+        }
+        if (isAllOrg()) {
+            return true;
         }
         String own = (bookCode == null || bookCode.isBlank()) ? DEFAULT_BOOK : bookCode.trim().toUpperCase();
         return own.equals(norm);

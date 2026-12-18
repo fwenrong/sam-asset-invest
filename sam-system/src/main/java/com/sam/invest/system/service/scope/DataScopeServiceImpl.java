@@ -80,12 +80,14 @@ public class DataScopeServiceImpl implements DataScopeService {
         // 多角色合并取最大权限并集（ALL > ORG > SELF）
         String bestScope = DataScopeInfo.SCOPE_SELF;
         boolean hasUnrestrictedProductRole = false;
+        boolean hasUnrestrictedBookRole = false;
         Set<Integer> unionProductTypes = new HashSet<>();
         Set<String> unionBookCodes = new HashSet<>();
         for (SysRoleDO role : roles) {
             if ("super_admin".equals(role.getCode())) {
                 bestScope = DataScopeInfo.SCOPE_ALL;
                 hasUnrestrictedProductRole = true;
+                hasUnrestrictedBookRole = true;
                 break;
             }
             String roleScope = StringUtils.hasText(role.getDataScope())
@@ -106,7 +108,11 @@ public class DataScopeServiceImpl implements DataScopeService {
                     }
                 }
             }
-            if (StringUtils.hasText(role.getScopeBookCodes())) {
+            if (!StringUtils.hasText(role.getScopeBookCodes())) {
+                if (DataScopeInfo.SCOPE_ALL.equalsIgnoreCase(roleScope)) {
+                    hasUnrestrictedBookRole = true;
+                }
+            } else {
                 for (String bk : role.getScopeBookCodes().split(",")) {
                     String b = bk.trim().toUpperCase();
                     if (!b.isEmpty()) {
@@ -117,7 +123,7 @@ public class DataScopeServiceImpl implements DataScopeService {
         }
         Set<Integer> finalProductTypes = hasUnrestrictedProductRole || unionProductTypes.isEmpty()
                 ? null : Collections.unmodifiableSet(unionProductTypes);
-        Set<String> finalBookCodes = DataScopeInfo.SCOPE_ALL.equalsIgnoreCase(bestScope)
+        Set<String> finalBookCodes = hasUnrestrictedBookRole
                 ? null : (unionBookCodes.isEmpty() ? Set.of(userBook) : Collections.unmodifiableSet(unionBookCodes));
 
         return DataScopeInfo.builder()

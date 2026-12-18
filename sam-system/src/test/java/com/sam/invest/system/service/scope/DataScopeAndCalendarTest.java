@@ -116,6 +116,15 @@ class DataScopeAndCalendarTest {
             assertEquals(ErrorCodeConstants.DATA_SCOPE_FORBIDDEN.getCode(), orgEx.getCode());
             assertThrows(ServiceException.class, () -> svc.checkProductType(0));
             assertThrows(ServiceException.class, () -> svc.checkBook("BOOK-HQ"));
+
+            // Role with dataScope=ALL and explicit scopeBookCodes preserves book restriction
+            rOrg.setDataScope("ALL");
+            rOrg.setScopeBookCodes("BOOK-SH,BOOK-SZ");
+            rSelf.setScopeBookCodes("BOOK-SH");
+            DataScopeInfo allOrgRestrictedBook = svc.getCurrentUserScope();
+            assertEquals("ALL", allOrgRestrictedBook.getDataScope());
+            assertTrue(allOrgRestrictedBook.isBookRestricted());
+            assertEquals(Set.of("BOOK-SH", "BOOK-SZ"), allOrgRestrictedBook.getAllowedBookCodes());
         }
     }
 

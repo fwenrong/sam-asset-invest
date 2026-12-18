@@ -2,6 +2,8 @@ package com.sam.invest.settlement.service;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.baomidou.mybatisplus.core.conditions.Wrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.sam.invest.common.exception.ServiceException;
 import com.sam.invest.common.sequence.SerialService;
 import com.sam.invest.settlement.dal.dataobject.FinVoucherEntryDO;
@@ -20,6 +22,7 @@ import org.mockito.ArgumentCaptor;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -133,5 +136,31 @@ class FinVoucherAndBookIsolationTest {
         assertEquals(500000L, tb.get("totalCreditFen"));
         assertEquals(2L, tb.get("entryCount"));
         assertEquals(Boolean.TRUE, tb.get("balanced"));
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    void getVoucherPageQueriesAllAllowedBooksWhenBookParamOmitted() {
+        FinVoucherEntryMapper mapper = mock(FinVoucherEntryMapper.class);
+        FinVoucherManager manager = mock(FinVoucherManager.class);
+        SerialService serialService = mock(SerialService.class);
+        DataScopeService dataScopeService = mock(DataScopeService.class);
+        FinLedgerBookService bookService = mock(FinLedgerBookService.class);
+
+        DataScopeInfo multiBookScope = DataScopeInfo.builder()
+                .userId(12L).username("sh_ops").orgCode("SH_CORP").bookCode("BOOK-SH")
+                .dataScope("ORG").allowedBookCodes(Set.of("BOOK-SH", "BOOK-SZ")).build();
+        when(dataScopeService.getCurrentUserScope()).thenReturn(multiBookScope);
+        when(mapper.selectPage(any(Page.class), any(Wrapper.class))).thenAnswer(i -> i.getArgument(0));
+
+        FinVoucherServiceImpl svc = new FinVoucherServiceImpl(
+                mapper, manager, serialService, dataScopeService, bookService);
+        svc.getVoucherPage(null, null, null, null, null, 1, 10);
+
+        ArgumentCaptor<Wrapper<FinVoucherEntryDO>> qwCap = ArgumentCaptor.forClass(Wrapper.class);
+        verify(mapper).selectPage(any(Page.class), qwCap.capture());
+        String sqlSeg = qwCap.getValue().getSqlSegment();
+        assertTrue(sqlSeg != null && sqlSeg.contains("IN"),
+                "Multi-book user querying without explicit bookCode must filter via IN(allowedBookCodes): " + sqlSeg);
     }
 }

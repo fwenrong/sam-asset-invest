@@ -110,13 +110,13 @@ public class FinVoucherServiceImpl implements FinVoucherService {
                                                         LocalDate beginDate, LocalDate endDate,
                                                         String keyword, int pageNo, int pageSize) {
         DataScopeInfo scope = dataScopeService.getCurrentUserScope();
-        String effectiveBook = resolveQueryBook(bookCode, scope);
+        String explicitBook = resolveExplicitBook(bookCode);
         LambdaQueryWrapper<FinVoucherEntryDO> qw = new LambdaQueryWrapper<FinVoucherEntryDO>()
-                .eq(StringUtils.hasText(effectiveBook), FinVoucherEntryDO::getBookCode, effectiveBook)
-                .eq(!scope.isAllOrg() && !StringUtils.hasText(effectiveBook) && !scope.isBookRestricted(),
-                        FinVoucherEntryDO::getBookCode, scope.getBookCode())
-                .in(!StringUtils.hasText(effectiveBook) && scope.isBookRestricted(),
+                .eq(StringUtils.hasText(explicitBook), FinVoucherEntryDO::getBookCode, explicitBook)
+                .in(!StringUtils.hasText(explicitBook) && scope.isBookRestricted(),
                         FinVoucherEntryDO::getBookCode, scope.getAllowedBookCodes())
+                .eq(!scope.isAllOrg() && !StringUtils.hasText(explicitBook) && !scope.isBookRestricted(),
+                        FinVoucherEntryDO::getBookCode, scope.getBookCode())
                 .eq(StringUtils.hasText(voucherType), FinVoucherEntryDO::getVoucherType, voucherType)
                 .ge(beginDate != null, FinVoucherEntryDO::getBizDate, beginDate)
                 .le(endDate != null, FinVoucherEntryDO::getBizDate, endDate)
@@ -132,7 +132,7 @@ public class FinVoucherServiceImpl implements FinVoucherService {
     @Override
     public Map<String, Object> getTrialBalance(String bookCode, LocalDate beginDate, LocalDate endDate) {
         DataScopeInfo scope = dataScopeService.getCurrentUserScope();
-        String effectiveBook = resolveQueryBook(bookCode, scope);
+        String effectiveBook = resolveExplicitBook(bookCode);
         if (!StringUtils.hasText(effectiveBook)) {
             effectiveBook = StringUtils.hasText(scope.getBookCode())
                     ? scope.getBookCode() : DataScopeInfo.DEFAULT_BOOK;
@@ -161,13 +161,13 @@ public class FinVoucherServiceImpl implements FinVoucherService {
         return res;
     }
 
-    private String resolveQueryBook(String requestedBookCode, DataScopeInfo scope) {
+    private String resolveExplicitBook(String requestedBookCode) {
         if (StringUtils.hasText(requestedBookCode)) {
             String norm = requestedBookCode.trim().toUpperCase();
             dataScopeService.checkBook(norm);
             return norm;
         }
-        return scope.isAllOrg() ? null : scope.getBookCode();
+        return null;
     }
 
     private String resolveBook(String explicitBook, String orgCode) {
