@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { getBankBranches, getBankHeads, type BankBranchOpt, type BankHead } from '@/api/bank'
 
 /**
@@ -87,7 +87,42 @@ function onBranchChange(no: string) {
   }
 }
 
-onMounted(() => loadHeads(''))
+async function syncFromProps() {
+  const no = props.bankNo?.trim() || ''
+  if (!no) {
+    selectedHead.value = ''
+    selectedBranch.value = ''
+    branchOptions.value = []
+    return
+  }
+  if (no === selectedBranch.value || (!selectedBranch.value && no === selectedHead.value)) {
+    return
+  }
+  if (headOptions.value.length === 0) {
+    await loadHeads('')
+  }
+  if (!headOptions.value.some((h) => h.bankNo === no)) {
+    headOptions.value = [
+      { bankNo: no, bankName: props.bankName?.trim() || no, bankCode: '' },
+      ...headOptions.value,
+    ]
+  }
+  selectedHead.value = no
+  selectedBranch.value = ''
+  branchOptions.value = []
+}
+
+watch(
+  () => [props.bankNo, props.bankName],
+  () => {
+    void syncFromProps()
+  },
+)
+
+onMounted(async () => {
+  await loadHeads('')
+  await syncFromProps()
+})
 </script>
 
 <template>
