@@ -183,4 +183,46 @@ class DividendServiceImplTest {
         verify(dividendManager, org.mockito.Mockito.times(2)).updateXdCheckAtomically(
                 anyLong(), any(), any(), eq("WARN"), any(), any());
     }
+
+    @Test
+    void payRevertsPlanToGeneratedWhenAnyDetailFailsToAllowRetry() {
+        DividendPlanMapper planMapper = mock(DividendPlanMapper.class);
+        DividendDetailMapper detailMapper = mock(DividendDetailMapper.class);
+        DividendMethodChangeMapper methodChangeMapper = mock(DividendMethodChangeMapper.class);
+        ProductService productService = mock(ProductService.class);
+        CustomerService customerService = mock(CustomerService.class);
+        HoldingService holdingService = mock(HoldingService.class);
+        SerialService serialService = mock(SerialService.class);
+        TradeCalendarService calendarService = mock(TradeCalendarService.class);
+        DataScopeService dataScopeService = mock(DataScopeService.class);
+        ApprovalPolicyChecker approvalChecker = mock(ApprovalPolicyChecker.class);
+        DividendManager dividendManager = mock(DividendManager.class);
+
+        DividendPlanDO plan = new DividendPlanDO();
+        plan.setId(61L);
+        plan.setPlanNo("FH26121900001");
+        plan.setProductId(2L);
+        plan.setStatus("GENERATED");
+        plan.setTotalAmount(20_000L);
+        when(planMapper.selectById(61L)).thenReturn(plan);
+        when(productService.getValidProduct(2L)).thenReturn(new ProductDO());
+        when(dividendManager.claimPlanForPayNewTx(eq(61L), any())).thenReturn(plan);
+
+        DividendDetailDO d1 = new DividendDetailDO();
+        d1.setId(101L);
+        DividendDetailDO d2 = new DividendDetailDO();
+        d2.setId(102L);
+        when(detailMapper.selectPendingByPlanAfterId(eq(61L), eq(0L), anyInt())).thenReturn(List.of(d1, d2));
+        when(detailMapper.selectPendingByPlanAfterId(eq(61L), eq(102L), anyInt())).thenReturn(List.of());
+        org.mockito.Mockito.doNothing().when(dividendManager).paySingleDetailNewTx(eq(plan), eq(d1), any());
+        org.mockito.Mockito.doThrow(new ServiceException(500, "reinvest nav missing"))
+                .when(dividendManager).paySingleDetailNewTx(eq(plan), eq(d2), any());
+
+        DividendServiceImpl svc = new DividendServiceImpl(
+                planMapper, detailMapper, methodChangeMapper, productService, customerService,
+                holdingService, serialService, calendarService, dataScopeService, approvalChecker, dividendManager);
+
+        assertThrows(ServiceException.class, () -> svc.pay(61L));
+        verify(dividendManager).revertPlanToGeneratedNewTx(eq(61L), any());
+    }
 }

@@ -141,6 +141,12 @@ public class DividendManager {
         return p;
     }
 
+    /** 部分明细发放失败时将方案回退为 GENERATED，便于排障后仅补发未成功的 PENDING 明细 */
+    @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
+    public void revertPlanToGeneratedNewTx(Long planId, String operator) {
+        claimStatus(planId, "PAID", "GENERATED", operator);
+    }
+
     @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
     public void paySingleDetailNewTx(DividendPlanDO plan, DividendDetailDO detail, String operator) {
         int claimed = detailMapper.update(null, new LambdaUpdateWrapper<DividendDetailDO>()

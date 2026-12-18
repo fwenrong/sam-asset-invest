@@ -272,7 +272,8 @@ public class DividendServiceImpl implements DividendService {
             afterId = chunk.get(chunk.size() - 1).getId();
         }
         if (failed > 0) {
-            throw new ServiceException(500, "部分分红明细发放失败，失败笔数：" + failed);
+            dividendManager.revertPlanToGeneratedNewTx(planId, operator);
+            throw new ServiceException(500, "部分分红明细发放失败，方案已回退待重试，失败笔数：" + failed);
         }
     }
 
