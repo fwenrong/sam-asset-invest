@@ -123,9 +123,10 @@ public class TaManager {
         }
         holdingService.calcOrConsumeRedeemLots(product, order.getCustomerId(), amountFen, shares, applyDate, true);
 
-        long costDeduct = calcProportionalCostDeduct(locked, shares);
         BigDecimal carriedYield = settleUnpaidYieldOnFullRedeem(locked, product, shares, applyDate);
         BigDecimal totalRedeemShares = shares.add(carriedYield);
+        // 须在未付收益结转(applyDelta 加入 unpaidFen 到 costAmount)之后再扣减成本，确保全额清仓后 costAmount 归零
+        long costDeduct = calcProportionalCostDeduct(locked, totalRedeemShares);
         long unpaidFen = MoneyUtil.toFen(carriedYield);
         long totalAmountFen = amountFen + unpaidFen;
         BigDecimal afterShares = locked.getShares().subtract(totalRedeemShares);
@@ -1071,9 +1072,10 @@ public class TaManager {
             TradeHoldingPort.RedeemFeeEstimate feeEst = holdingService.calcOrConsumeRedeemLots(
                     product, order.getCustomerId(), grossAmountFen, redeemShares,
                     confirm.getConfirmDate(), true);
-            long costDeduct = calcProportionalCostDeduct(locked, redeemShares);
             BigDecimal carriedYield = settleUnpaidYieldOnFullRedeem(locked, product, redeemShares, bizDate);
             BigDecimal totalRedeemShares = redeemShares.add(carriedYield);
+            // 须在未付收益结转(applyDelta 加入 unpaidFen 到 costAmount)之后再扣减成本，确保全额清仓后 costAmount 归零
+            long costDeduct = calcProportionalCostDeduct(locked, totalRedeemShares);
             long unpaidFen = MoneyUtil.toFen(carriedYield);
             long totalPayoutFen = feeEst.payoutFen() + unpaidFen;
             long totalGrossFen = grossAmountFen + unpaidFen;
