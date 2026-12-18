@@ -732,14 +732,15 @@ public class BankGatewayServiceImpl implements BankGatewayService, BankCardVerif
             throw new ServiceException(401, "Webhook 时间戳超出防重放窗口");
         }
 
-        if (StringUtils.hasText(nonce)) {
-            StringRedisTemplate redis = redisTemplateProvider.getIfAvailable();
-            if (redis != null) {
-                String nonceKey = "sam:gw:webhook:nonce:" + channel.getChannelCode() + ":" + nonce.trim();
-                Boolean accepted = redis.opsForValue().setIfAbsent(nonceKey, "1", java.time.Duration.ofSeconds(maxSkew));
-                if (!Boolean.TRUE.equals(accepted)) {
-                    throw new ServiceException(401, "Webhook Nonce 重复，拒绝重放回调");
-                }
+        if (!StringUtils.hasText(nonce)) {
+            throw new ServiceException(401, "缺少 X-Sam-Nonce 防重放随机串");
+        }
+        StringRedisTemplate redis = redisTemplateProvider.getIfAvailable();
+        if (redis != null) {
+            String nonceKey = "sam:gw:webhook:nonce:" + channel.getChannelCode() + ":" + nonce.trim();
+            Boolean accepted = redis.opsForValue().setIfAbsent(nonceKey, "1", java.time.Duration.ofSeconds(maxSkew));
+            if (!Boolean.TRUE.equals(accepted)) {
+                throw new ServiceException(401, "Webhook Nonce 重复，拒绝重放回调");
             }
         }
 
