@@ -103,6 +103,7 @@ public class DividendServiceImpl implements DividendService {
 
     @Override
     public void announce(Long planId) {
+        getValidPlan(planId);
         dividendManager.announceAtomically(planId, getUsernameOrSystem());
     }
 
@@ -302,6 +303,7 @@ public class DividendServiceImpl implements DividendService {
 
     @Override
     public List<DividendDetailDO> getDetails(Long planId) {
+        getValidPlan(planId);
         return detailMapper.selectByPlanId(planId);
     }
 
@@ -310,6 +312,7 @@ public class DividendServiceImpl implements DividendService {
         if (plan == null) {
             throw ErrorCodeConstants.PLAN_NOT_EXISTS.exception();
         }
+        productService.getValidProduct(plan.getProductId());
         return plan;
     }
 
@@ -350,27 +353,48 @@ public class DividendServiceImpl implements DividendService {
 
     @Override
     public void applyMethodChange(Long id) {
-        DividendMethodChangeDO chg = methodChangeMapper.selectById(id);
-        if (chg == null) {
-            throw new ServiceException(404, "分红方式变更单不存在");
-        }
+        DividendMethodChangeDO chg = getValidMethodChange(id);
         dividendManager.applyMethodChangeAtomically(chg, getUsernameOrSystem());
     }
 
     @Override
     public void cancelMethodChange(Long id) {
+        getValidMethodChange(id);
         dividendManager.cancelMethodChangeAtomically(id, getUsernameOrSystem());
+    }
+
+    private DividendMethodChangeDO getValidMethodChange(Long id) {
+        DividendMethodChangeDO chg = methodChangeMapper.selectById(id);
+        if (chg == null) {
+            throw new ServiceException(404, "分红方式变更单不存在");
+        }
+        customerService.getValidCustomer(chg.getCustomerId());
+        productService.getValidProduct(chg.getProductId());
+        return chg;
     }
 
     @Override
     public PageResult<DividendMethodChangeDO> getMethodChangePage(Long customerId, Long productId,
                                                                   String status, int pageNo, int pageSize) {
-        Page<DividendMethodChangeDO> page = methodChangeMapper.selectPage(new Page<>(pageNo, pageSize),
-                new LambdaQueryWrapper<DividendMethodChangeDO>()
-                        .eq(customerId != null, DividendMethodChangeDO::getCustomerId, customerId)
-                        .eq(productId != null, DividendMethodChangeDO::getProductId, productId)
-                        .eq(StringUtils.hasText(status), DividendMethodChangeDO::getStatus, status)
-                        .orderByDesc(DividendMethodChangeDO::getId));
+        DataScopeInfo scope = dataScopeService.getCurrentUserScope();
+        LambdaQueryWrapper<DividendMethodChangeDO> qw = new LambdaQueryWrapper<DividendMethodChangeDO>()
+                .eq(customerId != null, DividendMethodChangeDO::getCustomerId, customerId)
+                .eq(productId != null, DividendMethodChangeDO::getProductId, productId)
+                .eq(StringUtils.hasText(status), DividendMethodChangeDO::getStatus, status)
+                .orderByDesc(DividendMethodChangeDO::getId);
+        if (!scope.isAllOrg()) {
+            String safeOrg = scope.getOrgCode().replace("'", "");
+            String ownerCond = scope.isSelfOnly() && scope.getUserId() != null
+                    ? " AND owner_user_id = " + scope.getUserId() : "";
+            qw.inSql(DividendMethodChangeDO::getCustomerId,
+                    "SELECT id FROM customer WHERE deleted = 0 AND org_code = '" + safeOrg + "'" + ownerCond);
+        }
+        if (scope.isProductTypeRestricted()) {
+            String ptList = scope.getAllowedProductTypes().stream().map(String::valueOf).collect(Collectors.joining(","));
+            qw.inSql(DividendMethodChangeDO::getProductId,
+                    "SELECT id FROM product WHERE deleted = 0 AND type IN (" + ptList + ")");
+        }
+        Page<DividendMethodChangeDO> page = methodChangeMapper.selectPage(new Page<>(pageNo, pageSize), qw);
         return PageResult.of(page.getTotal(), page.getRecords());
     }
 }

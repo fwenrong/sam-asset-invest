@@ -7,6 +7,7 @@ import com.sam.invest.common.sequence.SerialService;
 import com.sam.invest.customer.dal.dataobject.CustomerDO;
 import com.sam.invest.customer.service.CustomerService;
 import com.sam.invest.dividend.dal.dataobject.DividendDetailDO;
+import com.sam.invest.dividend.dal.dataobject.DividendMethodChangeDO;
 import com.sam.invest.dividend.dal.dataobject.DividendPlanDO;
 import com.sam.invest.dividend.dal.mysql.DividendDetailMapper;
 import com.sam.invest.dividend.dal.mysql.DividendMethodChangeMapper;
@@ -36,7 +37,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -224,5 +227,41 @@ class DividendServiceImplTest {
 
         assertThrows(ServiceException.class, () -> svc.pay(61L));
         verify(dividendManager).revertPlanToGeneratedNewTx(eq(61L), any());
+    }
+
+    @Test
+    void planDetailsAnnounceAndMethodChangeEnforceDataScope() {
+        DividendPlanMapper planMapper = mock(DividendPlanMapper.class);
+        DividendDetailMapper detailMapper = mock(DividendDetailMapper.class);
+        DividendMethodChangeMapper methodChangeMapper = mock(DividendMethodChangeMapper.class);
+        ProductService productService = mock(ProductService.class);
+        CustomerService customerService = mock(CustomerService.class);
+        DividendManager dividendManager = mock(DividendManager.class);
+
+        DividendPlanDO plan = new DividendPlanDO();
+        plan.setId(77L);
+        plan.setProductId(9L);
+        when(planMapper.selectById(77L)).thenReturn(plan);
+        doThrow(new ServiceException(1002006001, "无权访问该机构数据")).when(productService).getValidProduct(9L);
+
+        DividendMethodChangeDO chg = new DividendMethodChangeDO();
+        chg.setId(88L);
+        chg.setCustomerId(1L);
+        chg.setProductId(9L);
+        when(methodChangeMapper.selectById(88L)).thenReturn(chg);
+        doThrow(new ServiceException(1002006001, "无权访问该机构数据")).when(customerService).getValidCustomer(1L);
+
+        DividendServiceImpl svc = new DividendServiceImpl(
+                planMapper, detailMapper, methodChangeMapper, productService, customerService,
+                mock(HoldingService.class), mock(SerialService.class), mock(TradeCalendarService.class),
+                mock(DataScopeService.class), mock(ApprovalPolicyChecker.class), dividendManager);
+
+        assertThrows(ServiceException.class, () -> svc.announce(77L));
+        assertThrows(ServiceException.class, () -> svc.getDetails(77L));
+        assertThrows(ServiceException.class, () -> svc.applyMethodChange(88L));
+        assertThrows(ServiceException.class, () -> svc.cancelMethodChange(88L));
+        verify(dividendManager, never()).announceAtomically(anyLong(), any());
+        verify(dividendManager, never()).applyMethodChangeAtomically(any(), any());
+        verify(dividendManager, never()).cancelMethodChangeAtomically(anyLong(), any());
     }
 }
