@@ -1,6 +1,10 @@
 package com.sam.invest.dashboard.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.sam.invest.customer.dal.dataobject.CustomerDO;
+import com.sam.invest.customer.dal.dataobject.CustomerFundAccountDO;
+import com.sam.invest.customer.dal.mysql.CustomerFundAccountMapper;
+import com.sam.invest.customer.dal.mysql.CustomerMapper;
 import com.sam.invest.dashboard.dal.dataobject.FundAccountAnomalyDO;
 import com.sam.invest.dashboard.dal.mysql.FundAccountAnomalyMapper;
 import com.sam.invest.product.dal.dataobject.ProductDO;
@@ -9,8 +13,12 @@ import com.sam.invest.product.dal.mysql.ProductMapper;
 import com.sam.invest.product.dal.mysql.ProductNavMapper;
 import com.sam.invest.settlement.dal.dataobject.BankGatewayTxnDO;
 import com.sam.invest.settlement.dal.dataobject.BankStatementReconcileDO;
+import com.sam.invest.settlement.dal.dataobject.BankTransactionDO;
+import com.sam.invest.settlement.dal.dataobject.SettlementBillDO;
 import com.sam.invest.settlement.dal.mysql.BankGatewayTxnMapper;
 import com.sam.invest.settlement.dal.mysql.BankStatementReconcileMapper;
+import com.sam.invest.settlement.dal.mysql.BankTransactionMapper;
+import com.sam.invest.settlement.dal.mysql.SettlementBillMapper;
 import com.sam.invest.system.dal.dataobject.AlertRecordDO;
 import com.sam.invest.system.dal.dataobject.AlertRuleDO;
 import com.sam.invest.system.dal.dataobject.ApprovalRequestDO;
@@ -22,6 +30,7 @@ import com.sam.invest.system.service.AlertService;
 import com.sam.invest.system.service.DataScopeService;
 import com.sam.invest.system.service.TradeCalendarService;
 import com.sam.invest.system.service.scope.DataScopeInfo;
+import com.sam.invest.system.service.scope.DataScopeServiceImpl;
 import com.sam.invest.trade.dal.dataobject.TradeOrderDO;
 import com.sam.invest.trade.dal.dataobject.TradeRiskEvidenceDO;
 import com.sam.invest.trade.dal.mysql.TradeOrderMapper;
@@ -31,13 +40,17 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -51,6 +64,10 @@ public class IntradayMonitorService {
 
     private final BankGatewayTxnMapper gatewayTxnMapper;
     private final BankStatementReconcileMapper reconcileMapper;
+    private final SettlementBillMapper billMapper;
+    private final BankTransactionMapper bankTransactionMapper;
+    private final CustomerMapper customerMapper;
+    private final CustomerFundAccountMapper fundAccountMapper;
     private final TradeOrderMapper tradeOrderMapper;
     private final TradeRiskEvidenceMapper riskEvidenceMapper;
     private final ProductMapper productMapper;
@@ -77,26 +94,36 @@ public class IntradayMonitorService {
         LocalDateTime stuckCutoff = LocalDateTime.now().minusMinutes(Math.max(1L, gatewayStuckMinutes));
         LocalDateTime unpaidCutoff = LocalDateTime.now().minusMinutes(Math.max(1L, unpaidOrderWarnMinutes));
 
-        List<BankGatewayTxnDO> stuckTxns = gatewayTxnMapper.selectList(
-                new LambdaQueryWrapper<BankGatewayTxnDO>()
-                        .in(BankGatewayTxnDO::getStatus, "PREPARED", "PROCESSING")
-                        .le(BankGatewayTxnDO::getCreateTime, stuckCutoff)
-                        .orderByAsc(BankGatewayTxnDO::getId)
-                        .last("LIMIT 20"));
+        boolean scopeRestricted = !scope.isAllOrg() || scope.isBookRestricted();
+        LambdaQueryWrapper<BankGatewayTxnDO> stuckQw = new LambdaQueryWrapper<BankGatewayTxnDO>()
+                .in(BankGatewayTxnDO::getStatus, "PREPARED", "PROCESSING")
+                .le(BankGatewayTxnDO::getCreateTime, stuckCutoff)
+                .orderByAsc(BankGatewayTxnDO::getId);
+        if (!scopeRestricted) {
+            stuckQw.last("LIMIT 20");
+        }
+        List<BankGatewayTxnDO> stuckTxns = filterGatewayTxnsByScope(
+                gatewayTxnMapper.selectList(stuckQw), scope, 20);
 
-        List<BankGatewayTxnDO> failedTxnsToday = gatewayTxnMapper.selectList(
-                new LambdaQueryWrapper<BankGatewayTxnDO>()
-                        .in(BankGatewayTxnDO::getStatus, "BOUNCED", "FAILED")
-                        .ge(BankGatewayTxnDO::getUpdateTime, todayStart)
-                        .orderByDesc(BankGatewayTxnDO::getId)
-                        .last("LIMIT 20"));
+        LambdaQueryWrapper<BankGatewayTxnDO> failedQw = new LambdaQueryWrapper<BankGatewayTxnDO>()
+                .in(BankGatewayTxnDO::getStatus, "BOUNCED", "FAILED")
+                .ge(BankGatewayTxnDO::getUpdateTime, todayStart)
+                .orderByDesc(BankGatewayTxnDO::getId);
+        if (!scopeRestricted) {
+            failedQw.last("LIMIT 20");
+        }
+        List<BankGatewayTxnDO> failedTxnsToday = filterGatewayTxnsByScope(
+                gatewayTxnMapper.selectList(failedQw), scope, 20);
 
-        List<BankStatementReconcileDO> openDiffs = reconcileMapper.selectList(
-                new LambdaQueryWrapper<BankStatementReconcileDO>()
-                        .ne(BankStatementReconcileDO::getMatchStatus, "MATCHED")
-                        .eq(BankStatementReconcileDO::getResolved, 0)
-                        .orderByDesc(BankStatementReconcileDO::getId)
-                        .last("LIMIT 20"));
+        LambdaQueryWrapper<BankStatementReconcileDO> diffQw = new LambdaQueryWrapper<BankStatementReconcileDO>()
+                .ne(BankStatementReconcileDO::getMatchStatus, "MATCHED")
+                .eq(BankStatementReconcileDO::getResolved, 0)
+                .orderByDesc(BankStatementReconcileDO::getId);
+        if (!scopeRestricted) {
+            diffQw.last("LIMIT 20");
+        }
+        List<BankStatementReconcileDO> openDiffs = filterReconcileRowsByScope(
+                reconcileMapper.selectList(diffQw), scope, 20);
 
         List<TradeOrderDO> unpaidTimeoutWarn = tradeOrderMapper.selectList(
                 new LambdaQueryWrapper<TradeOrderDO>()
@@ -346,5 +373,72 @@ public class IntradayMonitorService {
             }
         }
         return missing;
+    }
+
+    private List<BankGatewayTxnDO> filterGatewayTxnsByScope(List<BankGatewayTxnDO> txns, DataScopeInfo scope, int limit) {
+        if (txns.isEmpty() || (scope.isAllOrg() && !scope.isBookRestricted())) {
+            return txns.size() > limit ? txns.subList(0, limit) : txns;
+        }
+        Set<Long> billIds = txns.stream()
+                .filter(t -> t.getRefId() != null && t.getBizType() != null && t.getBizType().startsWith("BILL_"))
+                .map(BankGatewayTxnDO::getRefId)
+                .collect(Collectors.toSet());
+        Map<Long, SettlementBillDO> billMap = billIds.isEmpty()
+                ? Collections.emptyMap()
+                : billMapper.selectList(new LambdaQueryWrapper<SettlementBillDO>().in(SettlementBillDO::getId, billIds))
+                        .stream().collect(Collectors.toMap(SettlementBillDO::getId, b -> b, (a, b) -> a));
+
+        Set<Long> custIds = txns.stream().map(BankGatewayTxnDO::getCustomerId).filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, CustomerDO> custMap = custIds.isEmpty()
+                ? Collections.emptyMap()
+                : customerMapper.selectList(new LambdaQueryWrapper<CustomerDO>().in(CustomerDO::getId, custIds))
+                        .stream().collect(Collectors.toMap(CustomerDO::getId, c -> c, (a, b) -> a));
+
+        Set<Long> faIds = txns.stream().map(BankGatewayTxnDO::getFundAccountId).filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, CustomerFundAccountDO> faMap = faIds.isEmpty()
+                ? Collections.emptyMap()
+                : fundAccountMapper.selectList(new LambdaQueryWrapper<CustomerFundAccountDO>().in(CustomerFundAccountDO::getId, faIds))
+                        .stream().collect(Collectors.toMap(CustomerFundAccountDO::getId, f -> f, (a, b) -> a));
+
+        Map<String, ProductDO> prodByAcc = DashboardScopeFilter.loadProductByAccountMap(productMapper);
+
+        return txns.stream().filter(t -> {
+            if (t.getRefId() != null && t.getBizType() != null && t.getBizType().startsWith("BILL_")) {
+                SettlementBillDO bill = billMap.get(t.getRefId());
+                if (bill != null) {
+                    return DashboardScopeFilter.isOrgAndBookAllowed(scope, bill.getOrgCode(), bill.getBookCode());
+                }
+            }
+            if (t.getCustomerId() != null || t.getFundAccountId() != null) {
+                CustomerDO c = t.getCustomerId() != null ? custMap.get(t.getCustomerId()) : null;
+                CustomerFundAccountDO fa = t.getFundAccountId() != null ? faMap.get(t.getFundAccountId()) : null;
+                if (!scope.isAllOrg() && (c == null
+                        || !Objects.equals(scope.getOrgCode(), DataScopeServiceImpl.normalizeOrg(c.getOrgCode())))) {
+                    return false;
+                }
+                if (fa != null) {
+                    return scope.isBookAllowed(fa.getBookCode());
+                }
+                if (scope.isBookRestricted()) {
+                    ProductDO p = StringUtils.hasText(t.getOurAccountNo()) ? prodByAcc.get(t.getOurAccountNo().trim()) : null;
+                    return p != null && scope.isBookAllowed(p.getBookCode());
+                }
+                return c != null;
+            }
+            if (StringUtils.hasText(t.getOurAccountNo())) {
+                ProductDO p = prodByAcc.get(t.getOurAccountNo().trim());
+                if (p != null) {
+                    return DashboardScopeFilter.isOrgAndBookAllowed(scope, p.getOrgCode(), p.getBookCode());
+                }
+            }
+            return false;
+        }).limit(limit).collect(Collectors.toList());
+    }
+
+    private List<BankStatementReconcileDO> filterReconcileRowsByScope(List<BankStatementReconcileDO> rows,
+                                                                      DataScopeInfo scope, int limit) {
+        List<BankStatementReconcileDO> filtered = DashboardScopeFilter.filterReconcileRows(
+                rows, scope, billMapper, bankTransactionMapper, productMapper);
+        return filtered.size() > limit ? filtered.subList(0, limit) : filtered;
     }
 }

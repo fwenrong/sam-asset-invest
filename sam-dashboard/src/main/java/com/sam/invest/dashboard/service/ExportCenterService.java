@@ -7,8 +7,10 @@ import com.sam.invest.common.pojo.PageResult;
 import com.sam.invest.common.sequence.SerialService;
 import com.sam.invest.common.util.CryptoHashUtil;
 import com.sam.invest.common.util.MoneyUtil;
+import com.sam.invest.customer.dal.dataobject.CustomerDO;
 import com.sam.invest.customer.dal.dataobject.CustomerFundTxnDO;
 import com.sam.invest.customer.dal.mysql.CustomerFundTxnMapper;
+import com.sam.invest.customer.dal.mysql.CustomerMapper;
 import com.sam.invest.dashboard.dal.dataobject.AmlReportRecordDO;
 import com.sam.invest.dashboard.dal.dataobject.ExportRecordDO;
 import com.sam.invest.dashboard.dal.mysql.AmlReportRecordMapper;
@@ -22,9 +24,13 @@ import com.sam.invest.holding.dal.mysql.HoldingSnapshotMapper;
 import com.sam.invest.product.dal.dataobject.ProductDO;
 import com.sam.invest.product.dal.mysql.ProductMapper;
 import com.sam.invest.settlement.dal.dataobject.BankStatementReconcileDO;
+import com.sam.invest.settlement.dal.dataobject.BankTransactionDO;
 import com.sam.invest.settlement.dal.dataobject.FinVoucherEntryDO;
+import com.sam.invest.settlement.dal.dataobject.SettlementBillDO;
 import com.sam.invest.settlement.dal.mysql.BankStatementReconcileMapper;
+import com.sam.invest.settlement.dal.mysql.BankTransactionMapper;
 import com.sam.invest.settlement.dal.mysql.FinVoucherEntryMapper;
+import com.sam.invest.settlement.dal.mysql.SettlementBillMapper;
 import com.sam.invest.system.dal.dataobject.FinLedgerBookDO;
 import com.sam.invest.system.service.DataScopeService;
 import com.sam.invest.system.service.FinLedgerBookService;
@@ -43,9 +49,12 @@ import tools.jackson.databind.json.JsonMapper;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -57,11 +66,14 @@ public class ExportCenterService {
 
     private final ExportRecordMapper exportRecordMapper;
     private final BankStatementReconcileMapper reconcileMapper;
+    private final SettlementBillMapper billMapper;
+    private final BankTransactionMapper bankTransactionMapper;
     private final TradeOrderMapper tradeOrderMapper;
     private final TradeRiskEvidenceMapper riskEvidenceMapper;
     private final HoldingMapper holdingMapper;
     private final HoldingSnapshotMapper holdingSnapshotMapper;
     private final ProductMapper productMapper;
+    private final CustomerMapper customerMapper;
     private final AmlReportRecordMapper amlReportMapper;
     private final CustomerFundTxnMapper customerFundTxnMapper;
     private final FinVoucherEntryMapper finVoucherEntryMapper;
@@ -96,6 +108,7 @@ public class ExportCenterService {
                         .eq(StringUtils.hasText(matchStatus), BankStatementReconcileDO::getMatchStatus, matchStatus)
                         .eq(resolved != null, BankStatementReconcileDO::getResolved, resolved)
                         .orderByAsc(BankStatementReconcileDO::getId));
+        rows = filterReconcileRowsByScope(rows, scope);
 
         StringBuilder sb = new StringBuilder();
         sb.append(CryptoHashUtil.toCsvLine(List.of(
@@ -243,9 +256,22 @@ public class ExportCenterService {
 
     public ExportFileResult exportHoldingStatement(Long customerId, LocalDate snapshotDate, String operator) {
         DataScopeInfo scope = dataScopeService.getCurrentUserScope();
+        if (customerId != null) {
+            CustomerDO targetCustomer = customerMapper.selectById(customerId);
+            if (targetCustomer != null) {
+                dataScopeService.checkOrgAndOwner(targetCustomer.getOrgCode(), targetCustomer.getOwnerUserId());
+            }
+        }
         StringBuilder sb = new StringBuilder();
         int rowCount;
         String fileName;
+
+        Map<Long, ProductDO> prodMap = productMapper.selectList(null).stream()
+                .collect(Collectors.toMap(ProductDO::getId, p -> p, (a, b) -> a));
+        Map<Long, CustomerDO> custMap = (scope.isSelfOnly() || !scope.isAllOrg())
+                ? customerMapper.selectList(null).stream()
+                        .collect(Collectors.toMap(CustomerDO::getId, c -> c, (a, b) -> a))
+                : Collections.emptyMap();
 
         if (snapshotDate != null) {
             List<HoldingSnapshotDO> snaps = holdingSnapshotMapper.selectList(
@@ -257,7 +283,20 @@ public class ExportCenterService {
             sb.append(CryptoHashUtil.toCsvLine(List.of(
                     "快照日期", "客户ID", "客户名称", "产品代码", "产品名称",
                     "持有份额", "可用份额", "冻结份额", "单位净值", "持有成本(元)", "快照市值(元)", "浮动盈亏(元)")));
+            int cnt = 0;
             for (HoldingSnapshotDO s : snaps) {
+                if (!scope.isAllOrg()
+                        && !Objects.equals(scope.getOrgCode(), DataScopeServiceImpl.normalizeOrg(s.getOrgCode()))) {
+                    continue;
+                }
+                ProductDO p = prodMap.get(s.getProductId());
+                if (!isProductAllowedInScope(scope, p)) {
+                    continue;
+                }
+                CustomerDO c = custMap.get(s.getCustomerId());
+                if (!isCustomerAllowedInScope(scope, c)) {
+                    continue;
+                }
                 sb.append(CryptoHashUtil.toCsvLine(List.of(
                         s.getSnapshotDate().toString(),
                         String.valueOf(s.getCustomerId()),
@@ -271,8 +310,9 @@ public class ExportCenterService {
                         MoneyUtil.toYuanPlain(s.getCostAmount()),
                         MoneyUtil.toYuanPlain(s.getMarketValue()),
                         MoneyUtil.toYuanPlain(s.getUnrealizedProfit()))));
+                cnt++;
             }
-            rowCount = snaps.size();
+            rowCount = cnt;
             fileName = "holding_snapshot_statement_" + snapshotDate + ".csv";
         } else {
             List<HoldingDO> holdings = holdingMapper.selectList(
@@ -280,14 +320,16 @@ public class ExportCenterService {
                             .eq(customerId != null, HoldingDO::getCustomerId, customerId)
                             .gt(HoldingDO::getShares, java.math.BigDecimal.ZERO)
                             .orderByAsc(HoldingDO::getCustomerId, HoldingDO::getProductId));
-            Map<Long, ProductDO> prodMap = productMapper.selectList(null).stream()
-                    .collect(Collectors.toMap(ProductDO::getId, p -> p, (a, b) -> a));
             sb.append(CryptoHashUtil.toCsvLine(List.of(
                     "客户ID", "产品ID", "产品代码", "产品名称", "持有份额", "冻结份额", "持仓成本(元)", "最新净值")));
             int cnt = 0;
             for (HoldingDO h : holdings) {
                 ProductDO p = prodMap.get(h.getProductId());
-                if (!scope.isAllOrg() && p != null && !Objects.equals(scope.getOrgCode(), DataScopeServiceImpl.normalizeOrg(p.getOrgCode()))) {
+                if (!isProductAllowedInScope(scope, p)) {
+                    continue;
+                }
+                CustomerDO c = custMap.get(h.getCustomerId());
+                if (!isCustomerAllowedInScope(scope, c)) {
                     continue;
                 }
                 sb.append(CryptoHashUtil.toCsvLine(List.of(
@@ -540,6 +582,35 @@ public class ExportCenterService {
         rec.setCreateTime(LocalDateTime.now());
         exportCenterManager.saveAuditRecordAtomically(rec);
         return new ExportFileResult(bytes, fileName, contentType, exportNo, sha256, rowCount);
+    }
+
+    private List<BankStatementReconcileDO> filterReconcileRowsByScope(List<BankStatementReconcileDO> rows,
+                                                                      DataScopeInfo scope) {
+        return DashboardScopeFilter.filterReconcileRows(rows, scope, billMapper, bankTransactionMapper, productMapper);
+    }
+
+    private static boolean isProductAllowedInScope(DataScopeInfo scope, ProductDO p) {
+        boolean orgOrBookRestricted = !scope.isAllOrg() || scope.isBookRestricted();
+        if (orgOrBookRestricted
+                && (p == null || !DashboardScopeFilter.isOrgAndBookAllowed(scope, p.getOrgCode(), p.getBookCode()))) {
+            return false;
+        }
+        if (scope.isProductTypeRestricted()
+                && (p == null || p.getType() == null || !scope.getAllowedProductTypes().contains(p.getType()))) {
+            return false;
+        }
+        return true;
+    }
+
+    private static boolean isCustomerAllowedInScope(DataScopeInfo scope, CustomerDO c) {
+        if (scope.isSelfOnly() && (c == null || !Objects.equals(scope.getUserId(), c.getOwnerUserId()))) {
+            return false;
+        }
+        if (!scope.isAllOrg() && c != null
+                && !Objects.equals(scope.getOrgCode(), DataScopeServiceImpl.normalizeOrg(c.getOrgCode()))) {
+            return false;
+        }
+        return true;
     }
 
     private static String nonNullStr(String s) {
