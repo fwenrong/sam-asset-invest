@@ -36,29 +36,49 @@ public class FundSwitchManager {
                                                     BigDecimal minRedeemShares,
                                                     BigDecimal minHoldingShares,
                                                     String clientReqId) {
-        BigDecimal frozenShares;
+        BigDecimal requestedShares = null;
         if (switchMode == 1) {
-            frozenShares = holdingPort.freezeFullAvailableForRedeem(order.getCustomerId(), order.getFromProductId());
-            if (frozenShares.compareTo(BigDecimal.ZERO) <= 0) {
-                throw ErrorCodeConstants.HOLDING_AVAILABLE_INSUFFICIENT.exception("当前可用持仓份额为 0，无法全额转出");
+            if (order.getSwitchShares() == null) {
+                order.setSwitchShares(BigDecimal.ZERO);
+            }
+            if (order.getFrozenShares() == null) {
+                order.setFrozenShares(BigDecimal.ZERO);
             }
         } else {
-            frozenShares = order.getSwitchShares().setScale(SHARES_SCALE, RoundingMode.HALF_UP);
-            holdingPort.freezeForRedeem(order.getCustomerId(), order.getFromProductId(), frozenShares,
-                    minRedeemShares, minHoldingShares);
+            requestedShares = order.getSwitchShares().setScale(SHARES_SCALE, RoundingMode.HALF_UP);
+            order.setSwitchShares(requestedShares);
+            order.setFrozenShares(requestedShares);
         }
-        order.setSwitchShares(frozenShares);
-        order.setFrozenShares(frozenShares);
+
+        // 先落库抢占 clientReqId 幂等键，再冻结持仓，避免并发重放误冻结或抛 500
         try {
             switchOrderMapper.insert(order);
         } catch (DuplicateKeyException ex) {
             if (StringUtils.hasText(clientReqId)) {
                 FundSwitchOrderDO dup = switchOrderMapper.selectByClientReqId(clientReqId);
                 if (dup != null) {
-                    throw ex;
+                    return dup;
                 }
             }
             throw ex;
+        }
+
+        BigDecimal frozenShares;
+        if (switchMode == 1) {
+            frozenShares = holdingPort.freezeFullAvailableForRedeem(order.getCustomerId(), order.getFromProductId());
+            if (frozenShares.compareTo(BigDecimal.ZERO) <= 0) {
+                throw ErrorCodeConstants.HOLDING_AVAILABLE_INSUFFICIENT.exception("当前可用持仓份额为 0，无法全额转出");
+            }
+            order.setSwitchShares(frozenShares);
+            order.setFrozenShares(frozenShares);
+            switchOrderMapper.update(null, new LambdaUpdateWrapper<FundSwitchOrderDO>()
+                    .eq(FundSwitchOrderDO::getId, order.getId())
+                    .set(FundSwitchOrderDO::getSwitchShares, frozenShares)
+                    .set(FundSwitchOrderDO::getFrozenShares, frozenShares));
+        } else {
+            frozenShares = requestedShares;
+            holdingPort.freezeForRedeem(order.getCustomerId(), order.getFromProductId(), frozenShares,
+                    minRedeemShares, minHoldingShares);
         }
         return order;
     }
