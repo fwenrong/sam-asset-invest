@@ -155,8 +155,8 @@ class TradeOrderServiceImplTest {
         TradeOrderManager manager = mock(TradeOrderManager.class);
         ApplicationEventPublisher publisher = mock(ApplicationEventPublisher.class);
 
-        when(serialService.dateKey("SH")).thenReturn("SH261218");
-        when(serialService.nextFormatted("SH261218", 8)).thenReturn("00000077");
+        String prefix = "SH" + com.sam.invest.common.util.SerialNoGenerator.datePrefix();
+        when(serialService.nextFormatted(prefix, 8)).thenReturn("00000077");
 
         LocalDate nextDay = LocalDate.of(2026, 12, 21);
         LocalDate confirmDay = LocalDate.of(2026, 12, 22);
@@ -180,7 +180,7 @@ class TradeOrderServiceImplTest {
         ArgumentCaptor<TradeOrderDO> cap = ArgumentCaptor.forClass(TradeOrderDO.class);
         verify(manager).insertSplitDeferredOrderAtomically(
                 cap.capture(), eq("SH26121800000001"), eq(new BigDecimal("400.00")), eq("ta_ops"));
-        assertEquals("SH26121800000077", cap.getValue().getOrderNo());
+        assertEquals(prefix + "00000077", cap.getValue().getOrderNo());
         assertEquals(nextDay, cap.getValue().getApplyDate());
         assertEquals(confirmDay, cap.getValue().getConfirmDate());
         assertEquals(50_000L, cap.getValue().getAmount()); // 400.00 * 1.25 = 500.00 yuan = 50,000 fen
