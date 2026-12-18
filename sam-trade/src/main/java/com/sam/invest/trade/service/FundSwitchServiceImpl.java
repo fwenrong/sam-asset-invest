@@ -13,7 +13,9 @@ import com.sam.invest.customer.service.CustomerService;
 import com.sam.invest.product.dal.dataobject.ProductDO;
 import com.sam.invest.product.service.FeeRateMatch;
 import com.sam.invest.product.service.ProductService;
+import com.sam.invest.system.service.DataScopeService;
 import com.sam.invest.system.service.TradeCalendarService;
+import com.sam.invest.system.service.scope.DataScopeInfo;
 import com.sam.invest.trade.controller.vo.SwitchCreateReqVO;
 import com.sam.invest.trade.controller.vo.SwitchPreviewRespVO;
 import com.sam.invest.trade.dal.dataobject.FundSwitchOrderDO;
@@ -34,6 +36,7 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Objects;
+import java.util.stream.Collectors;
 
 /**
  * 基金转换服务实现（同客户跨产品份额转换：预检试算、冻结下单、撤单解冻、TA 确认回写）。
@@ -58,6 +61,7 @@ public class FundSwitchServiceImpl implements FundSwitchService {
     private final TradeCalendarService tradeCalendarService;
     private final SerialService serialService;
     private final DistributedLockService lockService;
+    private final DataScopeService dataScopeService;
     private final FundSwitchManager fundSwitchManager;
 
     @Autowired(required = false)
@@ -165,10 +169,23 @@ public class FundSwitchServiceImpl implements FundSwitchService {
     @Override
     public PageResult<FundSwitchOrderDO> getSwitchPage(Long customerId, String status, String keyword,
                                                        int pageNo, int pageSize) {
+        DataScopeInfo scope = dataScopeService.getCurrentUserScope();
         LambdaQueryWrapper<FundSwitchOrderDO> qw = new LambdaQueryWrapper<FundSwitchOrderDO>()
                 .eq(customerId != null, FundSwitchOrderDO::getCustomerId, customerId)
                 .eq(StringUtils.hasText(status), FundSwitchOrderDO::getStatus, status)
                 .orderByDesc(FundSwitchOrderDO::getId);
+        if (!scope.isAllOrg()) {
+            String safeOrg = scope.getOrgCode().replace("'", "");
+            String ownerCond = scope.isSelfOnly() && scope.getUserId() != null
+                    ? " AND owner_user_id = " + scope.getUserId() : "";
+            qw.inSql(FundSwitchOrderDO::getCustomerId,
+                    "SELECT id FROM customer WHERE deleted = 0 AND org_code = '" + safeOrg + "'" + ownerCond);
+        }
+        if (scope.isProductTypeRestricted()) {
+            String ptList = scope.getAllowedProductTypes().stream().map(String::valueOf).collect(Collectors.joining(","));
+            qw.inSql(FundSwitchOrderDO::getFromProductId,
+                    "SELECT id FROM product WHERE deleted = 0 AND type IN (" + ptList + ")");
+        }
         if (StringUtils.hasText(keyword)) {
             qw.and(w -> w.like(FundSwitchOrderDO::getSwitchNo, keyword)
                     .or().like(FundSwitchOrderDO::getCustomerName, keyword)
@@ -185,6 +202,7 @@ public class FundSwitchServiceImpl implements FundSwitchService {
         if (order == null) {
             throw ErrorCodeConstants.SWITCH_NOT_EXISTS.exception();
         }
+        customerService.getValidCustomer(order.getCustomerId());
         return order;
     }
 

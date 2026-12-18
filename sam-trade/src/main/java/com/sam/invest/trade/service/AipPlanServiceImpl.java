@@ -14,7 +14,9 @@ import com.sam.invest.customer.service.CustomerFundAccountService;
 import com.sam.invest.customer.service.CustomerService;
 import com.sam.invest.product.dal.dataobject.ProductDO;
 import com.sam.invest.product.service.ProductService;
+import com.sam.invest.system.service.DataScopeService;
 import com.sam.invest.system.service.TradeCalendarService;
+import com.sam.invest.system.service.scope.DataScopeInfo;
 import com.sam.invest.trade.controller.vo.AipPlanCreateReqVO;
 import com.sam.invest.trade.controller.vo.OrderCreateReqVO;
 import com.sam.invest.trade.controller.vo.OrderRespVO;
@@ -41,6 +43,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 基金定投计划服务实现（支持每日交易日历调度、单期 REQUIRES_NEW 事务与失败隔离日志）。
@@ -66,6 +69,7 @@ public class AipPlanServiceImpl implements AipPlanService {
     private final TradeCalendarService tradeCalendarService;
     private final SerialService serialService;
     private final DistributedLockService lockService;
+    private final DataScopeService dataScopeService;
     private final AipPlanManager aipPlanManager;
 
     @Autowired(required = false)
@@ -73,10 +77,23 @@ public class AipPlanServiceImpl implements AipPlanService {
 
     @Override
     public PageResult<AipPlanDO> getPlanPage(Long customerId, String status, String keyword, int pageNo, int pageSize) {
+        DataScopeInfo scope = dataScopeService.getCurrentUserScope();
         LambdaQueryWrapper<AipPlanDO> qw = new LambdaQueryWrapper<AipPlanDO>()
                 .eq(customerId != null, AipPlanDO::getCustomerId, customerId)
                 .eq(StringUtils.hasText(status), AipPlanDO::getStatus, status)
                 .orderByDesc(AipPlanDO::getId);
+        if (!scope.isAllOrg()) {
+            String safeOrg = scope.getOrgCode().replace("'", "");
+            String ownerCond = scope.isSelfOnly() && scope.getUserId() != null
+                    ? " AND owner_user_id = " + scope.getUserId() : "";
+            qw.inSql(AipPlanDO::getCustomerId,
+                    "SELECT id FROM customer WHERE deleted = 0 AND org_code = '" + safeOrg + "'" + ownerCond);
+        }
+        if (scope.isProductTypeRestricted()) {
+            String ptList = scope.getAllowedProductTypes().stream().map(String::valueOf).collect(Collectors.joining(","));
+            qw.inSql(AipPlanDO::getProductId,
+                    "SELECT id FROM product WHERE deleted = 0 AND type IN (" + ptList + ")");
+        }
         if (StringUtils.hasText(keyword)) {
             qw.and(w -> w.like(AipPlanDO::getPlanNo, keyword)
                     .or().like(AipPlanDO::getCustomerName, keyword)
@@ -93,6 +110,7 @@ public class AipPlanServiceImpl implements AipPlanService {
         if (plan == null) {
             throw ErrorCodeConstants.AIP_PLAN_NOT_EXISTS.exception();
         }
+        customerService.getValidCustomer(plan.getCustomerId());
         return plan;
     }
 
@@ -243,7 +261,23 @@ public class AipPlanServiceImpl implements AipPlanService {
 
     @Override
     public PageResult<AipExecLogDO> getExecLogPage(Long planId, int pageNo, int pageSize) {
-        Page<AipExecLogDO> page = aipExecLogMapper.selectPageByPlanId(planId, pageNo, pageSize);
+        if (planId != null) {
+            getValidPlan(planId);
+            Page<AipExecLogDO> page = aipExecLogMapper.selectPageByPlanId(planId, pageNo, pageSize);
+            return PageResult.of(page.getTotal(), page.getRecords());
+        }
+        DataScopeInfo scope = dataScopeService.getCurrentUserScope();
+        LambdaQueryWrapper<AipExecLogDO> qw = new LambdaQueryWrapper<AipExecLogDO>()
+                .orderByDesc(AipExecLogDO::getId);
+        if (!scope.isAllOrg()) {
+            String safeOrg = scope.getOrgCode().replace("'", "");
+            String ownerCond = scope.isSelfOnly() && scope.getUserId() != null
+                    ? " AND owner_user_id = " + scope.getUserId() : "";
+            qw.inSql(AipExecLogDO::getPlanId,
+                    "SELECT id FROM aip_plan WHERE deleted = 0 AND customer_id IN "
+                            + "(SELECT id FROM customer WHERE deleted = 0 AND org_code = '" + safeOrg + "'" + ownerCond + ")");
+        }
+        Page<AipExecLogDO> page = aipExecLogMapper.selectPage(new Page<>(pageNo, pageSize), qw);
         return PageResult.of(page.getTotal(), page.getRecords());
     }
 
