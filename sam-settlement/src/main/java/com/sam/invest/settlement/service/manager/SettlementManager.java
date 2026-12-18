@@ -570,6 +570,19 @@ public class SettlementManager {
 
     @Transactional(rollbackFor = Exception.class)
     public void cancelPendingBillsByOrderIdAtomically(Long orderId, String reason, String operator) {
+        java.util.List<SettlementBillDO> existing = billMapper.selectList(
+                new LambdaQueryWrapper<SettlementBillDO>()
+                        .eq(SettlementBillDO::getOrderId, orderId)
+                        .eq(SettlementBillDO::getBizType, BIZ_REDEEM_BILL));
+        for (SettlementBillDO b : existing) {
+            String st = b.getStatus();
+            if ("PROCESSING".equals(st) || "TRANSFERRED".equals(st)
+                    || "COMPLETED".equals(st) || "BOUNCE_HOLD".equals(st)) {
+                throw new ServiceException(409,
+                        "关联赎回返款单已进入处理中或已放款完成（" + b.getBillNo() + " / " + st
+                                + "），禁止直接红冲；请先取消划款或完成退票资金回冲");
+            }
+        }
         billMapper.update(null, new LambdaUpdateWrapper<SettlementBillDO>()
                 .eq(SettlementBillDO::getOrderId, orderId)
                 .eq(SettlementBillDO::getStatus, "PENDING")

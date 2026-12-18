@@ -698,7 +698,20 @@ public class TaManager {
                         "申购红冲退回本金：" + reason);
             } else if (origBiz == BIZ_TYPE_REDEEM) {
                 settlementService.cancelPendingBillsByOrderId(linkedOrder.getId(), "赎回确认红冲作废：" + reason);
+            } else if (origBiz == BIZ_TYPE_FAST_REDEEM) {
+                if (!refundCash) {
+                    throw new ServiceException(400, "T+0 快速赎回已实时入账客户资金账户，红冲恢复份额必须同步扣回入账资金");
+                }
+                fundAccountService.clawbackForNavCorrection(linkedOrder.getCustomerId(),
+                        linkedOrder.getFundAccountId(), origAmt, linkedOrder.getOrderNo(),
+                        reverseNo, "T+0快赎红冲扣回资金：" + reason);
             }
+        } else if (origBiz == BIZ_TYPE_FAST_REDEEM) {
+            if (!refundCash) {
+                throw new ServiceException(400, "T+0 快速赎回已实时入账客户资金账户，红冲恢复份额必须同步扣回入账资金");
+            }
+            fundAccountService.clawbackForNavCorrection(orig.getCustomerId(), null, origAmt,
+                    orig.getOrderNo(), reverseNo, "T+0快赎红冲扣回资金：" + reason);
         }
 
         TaConfirmDO redFlush = new TaConfirmDO();

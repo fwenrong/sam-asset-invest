@@ -13,6 +13,7 @@ import com.sam.invest.product.dal.dataobject.ProductNavDO;
 import com.sam.invest.product.service.ProductService;
 import com.sam.invest.settlement.service.SettlementService;
 import com.sam.invest.ta.dal.dataobject.MoneyFundAccrualDO;
+import com.sam.invest.ta.dal.dataobject.TaConfirmDO;
 import com.sam.invest.ta.dal.mysql.HugeRedeemDecisionMapper;
 import com.sam.invest.ta.dal.mysql.MoneyFundAccrualMapper;
 import com.sam.invest.ta.dal.mysql.ProductFeeAccrualMapper;
@@ -42,6 +43,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class TaManagerTest {
@@ -50,6 +52,7 @@ class TaManagerTest {
     static void initMybatisPlusCache() {
         MapperBuilderAssistant assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "");
         TableInfoHelper.initTableInfo(assistant, MoneyFundAccrualDO.class);
+        TableInfoHelper.initTableInfo(assistant, TaConfirmDO.class);
     }
 
     private TaManager createManager(TaConfirmMapper confirmMapper,
@@ -193,5 +196,69 @@ class TaManagerTest {
         ServiceException ex = assertThrows(ServiceException.class,
                 () -> manager.confirmOrderNewTx(301L, "ta01", applyDate));
         assertEquals(ErrorCodeConstants.HOLDING_INSUFFICIENT.getCode(), ex.getCode());
+    }
+
+    @Test
+    void reverseFastRedeemConfirmClawsBackCashInflowAndRequiresRefundCash() {
+        TaConfirmMapper confirmMapper = mock(TaConfirmMapper.class);
+        ShareLedgerEntryMapper ledgerMapper = mock(ShareLedgerEntryMapper.class);
+        MoneyFundAccrualMapper mfMapper = mock(MoneyFundAccrualMapper.class);
+        TradeOrderService tradeOrderService = mock(TradeOrderService.class);
+        ProductService productService = mock(ProductService.class);
+        HoldingService holdingService = mock(HoldingService.class);
+        SettlementService settlementService = mock(SettlementService.class);
+        CustomerFundAccountService fundAccountService = mock(CustomerFundAccountService.class);
+        SerialService serialService = mock(SerialService.class);
+
+        when(serialService.dateKey(anyString())).thenAnswer(i -> i.getArgument(0) + "261219");
+        when(serialService.nextFormatted(anyString(), anyInt())).thenReturn("00000099");
+
+        TaConfirmDO orig = new TaConfirmDO();
+        orig.setId(900L);
+        orig.setConfirmNo("TA26121900000900");
+        orig.setOrderId(401L);
+        orig.setOrderNo("SH26121900000401");
+        orig.setBizType(7); // BIZ_TYPE_FAST_REDEEM
+        orig.setCustomerId(1L);
+        orig.setCustomerName("张伟明");
+        orig.setProductId(30L);
+        orig.setConfirmShares(new BigDecimal("500.00"));
+        orig.setConfirmAmount(50_000L);
+        orig.setStatus(0);
+        when(confirmMapper.selectById(900L)).thenReturn(orig);
+        when(confirmMapper.update(any(), any())).thenReturn(1);
+
+        ProductDO mfProd = new ProductDO();
+        mfProd.setId(30L);
+        mfProd.setProductCode("940001");
+        mfProd.setName("货币基金A");
+        when(productService.getValidProduct(30L)).thenReturn(mfProd);
+
+        HoldingDO holding = new HoldingDO();
+        holding.setCustomerId(1L);
+        holding.setProductId(30L);
+        holding.setShares(BigDecimal.ZERO);
+        holding.setFrozenShares(BigDecimal.ZERO);
+        when(holdingService.lockOrCreateHolding(1L, 30L)).thenReturn(holding);
+
+        TradeOrderDO order = new TradeOrderDO();
+        order.setId(401L);
+        order.setOrderNo("SH26121900000401");
+        order.setCustomerId(1L);
+        order.setFundAccountId(10L);
+        order.setStatus(OrderStatusEnum.COMPLETED.name());
+        when(tradeOrderService.getValidOrder(401L)).thenReturn(order);
+
+        TaManager manager = createManager(confirmMapper, ledgerMapper, mfMapper,
+                tradeOrderService, productService, holdingService, settlementService, fundAccountService, serialService);
+
+        // 1. refundCash=false rejected
+        assertThrows(ServiceException.class,
+                () -> manager.reverseConfirmNewTx(900L, "误操作红冲", false, "ta01", LocalDate.of(2026, 12, 19)));
+
+        // 2. refundCash=true restores shares AND claws back FAST_REDEEM_INFLOW cash
+        manager.reverseConfirmNewTx(900L, "误操作红冲", true, "ta01", LocalDate.of(2026, 12, 19));
+        verify(fundAccountService).clawbackForNavCorrection(
+                eq(1L), eq(10L), eq(50_000L), eq("SH26121900000401"), eq("CZ26121900000099"), anyString());
     }
 }

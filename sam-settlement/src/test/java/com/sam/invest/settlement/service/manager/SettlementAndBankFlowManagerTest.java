@@ -228,4 +228,27 @@ class SettlementAndBankFlowManagerTest {
             flowManager.recordManualAndAutoMatchAtomically(txn, "settle_ops");
         });
     }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    void cancelPendingBillsRejectsWhenRedeemBillAlreadyCompletedOrProcessing() {
+        SettlementBillMapper billMapper = mock(SettlementBillMapper.class);
+        SettlementManager manager = new SettlementManager(
+                billMapper, mock(SettlementBounceReversalMapper.class), mock(BankTransactionMapper.class),
+                mock(BankGatewayTxnMapper.class), mock(TradeOrderService.class), mock(CustomerFundAccountService.class),
+                mock(BankTransactionService.class), mock(ObjectProvider.class), mock(ObjectProvider.class),
+                mock(ObjectProvider.class), mock(ApplicationEventPublisher.class));
+
+        SettlementBillDO paid = new SettlementBillDO();
+        paid.setId(1L);
+        paid.setBillNo("FK26121900000001");
+        paid.setOrderId(500L);
+        paid.setBizType(1);
+        paid.setStatus("COMPLETED");
+        when(billMapper.selectList(any())).thenReturn(java.util.List.of(paid));
+
+        ServiceException ex = assertThrows(ServiceException.class,
+                () -> manager.cancelPendingBillsByOrderIdAtomically(500L, "TA红冲", "ta01"));
+        assertEquals(409, ex.getCode());
+    }
 }
