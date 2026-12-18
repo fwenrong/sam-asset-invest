@@ -2,6 +2,8 @@ package com.sam.invest.dashboard.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.sam.invest.common.util.MoneyUtil;
+import com.sam.invest.customer.dal.dataobject.CustomerDO;
+import com.sam.invest.customer.dal.mysql.CustomerMapper;
 import com.sam.invest.dashboard.vo.DashboardSummaryRespVO;
 import com.sam.invest.dividend.dal.dataobject.DividendPlanDO;
 import com.sam.invest.dividend.dal.mysql.DividendPlanMapper;
@@ -12,6 +14,9 @@ import com.sam.invest.product.dal.mysql.ProductNavMapper;
 import com.sam.invest.settlement.dal.dataobject.BillAggRow;
 import com.sam.invest.settlement.dal.dataobject.SettlementBillDO;
 import com.sam.invest.settlement.dal.mysql.SettlementBillMapper;
+import com.sam.invest.system.service.DataScopeService;
+import com.sam.invest.system.service.scope.DataScopeInfo;
+import com.sam.invest.system.service.scope.DataScopeServiceImpl;
 import com.sam.invest.trade.dal.dataobject.OrderDayAggRow;
 import com.sam.invest.trade.dal.dataobject.TradeOrderDO;
 import com.sam.invest.trade.dal.mysql.TradeOrderMapper;
@@ -23,11 +28,14 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -46,43 +54,134 @@ public class DashboardService {
     private final TradeOrderMapper tradeOrderMapper;
     private final SettlementBillMapper settlementBillMapper;
     private final DividendPlanMapper dividendPlanMapper;
+    private final CustomerMapper customerMapper;
+    private final DataScopeService dataScopeService;
 
     /** Hero KPI + 待办 */
     public DashboardSummaryRespVO getSummary() {
+        DataScopeInfo scope = dataScopeService.getCurrentUserScope();
         LocalDate today = LocalDate.now();
-        List<ProductDO> products = productMapper.selectList(null);
+        List<ProductDO> products = loadScopedProducts(scope);
+        Set<Long> allowedProductIds = products.stream().map(ProductDO::getId).collect(Collectors.toSet());
+        Set<Long> selfCustomerIds = loadSelfCustomerIds(scope);
 
         long totalScale = products.stream()
                 .mapToLong(p -> p.getScale() == null ? 0L : p.getScale())
                 .sum();
 
-        OrderDayAggRow todayAgg = tradeOrderMapper.aggregateByDate(today);
-        long todayPurchase = todayAgg == null || todayAgg.getPurchase() == null ? 0L : todayAgg.getPurchase().longValue();
-        long todayRedeem = todayAgg == null || todayAgg.getRedeem() == null ? 0L : todayAgg.getRedeem().longValue();
+        long todayPurchase = 0L;
+        long todayRedeem = 0L;
+        long pendingPayCnt = 0L;
+        long pendingRedeemCnt = 0L;
+        long transferredRedeemCnt = 0L;
+        long purchaseToConfirm = 0L;
+        long redeemToConfirm = 0L;
+        long purchaseToRegister = 0L;
+        long dividendToPay = 0L;
 
-        long pendingPayCnt = 0;
-        long pendingRedeemCnt = 0;
-        long transferredRedeemCnt = 0;
-        for (BillAggRow row : settlementBillMapper.aggregateByBizStatus()) {
-            long cnt = row.getCnt() == null ? 0L : row.getCnt();
-            if (row.getBizType() != null && row.getBizType() == 0 && "PENDING".equals(row.getStatus())) {
-                pendingPayCnt = cnt;
-            } else if (row.getBizType() != null && row.getBizType() == 1) {
-                if ("PENDING".equals(row.getStatus())) {
-                    pendingRedeemCnt = cnt;
-                } else if ("TRANSFERRED".equals(row.getStatus())) {
-                    transferredRedeemCnt = cnt;
+        if (!isScopeRestricted(scope)) {
+            OrderDayAggRow todayAgg = tradeOrderMapper.aggregateByDate(today);
+            todayPurchase = todayAgg == null || todayAgg.getPurchase() == null ? 0L : todayAgg.getPurchase().longValue();
+            todayRedeem = todayAgg == null || todayAgg.getRedeem() == null ? 0L : todayAgg.getRedeem().longValue();
+
+            for (BillAggRow row : settlementBillMapper.aggregateByBizStatus()) {
+                long cnt = row.getCnt() == null ? 0L : row.getCnt();
+                if (row.getBizType() != null && row.getBizType() == 0 && "PENDING".equals(row.getStatus())) {
+                    pendingPayCnt = cnt;
+                } else if (row.getBizType() != null && row.getBizType() == 1) {
+                    if ("PENDING".equals(row.getStatus())) {
+                        pendingRedeemCnt = cnt;
+                    } else if ("TRANSFERRED".equals(row.getStatus())) {
+                        transferredRedeemCnt = cnt;
+                    }
                 }
             }
+            Long pConfirm = tradeOrderMapper.selectCount(new LambdaQueryWrapper<TradeOrderDO>()
+                    .eq(TradeOrderDO::getBizType, 0).eq(TradeOrderDO::getStatus, "PAID"));
+            Long rConfirm = tradeOrderMapper.selectCount(new LambdaQueryWrapper<TradeOrderDO>()
+                    .eq(TradeOrderDO::getBizType, 1).eq(TradeOrderDO::getStatus, "SUBMIT"));
+            Long pReg = tradeOrderMapper.selectCount(new LambdaQueryWrapper<TradeOrderDO>()
+                    .eq(TradeOrderDO::getBizType, 0).eq(TradeOrderDO::getStatus, "CONFIRMED"));
+            Long divPay = dividendPlanMapper.selectCount(new LambdaQueryWrapper<DividendPlanDO>()
+                    .eq(DividendPlanDO::getStatus, "GENERATED"));
+            purchaseToConfirm = pConfirm == null ? 0L : pConfirm;
+            redeemToConfirm = rConfirm == null ? 0L : rConfirm;
+            purchaseToRegister = pReg == null ? 0L : pReg;
+            dividendToPay = divPay == null ? 0L : divPay;
+        } else {
+            List<TradeOrderDO> todayOrders = tradeOrderMapper.selectList(new LambdaQueryWrapper<TradeOrderDO>()
+                    .eq(!scope.isAllOrg(), TradeOrderDO::getOrgCode, scope.getOrgCode())
+                    .ne(TradeOrderDO::getStatus, "CANCELLED")
+                    .eq(TradeOrderDO::getApplyDate, today));
+            for (TradeOrderDO o : todayOrders) {
+                if (!isOrderAllowed(o, scope, allowedProductIds, selfCustomerIds)) {
+                    continue;
+                }
+                long amt = o.getAmount() == null ? 0L : o.getAmount();
+                if (Objects.equals(o.getBizType(), 0)) {
+                    todayPurchase += amt;
+                } else if (Objects.equals(o.getBizType(), 1)) {
+                    todayRedeem += amt;
+                }
+            }
+
+            if (!scope.isSelfOnly() && !scope.isProductTypeRestricted()) {
+                Collection<String> bookFilter = resolveBookFilter(scope);
+                String orgFilter = scope.isAllOrg() ? null : scope.getOrgCode();
+                for (BillAggRow row : settlementBillMapper.aggregateByBizStatusScoped(orgFilter, bookFilter)) {
+                    long cnt = row.getCnt() == null ? 0L : row.getCnt();
+                    if (row.getBizType() != null && row.getBizType() == 0 && "PENDING".equals(row.getStatus())) {
+                        pendingPayCnt = cnt;
+                    } else if (row.getBizType() != null && row.getBizType() == 1) {
+                        if ("PENDING".equals(row.getStatus())) {
+                            pendingRedeemCnt = cnt;
+                        } else if ("TRANSFERRED".equals(row.getStatus())) {
+                            transferredRedeemCnt = cnt;
+                        }
+                    }
+                }
+            } else {
+                List<SettlementBillDO> bills = settlementBillMapper.selectList(new LambdaQueryWrapper<SettlementBillDO>()
+                        .eq(!scope.isAllOrg(), SettlementBillDO::getOrgCode, scope.getOrgCode())
+                        .in(SettlementBillDO::getStatus, List.of("PENDING", "TRANSFERRED")));
+                for (SettlementBillDO b : bills) {
+                    if (!isBillAllowed(b, scope, allowedProductIds, selfCustomerIds)) {
+                        continue;
+                    }
+                    if (Objects.equals(b.getBizType(), 0) && "PENDING".equals(b.getStatus())) {
+                        pendingPayCnt++;
+                    } else if (Objects.equals(b.getBizType(), 1)) {
+                        if ("PENDING".equals(b.getStatus())) {
+                            pendingRedeemCnt++;
+                        } else if ("TRANSFERRED".equals(b.getStatus())) {
+                            transferredRedeemCnt++;
+                        }
+                    }
+                }
+            }
+
+            List<TradeOrderDO> todoOrders = tradeOrderMapper.selectList(new LambdaQueryWrapper<TradeOrderDO>()
+                    .eq(!scope.isAllOrg(), TradeOrderDO::getOrgCode, scope.getOrgCode())
+                    .in(TradeOrderDO::getStatus, List.of("PAID", "SUBMIT", "CONFIRMED")));
+            for (TradeOrderDO o : todoOrders) {
+                if (!isOrderAllowed(o, scope, allowedProductIds, selfCustomerIds)) {
+                    continue;
+                }
+                if (Objects.equals(o.getBizType(), 0) && "PAID".equals(o.getStatus())) {
+                    purchaseToConfirm++;
+                } else if (Objects.equals(o.getBizType(), 1) && "SUBMIT".equals(o.getStatus())) {
+                    redeemToConfirm++;
+                } else if (Objects.equals(o.getBizType(), 0) && "CONFIRMED".equals(o.getStatus())) {
+                    purchaseToRegister++;
+                }
+            }
+
+            List<DividendPlanDO> divPlans = dividendPlanMapper.selectList(
+                    new LambdaQueryWrapper<DividendPlanDO>().eq(DividendPlanDO::getStatus, "GENERATED"));
+            dividendToPay = divPlans.stream()
+                    .filter(d -> d.getProductId() != null && allowedProductIds.contains(d.getProductId()))
+                    .count();
         }
-        Long purchaseToConfirm = tradeOrderMapper.selectCount(new LambdaQueryWrapper<TradeOrderDO>()
-                .eq(TradeOrderDO::getBizType, 0).eq(TradeOrderDO::getStatus, "PAID"));
-        Long redeemToConfirm = tradeOrderMapper.selectCount(new LambdaQueryWrapper<TradeOrderDO>()
-                .eq(TradeOrderDO::getBizType, 1).eq(TradeOrderDO::getStatus, "SUBMIT"));
-        Long purchaseToRegister = tradeOrderMapper.selectCount(new LambdaQueryWrapper<TradeOrderDO>()
-                .eq(TradeOrderDO::getBizType, 0).eq(TradeOrderDO::getStatus, "CONFIRMED"));
-        Long dividendToPay = dividendPlanMapper.selectCount(new LambdaQueryWrapper<DividendPlanDO>()
-                .eq(DividendPlanDO::getStatus, "GENERATED"));
 
         DashboardSummaryRespVO vo = new DashboardSummaryRespVO();
         vo.setTotalScale(totalScale);
@@ -90,10 +189,9 @@ public class DashboardService {
         vo.setTodayRedeem(todayRedeem);
         vo.setTodoPayBills((int) Math.min(Integer.MAX_VALUE, pendingPayCnt));
         vo.setTodoRedeemBills((int) Math.min(Integer.MAX_VALUE, pendingRedeemCnt + transferredRedeemCnt));
-        vo.setTodoShareConfirm((purchaseToConfirm == null ? 0 : purchaseToConfirm.intValue())
-                + (redeemToConfirm == null ? 0 : redeemToConfirm.intValue()));
-        vo.setTodoRegister(purchaseToRegister == null ? 0 : purchaseToRegister.intValue());
-        vo.setTodoDividend(dividendToPay == null ? 0 : dividendToPay.intValue());
+        vo.setTodoShareConfirm((int) Math.min(Integer.MAX_VALUE, purchaseToConfirm + redeemToConfirm));
+        vo.setTodoRegister((int) Math.min(Integer.MAX_VALUE, purchaseToRegister));
+        vo.setTodoDividend((int) Math.min(Integer.MAX_VALUE, dividendToPay));
 
         List<DashboardSummaryRespVO.TodoItem> todos = new ArrayList<>();
         if (vo.getTodoPayBills() > 0) {
@@ -136,7 +234,8 @@ public class DashboardService {
                 : (StringUtils.hasText(mode) ? mode.trim().toLowerCase() : "top10");
         int topLimit = limit != null && limit > 0 ? Math.min(limit, 50) : 10;
 
-        List<ProductDO> allProducts = productMapper.selectList(null);
+        DataScopeInfo scope = dataScopeService.getCurrentUserScope();
+        List<ProductDO> allProducts = loadScopedProducts(scope);
         Map<Long, List<ProductNavDO>> navsByProduct = productNavMapper.selectList(
                         new LambdaQueryWrapper<ProductNavDO>()
                                 .ge(ProductNavDO::getNavDate, rangeStart)
@@ -238,7 +337,8 @@ public class DashboardService {
 
     /** 可选产品清单（按最新净值降序），用于净值走势指定产品查询 */
     public List<Map<String, Object>> getNavProducts() {
-        List<ProductDO> all = productMapper.selectList(null);
+        DataScopeInfo scope = dataScopeService.getCurrentUserScope();
+        List<ProductDO> all = loadScopedProducts(scope);
         return all.stream()
                 .sorted(Comparator
                         .comparing((ProductDO p) -> p.getNav() == null ? BigDecimal.ZERO : p.getNav(), Comparator.reverseOrder())
@@ -259,21 +359,50 @@ public class DashboardService {
                 .toList();
     }
 
-    /** 近 7 日申赎对比（柱状图数据，SQL 聚合） */
+    /** 近 7 日申赎对比（柱状图数据，SQL 聚合 / 受限范围按权限聚合） */
     public List<Map<String, Object>> getPurchaseRedeem7d() {
+        DataScopeInfo scope = dataScopeService.getCurrentUserScope();
         LocalDate begin = LocalDate.now().minusDays(6);
         List<String> dates = new ArrayList<>();
         for (int i = 6; i >= 0; i--) {
             dates.add(LocalDate.now().minusDays(i).toString());
         }
-        Map<String, OrderDayAggRow> byDate = tradeOrderMapper.aggregateByDateRange(begin).stream()
-                .collect(Collectors.toMap(OrderDayAggRow::getApplyDate, Function.identity()));
         List<Long> purchase = new ArrayList<>();
         List<Long> redeem = new ArrayList<>();
-        for (String date : dates) {
-            OrderDayAggRow agg = byDate.get(date);
-            purchase.add(agg == null || agg.getPurchase() == null ? 0L : agg.getPurchase().longValue());
-            redeem.add(agg == null || agg.getRedeem() == null ? 0L : agg.getRedeem().longValue());
+        if (!isScopeRestricted(scope)) {
+            Map<String, OrderDayAggRow> byDate = tradeOrderMapper.aggregateByDateRange(begin).stream()
+                    .collect(Collectors.toMap(OrderDayAggRow::getApplyDate, Function.identity()));
+            for (String date : dates) {
+                OrderDayAggRow agg = byDate.get(date);
+                purchase.add(agg == null || agg.getPurchase() == null ? 0L : agg.getPurchase().longValue());
+                redeem.add(agg == null || agg.getRedeem() == null ? 0L : agg.getRedeem().longValue());
+            }
+        } else {
+            Set<Long> allowedProductIds = loadScopedProducts(scope).stream()
+                    .map(ProductDO::getId).collect(Collectors.toSet());
+            Set<Long> selfCustomerIds = loadSelfCustomerIds(scope);
+            List<TradeOrderDO> recentOrders = tradeOrderMapper.selectList(new LambdaQueryWrapper<TradeOrderDO>()
+                    .eq(!scope.isAllOrg(), TradeOrderDO::getOrgCode, scope.getOrgCode())
+                    .ne(TradeOrderDO::getStatus, "CANCELLED")
+                    .ge(TradeOrderDO::getApplyDate, begin));
+            Map<String, long[]> byDateSum = new HashMap<>();
+            for (TradeOrderDO o : recentOrders) {
+                if (o.getApplyDate() == null || !isOrderAllowed(o, scope, allowedProductIds, selfCustomerIds)) {
+                    continue;
+                }
+                long[] sums = byDateSum.computeIfAbsent(o.getApplyDate().toString(), k -> new long[2]);
+                long amt = o.getAmount() == null ? 0L : o.getAmount();
+                if (Objects.equals(o.getBizType(), 0)) {
+                    sums[0] += amt;
+                } else if (Objects.equals(o.getBizType(), 1)) {
+                    sums[1] += amt;
+                }
+            }
+            for (String date : dates) {
+                long[] sums = byDateSum.get(date);
+                purchase.add(sums == null ? 0L : sums[0]);
+                redeem.add(sums == null ? 0L : sums[1]);
+            }
         }
         List<Map<String, Object>> result = new ArrayList<>();
         Map<String, Object> p = new HashMap<>();
@@ -291,7 +420,8 @@ public class DashboardService {
 
     /** 产品规模分布（按产品类型聚合：混合型/债券型/指数型/货币型/股票型/QDII） */
     public List<Map<String, Object>> getProductDistribution() {
-        List<ProductDO> products = productMapper.selectList(null);
+        DataScopeInfo scope = dataScopeService.getCurrentUserScope();
+        List<ProductDO> products = loadScopedProducts(scope);
         record TypeAcc(int typeCode, String typeName, long scaleFen, int count) {}
 
         Map<Integer, TypeAcc> grouped = new LinkedHashMap<>();
@@ -333,11 +463,27 @@ public class DashboardService {
     public List<Map<String, Object>> getRecentEvents() {
         record Event(String time, String text, String type) {}
 
+        DataScopeInfo scope = dataScopeService.getCurrentUserScope();
+        boolean restricted = isScopeRestricted(scope);
+        Set<Long> allowedProductIds = restricted
+                ? loadScopedProducts(scope).stream().map(ProductDO::getId).collect(Collectors.toSet())
+                : Collections.emptySet();
+        Set<Long> selfCustomerIds = restricted ? loadSelfCustomerIds(scope) : Collections.emptySet();
+
         List<Event> events = new ArrayList<>();
-        List<TradeOrderDO> orders = tradeOrderMapper.selectList(new LambdaQueryWrapper<TradeOrderDO>()
+        LambdaQueryWrapper<TradeOrderDO> orderQw = new LambdaQueryWrapper<TradeOrderDO>()
+                .eq(!scope.isAllOrg(), TradeOrderDO::getOrgCode, scope.getOrgCode())
                 .orderByDesc(TradeOrderDO::getId)
-                .last("LIMIT 10"));
+                .last(restricted ? "LIMIT 50" : "LIMIT 10");
+        List<TradeOrderDO> orders = tradeOrderMapper.selectList(orderQw);
+        int orderCnt = 0;
         for (TradeOrderDO order : orders) {
+            if (restricted && !isOrderAllowed(order, scope, allowedProductIds, selfCustomerIds)) {
+                continue;
+            }
+            if (++orderCnt > 10) {
+                break;
+            }
             String type = order.getBizType() == 0 ? "purchase" : "redeem";
             String action = switch (order.getStatus()) {
                 case "SUBMIT" -> order.getBizType() == 0 ? "提交申购" : "提交赎回";
@@ -357,11 +503,20 @@ public class DashboardService {
                             action),
                     type));
         }
-        List<SettlementBillDO> bills = settlementBillMapper.selectList(new LambdaQueryWrapper<SettlementBillDO>()
+        LambdaQueryWrapper<SettlementBillDO> billQw = new LambdaQueryWrapper<SettlementBillDO>()
+                .eq(!scope.isAllOrg(), SettlementBillDO::getOrgCode, scope.getOrgCode())
                 .isNotNull(SettlementBillDO::getConfirmTime)
                 .orderByDesc(SettlementBillDO::getConfirmTime)
-                .last("LIMIT 5"));
+                .last(restricted ? "LIMIT 50" : "LIMIT 5");
+        List<SettlementBillDO> bills = settlementBillMapper.selectList(billQw);
+        int billCnt = 0;
         for (SettlementBillDO bill : bills) {
+            if (restricted && !isBillAllowed(bill, scope, allowedProductIds, selfCustomerIds)) {
+                continue;
+            }
+            if (++billCnt > 5) {
+                break;
+            }
             String action = "ARRIVED".equals(bill.getStatus()) ? "缴款确认到账"
                     : "TRANSFERRED".equals(bill.getStatus()) ? "返款已划出" : "返款到账完成";
             events.add(new Event(
@@ -418,5 +573,97 @@ public class DashboardService {
         item.setDesc(desc);
         item.setTarget(target);
         return item;
+    }
+
+    private static boolean isScopeRestricted(DataScopeInfo scope) {
+        return !scope.isAllOrg() || scope.isBookRestricted() || scope.isProductTypeRestricted() || scope.isSelfOnly();
+    }
+
+    private List<ProductDO> loadScopedProducts(DataScopeInfo scope) {
+        List<ProductDO> all = productMapper.selectList(null);
+        if (!scope.isAllOrg() || scope.isBookRestricted() || scope.isProductTypeRestricted()) {
+            return all.stream()
+                    .filter(p -> isProductAllowed(scope, p))
+                    .toList();
+        }
+        return all;
+    }
+
+    private static boolean isProductAllowed(DataScopeInfo scope, ProductDO p) {
+        if (p == null) {
+            return false;
+        }
+        if (!DashboardScopeFilter.isOrgAndBookAllowed(scope, p.getOrgCode(), p.getBookCode())) {
+            return false;
+        }
+        if (scope.isProductTypeRestricted()
+                && (p.getType() == null || !scope.getAllowedProductTypes().contains(p.getType()))) {
+            return false;
+        }
+        return true;
+    }
+
+    private Set<Long> loadSelfCustomerIds(DataScopeInfo scope) {
+        if (!scope.isSelfOnly()) {
+            return Collections.emptySet();
+        }
+        if (scope.getUserId() == null) {
+            return Collections.emptySet();
+        }
+        return customerMapper.selectList(new LambdaQueryWrapper<CustomerDO>()
+                        .eq(CustomerDO::getOwnerUserId, scope.getUserId()))
+                .stream()
+                .map(CustomerDO::getId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+    }
+
+    private static Collection<String> resolveBookFilter(DataScopeInfo scope) {
+        if (scope.isBookRestricted()) {
+            return scope.getAllowedBookCodes();
+        }
+        if (!scope.isAllOrg() && StringUtils.hasText(scope.getBookCode())) {
+            return Set.of(scope.getBookCode().trim().toUpperCase());
+        }
+        return null;
+    }
+
+    private static boolean isOrderAllowed(TradeOrderDO order, DataScopeInfo scope,
+                                          Set<Long> allowedProductIds, Set<Long> selfCustomerIds) {
+        if (order == null) {
+            return false;
+        }
+        if (!scope.isAllOrg()
+                && !Objects.equals(scope.getOrgCode(), DataScopeServiceImpl.normalizeOrg(order.getOrgCode()))) {
+            return false;
+        }
+        if ((!scope.isAllOrg() || scope.isBookRestricted() || scope.isProductTypeRestricted())
+                && (order.getProductId() == null || !allowedProductIds.contains(order.getProductId()))) {
+            return false;
+        }
+        if (scope.isSelfOnly()
+                && (order.getCustomerId() == null || !selfCustomerIds.contains(order.getCustomerId()))) {
+            return false;
+        }
+        return true;
+    }
+
+    private static boolean isBillAllowed(SettlementBillDO bill, DataScopeInfo scope,
+                                         Set<Long> allowedProductIds, Set<Long> selfCustomerIds) {
+        if (bill == null) {
+            return false;
+        }
+        if (!DashboardScopeFilter.isOrgAndBookAllowed(scope, bill.getOrgCode(), bill.getBookCode())) {
+            return false;
+        }
+        if (scope.isProductTypeRestricted()
+                && (bill.getProductId() == null || !allowedProductIds.contains(bill.getProductId()))) {
+            return false;
+        }
+        if (scope.isSelfOnly()
+                && (bill.getCustomerId() == null || !selfCustomerIds.contains(bill.getCustomerId()))) {
+            return false;
+        }
+        return true;
     }
 }
