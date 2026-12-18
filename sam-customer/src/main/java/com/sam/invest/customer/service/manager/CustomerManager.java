@@ -40,7 +40,23 @@ public class CustomerManager {
 
     @Transactional(rollbackFor = Exception.class)
     public void updateCustomerAtomically(CustomerDO customer, CustomerFundAccountDO newBankAccount) {
-        customerMapper.updateById(customer);
+        // 定向更新客户档案字段，禁止 updateById 覆盖并发修改的 status / taAccountNo / taAccountStatus
+        customerMapper.update(null, new LambdaUpdateWrapper<CustomerDO>()
+                .eq(CustomerDO::getId, customer.getId())
+                .set(CustomerDO::getName, customer.getName())
+                .set(CustomerDO::getType, customer.getType())
+                .set(CustomerDO::getCertType, customer.getCertType())
+                .set(CustomerDO::getCertNo, customer.getCertNo())
+                .set(CustomerDO::getMobile, customer.getMobile())
+                .set(CustomerDO::getEmail, customer.getEmail())
+                .set(CustomerDO::getRiskLevel, customer.getRiskLevel())
+                .set(CustomerDO::getRiskExpireDate, customer.getRiskExpireDate())
+                .set(CustomerDO::getRiskAssessTime, customer.getRiskAssessTime())
+                .set(CustomerDO::getProfessionalInvestor, customer.getProfessionalInvestor())
+                .set(StringUtils.hasText(customer.getOrgCode()), CustomerDO::getOrgCode, customer.getOrgCode())
+                .set(customer.getOwnerUserId() != null, CustomerDO::getOwnerUserId, customer.getOwnerUserId())
+                .set(CustomerDO::getRemark, customer.getRemark())
+                .set(StringUtils.hasText(customer.getUpdater()), CustomerDO::getUpdater, customer.getUpdater()));
         if (newBankAccount != null) {
             newBankAccount.setCustomerId(customer.getId());
             accountMapper.insert(newBankAccount);

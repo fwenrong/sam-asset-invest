@@ -284,5 +284,14 @@ class CustomerAndFundAccountServiceTest {
         frozenCust.setStatus(0);
         svc.updateAccountStatus(55L, 0);
         verify(mockManager).updateFundAccountStatusAtomically(eq(55L), eq(0), anyString());
+
+        // 3. updateCustomerAtomically uses targeted column update instead of updateById
+        CustomerDO profile = new CustomerDO();
+        profile.setId(10L);
+        profile.setName("改名客户");
+        profile.setStatus(0);
+        realManager.updateCustomerAtomically(profile, null);
+        verify(customerMapper, never()).updateById(any(CustomerDO.class));
+        verify(customerMapper, times(3)).update(eq(null), any());
     }
 }

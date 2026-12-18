@@ -149,6 +149,7 @@ public class CustomerServiceImpl implements CustomerService {
             customer.setOwnerUserId(reqVO.getOwnerUserId());
         }
         copyFromReq(reqVO, customer);
+        customer.setUpdater(getUsernameOrSystem());
         CustomerFundAccountDO newBankAccount = hasNewBankAccount ? buildBankAccountEntity(reqVO, customer.getId()) : null;
         if (newBankAccount != null) {
             newBankAccount.setBookCode(dataScopeService.resolveBookForWrite(null, customer.getOrgCode()));
