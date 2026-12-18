@@ -219,6 +219,14 @@ public class FundSwitchServiceImpl implements FundSwitchService {
                 switchId, confirmDate, fromNav, toNav, outAmount, outFee, inFee, inNetAmount, inShares, feeRemark, operator);
     }
 
+    @Override
+    public void updateConfirmForNavCorrection(Long switchId, BigDecimal fromNav, BigDecimal toNav,
+                                              Long outAmount, Long outFee, Long inFee, Long inNetAmount,
+                                              BigDecimal inShares, String feeRemark, String operator) {
+        fundSwitchManager.updateConfirmForNavCorrectionAtomically(
+                switchId, fromNav, toNav, outAmount, outFee, inFee, inNetAmount, inShares, feeRemark, operator);
+    }
+
     private EvaluationResult evaluateSwitch(SwitchCreateReqVO reqVO, CustomerDO customer,
                                             ProductDO fromProduct, ProductDO toProduct,
                                             LocalDate applyDate, boolean enforceConfirmMismatch) {

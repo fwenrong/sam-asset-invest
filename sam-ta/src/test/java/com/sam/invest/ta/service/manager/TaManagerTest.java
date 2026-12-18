@@ -10,9 +10,12 @@ import com.sam.invest.holding.dal.dataobject.HoldingDO;
 import com.sam.invest.holding.service.HoldingService;
 import com.sam.invest.product.dal.dataobject.ProductDO;
 import com.sam.invest.product.dal.dataobject.ProductNavDO;
+import com.sam.invest.product.service.FeeRateMatch;
 import com.sam.invest.product.service.ProductService;
 import com.sam.invest.settlement.service.SettlementService;
 import com.sam.invest.ta.dal.dataobject.MoneyFundAccrualDO;
+import com.sam.invest.ta.dal.dataobject.ProductNavCorrectionDO;
+import com.sam.invest.ta.dal.dataobject.ShareLedgerEntryDO;
 import com.sam.invest.ta.dal.dataobject.TaConfirmDO;
 import com.sam.invest.ta.dal.mysql.HugeRedeemDecisionMapper;
 import com.sam.invest.ta.dal.mysql.MoneyFundAccrualMapper;
@@ -33,6 +36,7 @@ import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -53,6 +57,8 @@ class TaManagerTest {
         MapperBuilderAssistant assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "");
         TableInfoHelper.initTableInfo(assistant, MoneyFundAccrualDO.class);
         TableInfoHelper.initTableInfo(assistant, TaConfirmDO.class);
+        TableInfoHelper.initTableInfo(assistant, ProductNavCorrectionDO.class);
+        TableInfoHelper.initTableInfo(assistant, ShareLedgerEntryDO.class);
     }
 
     private TaManager createManager(TaConfirmMapper confirmMapper,
@@ -260,5 +266,137 @@ class TaManagerTest {
         manager.reverseConfirmNewTx(900L, "误操作红冲", true, "ta01", LocalDate.of(2026, 12, 19));
         verify(fundAccountService).clawbackForNavCorrection(
                 eq(1L), eq(10L), eq(50_000L), eq("SH26121900000401"), eq("CZ26121900000099"), anyString());
+    }
+
+    @Test
+    void navCorrectionRecalculatesSwitchInAndSwitchOutConfirms() {
+        TaConfirmMapper confirmMapper = mock(TaConfirmMapper.class);
+        ShareLedgerEntryMapper ledgerMapper = mock(ShareLedgerEntryMapper.class);
+        ProductNavCorrectionMapper navCorrMapper = mock(ProductNavCorrectionMapper.class);
+        ProductService productService = mock(ProductService.class);
+        HoldingService holdingService = mock(HoldingService.class);
+        FundSwitchService fundSwitchService = mock(FundSwitchService.class);
+        SerialService serialService = mock(SerialService.class);
+
+        LocalDate navDate = LocalDate.of(2026, 12, 19);
+
+        ProductDO fromProd = new ProductDO();
+        fromProd.setId(10L);
+        fromProd.setProductCode("910001");
+        fromProd.setName("转出混合");
+
+        ProductDO toProd = new ProductDO();
+        toProd.setId(20L);
+        toProd.setProductCode("920001");
+        toProd.setName("转入债券");
+
+        when(productService.getValidProduct(10L)).thenReturn(fromProd);
+        when(productService.getValidProduct(20L)).thenReturn(toProd);
+        when(productService.resolvePurchaseFeeRate(eq(fromProd), anyLong()))
+                .thenReturn(new FeeRateMatch(new BigDecimal("0.0100"), true, "1%"));
+        when(productService.resolvePurchaseFeeRate(eq(toProd), anyLong()))
+                .thenReturn(new FeeRateMatch(new BigDecimal("0.0100"), true, "1%"));
+
+        // 1. Correcting toProduct (BIZ_TYPE_SWITCH_IN): NAV 1.0000 -> 2.0000 halves confirmShares 1000 -> 500 (-500 delta)
+        ProductNavDO toBeforeNav = new ProductNavDO();
+        toBeforeNav.setId(201L);
+        toBeforeNav.setNav(new BigDecimal("1.0000"));
+        toBeforeNav.setVersion(1);
+        ProductNavDO toUpdatedNav = new ProductNavDO();
+        toUpdatedNav.setId(201L);
+        toUpdatedNav.setNav(new BigDecimal("2.0000"));
+        toUpdatedNav.setVersion(2);
+        when(productService.applyApprovedNavCorrection(eq(20L), eq(navDate), eq(new BigDecimal("2.0000")),
+                any(), anyString(), eq("checker"))).thenReturn(toUpdatedNav);
+
+        TaConfirmDO inConfirm = new TaConfirmDO();
+        inConfirm.setId(801L);
+        inConfirm.setConfirmNo("TA26121900000801");
+        inConfirm.setOrderId(501L);
+        inConfirm.setOrderNo("SW26121900000501");
+        inConfirm.setBizType(5);
+        inConfirm.setCustomerId(1L);
+        inConfirm.setProductId(20L);
+        inConfirm.setProductCode("920001");
+        inConfirm.setNav(new BigDecimal("1.0000"));
+        inConfirm.setConfirmShares(new BigDecimal("1000.00"));
+        inConfirm.setConfirmAmount(100_000L);
+        inConfirm.setFee(0L);
+        inConfirm.setAppliedFeeRate(BigDecimal.ZERO);
+        inConfirm.setStatus(0);
+
+        when(confirmMapper.selectList(any())).thenReturn(List.of(inConfirm));
+
+        HoldingDO toHolding = new HoldingDO();
+        toHolding.setCustomerId(1L);
+        toHolding.setProductId(20L);
+        toHolding.setShares(new BigDecimal("1000.00"));
+        toHolding.setFrozenShares(BigDecimal.ZERO);
+        toHolding.setCostAmount(100_000L);
+        when(holdingService.lockOrCreateHolding(1L, 20L)).thenReturn(toHolding);
+
+        TaManager manager = new TaManager(
+                confirmMapper, ledgerMapper, mock(HugeRedeemDecisionMapper.class),
+                mock(MoneyFundAccrualMapper.class), mock(ProductFeeAccrualMapper.class), navCorrMapper,
+                mock(TradeOrderService.class), fundSwitchService, productService, holdingService,
+                mock(SettlementService.class), mock(CustomerService.class), mock(CustomerFundAccountService.class),
+                new FeeCalculator(), serialService);
+
+        ProductNavCorrectionDO corrIn = manager.executeNavCorrectionAtomically(
+                toProd, toBeforeNav, navDate, new BigDecimal("2.0000"), new BigDecimal("2.0000"),
+                "修正转入净值", "NC261219000001", 1L, "maker", "checker");
+        assertEquals(1, corrIn.getAffectedOrderCount());
+        assertEquals(0, new BigDecimal("-500.00").compareTo(corrIn.getTotalShareDelta()));
+        verify(holdingService).deductLotForReversal(1L, 20L, "TA26121900000801", new BigDecimal("500.00"));
+        verify(fundSwitchService).updateConfirmForNavCorrection(
+                eq(501L), eq(null), eq(new BigDecimal("2.0000")), eq(null), eq(null),
+                eq(null), eq(null), eq(new BigDecimal("500.00")), anyString(), eq("checker"));
+
+        // 2. Correcting fromProduct (BIZ_TYPE_SWITCH_OUT): NAV 1.0000 -> 1.5000 raises outAmount 1000->1500 yuan and adds +250 shares on toHolding
+        ProductNavDO fromBeforeNav = new ProductNavDO();
+        fromBeforeNav.setId(101L);
+        fromBeforeNav.setNav(new BigDecimal("1.0000"));
+        fromBeforeNav.setVersion(1);
+        ProductNavDO fromUpdatedNav = new ProductNavDO();
+        fromUpdatedNav.setId(101L);
+        fromUpdatedNav.setNav(new BigDecimal("1.5000"));
+        fromUpdatedNav.setVersion(2);
+        when(productService.applyApprovedNavCorrection(eq(10L), eq(navDate), eq(new BigDecimal("1.5000")),
+                any(), anyString(), eq("checker"))).thenReturn(fromUpdatedNav);
+
+        TaConfirmDO outConfirm = new TaConfirmDO();
+        outConfirm.setId(800L);
+        outConfirm.setConfirmNo("TA26121900000800");
+        outConfirm.setOrderId(501L);
+        outConfirm.setOrderNo("SW26121900000501");
+        outConfirm.setBizType(4);
+        outConfirm.setCustomerId(1L);
+        outConfirm.setProductId(10L);
+        outConfirm.setProductCode("910001");
+        outConfirm.setNav(new BigDecimal("1.0000"));
+        outConfirm.setConfirmShares(new BigDecimal("1000.00"));
+        outConfirm.setConfirmAmount(100_000L);
+        outConfirm.setFee(0L);
+        outConfirm.setAppliedFeeRate(BigDecimal.ZERO);
+        outConfirm.setStatus(0);
+
+        inConfirm.setNav(new BigDecimal("2.0000"));
+        inConfirm.setConfirmShares(new BigDecimal("500.00"));
+        inConfirm.setConfirmAmount(100_000L);
+
+        when(confirmMapper.selectList(any())).thenReturn(List.of(outConfirm));
+        when(confirmMapper.selectOne(any())).thenReturn(inConfirm);
+
+        ProductNavCorrectionDO corrOut = manager.executeNavCorrectionAtomically(
+                fromProd, fromBeforeNav, navDate, new BigDecimal("1.5000"), new BigDecimal("1.5000"),
+                "修正转出净值", "NC261219000002", 2L, "maker", "checker");
+        assertEquals(1, corrOut.getAffectedOrderCount());
+        assertEquals(0, new BigDecimal("250.00").compareTo(corrOut.getTotalShareDelta()));
+        verify(holdingService).applyDelta(toHolding, new BigDecimal("250.00"), 50_000L);
+        verify(holdingService).addLot(1L, 20L, "NC261219000002", navDate, new BigDecimal("250.00"));
+        verify(fundSwitchService).updateConfirmForNavCorrection(
+                eq(501L), eq(new BigDecimal("1.5000")), eq(null),
+                eq(150_000L), eq(0L), eq(0L), eq(150_000L), eq(new BigDecimal("750.00")),
+                anyString(), eq("checker"));
     }
 }

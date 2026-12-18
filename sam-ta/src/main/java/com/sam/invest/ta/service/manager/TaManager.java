@@ -868,10 +868,12 @@ public class TaManager {
 
         for (TaConfirmDO c : affected) {
             int biz = c.getBizType() == null ? 0 : c.getBizType();
-            if (biz != BIZ_TYPE_PURCHASE && biz != BIZ_TYPE_REDEEM && biz != BIZ_TYPE_REINVEST) {
+            if (biz != BIZ_TYPE_PURCHASE && biz != BIZ_TYPE_REDEEM && biz != BIZ_TYPE_REINVEST
+                    && biz != BIZ_TYPE_SWITCH_IN && biz != BIZ_TYPE_SWITCH_OUT) {
                 continue;
             }
-            TradeOrderDO linkedOrder = c.getOrderId() != null ? tradeOrderService.getValidOrder(c.getOrderId()) : null;
+            TradeOrderDO linkedOrder = (biz == BIZ_TYPE_PURCHASE || biz == BIZ_TYPE_REDEEM || biz == BIZ_TYPE_REINVEST)
+                    && c.getOrderId() != null ? tradeOrderService.getValidOrder(c.getOrderId()) : null;
             BigDecimal oldShares = nonNullDec(c.getConfirmShares());
             long oldConfirmAmt = nonNullLong(c.getConfirmAmount());
             long oldFee = nonNullLong(c.getFee());
@@ -902,6 +904,52 @@ public class TaManager {
                 if (holdingShareDelta.compareTo(BigDecimal.ZERO) != 0) {
                     applyHoldingShareCorrection(c.getCustomerId(), product.getId(), product.getProductCode(),
                             c.getConfirmNo(), navDate, correctionNo, newNav, holdingShareDelta);
+                }
+            } else if (biz == BIZ_TYPE_SWITCH_IN) {
+                newShares = MoneyUtil.toYuan(Math.max(0L, oldConfirmAmt)).divide(newNav, SHARES_SCALE, RoundingMode.HALF_UP);
+                holdingShareDelta = newShares.subtract(oldShares);
+                if (holdingShareDelta.compareTo(BigDecimal.ZERO) != 0) {
+                    applyHoldingShareCorrection(c.getCustomerId(), product.getId(), product.getProductCode(),
+                            c.getConfirmNo(), navDate, correctionNo, newNav, holdingShareDelta);
+                }
+                if (c.getOrderId() != null) {
+                    fundSwitchService.updateConfirmForNavCorrection(
+                            c.getOrderId(), null, newNav, null, null, null, null, newShares,
+                            truncate("净值更正(" + correctionNo + ")", 155), checkerUsername);
+                }
+            } else if (biz == BIZ_TYPE_SWITCH_OUT) {
+                TaConfirmDO inConfirm = c.getOrderId() != null ? findActiveSwitchInConfirm(c.getOrderId()) : null;
+                SwitchOutRecalc recalc = recalcSwitchOutByNewFromNav(c, product, inConfirm, newNav);
+                newConfirmAmt = recalc.newOutAmount();
+                newFee = recalc.newOutFee();
+                newShares = oldShares;
+                if (inConfirm != null) {
+                    holdingShareDelta = recalc.toHoldingShareDelta();
+                    if (holdingShareDelta.compareTo(BigDecimal.ZERO) != 0 || recalc.inNetDeltaFen() != 0L) {
+                        applyHoldingShareCorrection(c.getCustomerId(), inConfirm.getProductId(),
+                                inConfirm.getProductCode(), inConfirm.getConfirmNo(), navDate,
+                                correctionNo, recalc.toNav(), holdingShareDelta, recalc.inNetDeltaFen());
+                    }
+                    confirmMapper.update(null, new LambdaUpdateWrapper<TaConfirmDO>()
+                            .eq(TaConfirmDO::getId, inConfirm.getId())
+                            .set(TaConfirmDO::getConfirmShares, recalc.newInShares())
+                            .set(TaConfirmDO::getConfirmAmount, recalc.newInNetAmount())
+                            .set(TaConfirmDO::getFee, recalc.newInFee())
+                            .set(TaConfirmDO::getAppliedFeeRate, recalc.diffRate())
+                            .set(TaConfirmDO::getFeeRemark,
+                                    truncate("转出产品净值更正[" + correctionNo + "]：" + reason, 120))
+                            .set(TaConfirmDO::getUpdater, checkerUsername));
+                    if (c.getOrderId() != null) {
+                        fundSwitchService.updateConfirmForNavCorrection(
+                                c.getOrderId(), newNav, null,
+                                recalc.newOutAmount(), recalc.newOutFee(),
+                                recalc.newInFee(), recalc.newInNetAmount(), recalc.newInShares(),
+                                truncate("净值更正(" + correctionNo + ")", 155), checkerUsername);
+                    }
+                } else if (c.getOrderId() != null) {
+                    fundSwitchService.updateConfirmForNavCorrection(
+                            c.getOrderId(), newNav, null, recalc.newOutAmount(), recalc.newOutFee(),
+                            null, null, null, truncate("净值更正(" + correctionNo + ")", 155), checkerUsername);
                 }
             } else {
                 boolean byShares = linkedOrder != null && linkedOrder.getRedeemMode() != null && linkedOrder.getRedeemMode() > 0;
@@ -1149,9 +1197,76 @@ public class TaManager {
         return point;
     }
 
+    public record SwitchOutRecalc(
+            long newOutAmount,
+            long newOutFee,
+            BigDecimal diffRate,
+            long newInFee,
+            long newInNetAmount,
+            BigDecimal toNav,
+            BigDecimal oldInShares,
+            BigDecimal newInShares,
+            BigDecimal toHoldingShareDelta,
+            long inNetDeltaFen) {
+    }
+
+    public TaConfirmDO findActiveSwitchInConfirm(Long switchId) {
+        if (switchId == null) {
+            return null;
+        }
+        return confirmMapper.selectOne(new LambdaQueryWrapper<TaConfirmDO>()
+                .eq(TaConfirmDO::getOrderId, switchId)
+                .eq(TaConfirmDO::getBizType, BIZ_TYPE_SWITCH_IN)
+                .eq(TaConfirmDO::getStatus, 0)
+                .last("LIMIT 1"));
+    }
+
+    public SwitchOutRecalc recalcSwitchOutByNewFromNav(TaConfirmDO outConfirm, ProductDO fromProduct,
+                                                       TaConfirmDO inConfirm, BigDecimal newFromNav) {
+        BigDecimal outShares = nonNullDec(outConfirm.getConfirmShares());
+        long newOutAmount = MoneyUtil.toFen(outShares.multiply(newFromNav));
+        BigDecimal outRate = outConfirm.getAppliedFeeRate() != null ? outConfirm.getAppliedFeeRate() : BigDecimal.ZERO;
+        FeeCalculator.RedeemBreakdown outRb = feeCalculator.calcRedeem(newOutAmount, outRate);
+        long newOutFee = outRb.fee();
+        long afterOutFen = outRb.payout();
+
+        if (inConfirm == null || inConfirm.getNav() == null || inConfirm.getNav().compareTo(BigDecimal.ZERO) <= 0) {
+            return new SwitchOutRecalc(newOutAmount, newOutFee, BigDecimal.ZERO,
+                    0L, 0L, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, 0L);
+        }
+        BigDecimal diffRate = inConfirm.getAppliedFeeRate() != null ? inConfirm.getAppliedFeeRate() : BigDecimal.ZERO;
+        if (inConfirm.getProductId() != null && fromProduct != null) {
+            ProductDO toProduct = productService.getValidProduct(inConfirm.getProductId());
+            if (toProduct != null) {
+                FeeRateMatch toRateMatch = productService.resolvePurchaseFeeRate(toProduct, afterOutFen);
+                FeeRateMatch fromRateMatch = productService.resolvePurchaseFeeRate(fromProduct, newOutAmount);
+                if (toRateMatch != null && fromRateMatch != null && toRateMatch.rate() != null && fromRateMatch.rate() != null) {
+                    diffRate = toRateMatch.rate().compareTo(fromRateMatch.rate()) > 0
+                            ? toRateMatch.rate().subtract(fromRateMatch.rate()) : BigDecimal.ZERO;
+                }
+            }
+        }
+        FeeCalculator.PurchaseBreakdown inBd = feeCalculator.calcPurchase(afterOutFen, diffRate);
+        BigDecimal toNav = inConfirm.getNav();
+        BigDecimal oldInShares = nonNullDec(inConfirm.getConfirmShares());
+        BigDecimal newInShares = MoneyUtil.toYuan(inBd.netAmount()).divide(toNav, SHARES_SCALE, RoundingMode.HALF_UP);
+        BigDecimal toDelta = newInShares.subtract(oldInShares);
+        long inNetDelta = inBd.netAmount() - nonNullLong(inConfirm.getConfirmAmount());
+        return new SwitchOutRecalc(newOutAmount, newOutFee, diffRate,
+                inBd.fee(), inBd.netAmount(), toNav, oldInShares, newInShares, toDelta, inNetDelta);
+    }
+
     private void applyHoldingShareCorrection(Long customerId, Long productId, String productCode,
                                              String origConfirmNo, LocalDate navDate,
                                              String correctionNo, BigDecimal newNav, BigDecimal holdingShareDelta) {
+        applyHoldingShareCorrection(customerId, productId, productCode, origConfirmNo, navDate,
+                correctionNo, newNav, holdingShareDelta, 0L);
+    }
+
+    private void applyHoldingShareCorrection(Long customerId, Long productId, String productCode,
+                                             String origConfirmNo, LocalDate navDate,
+                                             String correctionNo, BigDecimal newNav,
+                                             BigDecimal holdingShareDelta, long costDelta) {
         HoldingDO locked = holdingService.lockOrCreateHolding(customerId, productId);
         if (holdingShareDelta.compareTo(BigDecimal.ZERO) < 0) {
             BigDecimal available = locked.getShares()
@@ -1163,12 +1278,14 @@ public class TaManager {
             }
         }
         BigDecimal afterShares = locked.getShares().add(holdingShareDelta);
-        applyLedger(customerId, productId, productCode, LEDGER_REVERSE,
-                holdingShareDelta, newNav, 0L, correctionNo, afterShares, navDate);
-        holdingService.applyDelta(locked, holdingShareDelta, 0L);
+        if (holdingShareDelta.compareTo(BigDecimal.ZERO) != 0) {
+            applyLedger(customerId, productId, productCode, LEDGER_REVERSE,
+                    holdingShareDelta, newNav, 0L, correctionNo, afterShares, navDate);
+        }
+        holdingService.applyDelta(locked, holdingShareDelta, costDelta);
         if (holdingShareDelta.compareTo(BigDecimal.ZERO) > 0) {
             holdingService.addLot(customerId, productId, correctionNo, navDate, holdingShareDelta);
-        } else {
+        } else if (holdingShareDelta.compareTo(BigDecimal.ZERO) < 0) {
             holdingService.deductLotForReversal(customerId, productId, origConfirmNo, holdingShareDelta.abs());
         }
     }

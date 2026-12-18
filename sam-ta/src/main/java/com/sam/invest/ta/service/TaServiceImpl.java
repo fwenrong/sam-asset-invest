@@ -80,6 +80,8 @@ public class TaServiceImpl implements TaService, NavCorrectionPort {
     private static final int BIZ_TYPE_PURCHASE = 0;
     private static final int BIZ_TYPE_REDEEM = 1;
     private static final int BIZ_TYPE_REINVEST = 2;
+    private static final int BIZ_TYPE_SWITCH_OUT = 4;
+    private static final int BIZ_TYPE_SWITCH_IN = 5;
     private static final BigDecimal DAYS_PER_YEAR = BigDecimal.valueOf(365);
 
     private final TaConfirmMapper confirmMapper;
@@ -1368,36 +1370,55 @@ public class TaServiceImpl implements TaService, NavCorrectionPort {
             int biz = c.getBizType() == null ? 0 : c.getBizType();
             BigDecimal oldShares = nonNullDec(c.getConfirmShares());
             BigDecimal newShares = oldShares;
+            BigDecimal holdingShareDelta;
             long payoutDeltaFen = 0L;
             String impactType = "NO_CHANGE";
             if (biz == BIZ_TYPE_PURCHASE) {
                 long netFen = Math.max(0L, nonNullLong(c.getConfirmAmount()) - nonNullLong(c.getFee()));
                 newShares = MoneyUtil.toYuan(netFen).divide(newNav, SHARES_SCALE, RoundingMode.HALF_UP);
+                holdingShareDelta = newShares.subtract(oldShares);
                 impactType = "PURCHASE_SHARES_DELTA";
             } else if (biz == BIZ_TYPE_REINVEST) {
                 long cashFen = Math.max(0L, nonNullLong(c.getConfirmAmount()));
                 newShares = MoneyUtil.toYuan(cashFen).divide(newNav, SHARES_SCALE, RoundingMode.HALF_UP);
+                holdingShareDelta = newShares.subtract(oldShares);
                 impactType = "REINVEST_SHARES_DELTA";
+            } else if (biz == BIZ_TYPE_SWITCH_IN) {
+                long netFen = Math.max(0L, nonNullLong(c.getConfirmAmount()));
+                newShares = MoneyUtil.toYuan(netFen).divide(newNav, SHARES_SCALE, RoundingMode.HALF_UP);
+                holdingShareDelta = newShares.subtract(oldShares);
+                impactType = "SWITCH_IN_SHARES_DELTA";
+            } else if (biz == BIZ_TYPE_SWITCH_OUT) {
+                TaConfirmDO inConfirm = c.getOrderId() != null ? taManager.findActiveSwitchInConfirm(c.getOrderId()) : null;
+                TaManager.SwitchOutRecalc recalc = taManager.recalcSwitchOutByNewFromNav(c, product, inConfirm, newNav);
+                if (inConfirm != null) {
+                    oldShares = recalc.oldInShares();
+                    newShares = recalc.newInShares();
+                    holdingShareDelta = recalc.toHoldingShareDelta();
+                    impactType = "SWITCH_OUT_TARGET_SHARES_DELTA";
+                } else {
+                    holdingShareDelta = BigDecimal.ZERO;
+                    impactType = "SWITCH_OUT_AMOUNT_DELTA";
+                }
             } else if (biz == BIZ_TYPE_REDEEM) {
                 TradeOrderDO order = c.getOrderId() != null ? tradeOrderService.getValidOrder(c.getOrderId()) : null;
                 boolean byShares = order != null && order.getRedeemMode() != null && order.getRedeemMode() > 0;
                 if (!byShares) {
                     long grossFen = Math.max(0L, nonNullLong(c.getConfirmAmount()) + nonNullLong(c.getFee()));
                     newShares = MoneyUtil.toYuan(grossFen).divide(newNav, SHARES_SCALE, RoundingMode.HALF_UP);
+                    holdingShareDelta = oldShares.subtract(newShares);
                     impactType = "REDEEM_SHARES_DELTA";
                 } else {
                     BigDecimal rate = c.getAppliedFeeRate() != null ? c.getAppliedFeeRate() : BigDecimal.ZERO;
                     long newGross = MoneyUtil.toFen(oldShares.multiply(newNav));
                     FeeCalculator.RedeemBreakdown rb = feeCalculator.calcRedeem(newGross, rate);
                     payoutDeltaFen = rb.payout() - nonNullLong(c.getConfirmAmount());
+                    holdingShareDelta = BigDecimal.ZERO;
                     impactType = "REDEEM_PAYOUT_DELTA";
                 }
             } else {
                 continue;
             }
-            BigDecimal holdingShareDelta = (biz == BIZ_TYPE_REDEEM)
-                    ? oldShares.subtract(newShares)
-                    : newShares.subtract(oldShares);
             totalShareDelta = totalShareDelta.add(holdingShareDelta);
             totalPayoutDeltaFen += payoutDeltaFen;
 

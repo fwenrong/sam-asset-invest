@@ -29,4 +29,8 @@ public interface FundSwitchService {
     void markConfirmed(Long switchId, LocalDate confirmDate, BigDecimal fromNav, BigDecimal toNav,
                        Long outAmount, Long outFee, Long inFee, Long inNetAmount,
                        BigDecimal inShares, String feeRemark, String operator);
+
+    void updateConfirmForNavCorrection(Long switchId, BigDecimal fromNav, BigDecimal toNav,
+                                       Long outAmount, Long outFee, Long inFee, Long inNetAmount,
+                                       BigDecimal inShares, String feeRemark, String operator);
 }

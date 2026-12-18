@@ -123,4 +123,25 @@ public class FundSwitchManager {
             throw ErrorCodeConstants.SWITCH_STATUS_INVALID.exception();
         }
     }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void updateConfirmForNavCorrectionAtomically(Long switchId, BigDecimal fromNav, BigDecimal toNav,
+                                                        Long outAmount, Long outFee, Long inFee, Long inNetAmount,
+                                                        BigDecimal inShares, String feeRemark, String operator) {
+        int rows = switchOrderMapper.update(null, new LambdaUpdateWrapper<FundSwitchOrderDO>()
+                .eq(FundSwitchOrderDO::getId, switchId)
+                .eq(FundSwitchOrderDO::getStatus, STATUS_CONFIRMED)
+                .set(fromNav != null, FundSwitchOrderDO::getFromNav, fromNav)
+                .set(toNav != null, FundSwitchOrderDO::getToNav, toNav)
+                .set(outAmount != null, FundSwitchOrderDO::getOutAmount, outAmount)
+                .set(outFee != null, FundSwitchOrderDO::getOutFee, outFee)
+                .set(inFee != null, FundSwitchOrderDO::getInFee, inFee)
+                .set(inNetAmount != null, FundSwitchOrderDO::getInNetAmount, inNetAmount)
+                .set(inShares != null, FundSwitchOrderDO::getInShares, inShares)
+                .set(feeRemark != null, FundSwitchOrderDO::getFeeRemark, feeRemark)
+                .set(FundSwitchOrderDO::getUpdater, operator));
+        if (rows == 0) {
+            throw ErrorCodeConstants.SWITCH_STATUS_INVALID.exception();
+        }
+    }
 }
