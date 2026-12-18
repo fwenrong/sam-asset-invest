@@ -66,4 +66,7 @@ public interface CustomerFundAccountService {
 
     /** 分页查询资金流水 */
     PageResult<CustomerFundTxnDO> getFundTxnPage(Long customerId, Long accountId, int pageNo, int pageSize);
+
+    /** 独立冻结 / 解冻指定资金账户（解冻时校验客户本身未处于冻结状态） */
+    void updateAccountStatus(Long accountId, Integer status);
 }

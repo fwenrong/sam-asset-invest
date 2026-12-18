@@ -11,6 +11,7 @@ import com.sam.invest.customer.controller.vo.CustomerRespVO;
 import com.sam.invest.customer.controller.vo.CustomerSaveReqVO;
 import com.sam.invest.customer.controller.vo.CustomerStatusReqVO;
 import com.sam.invest.customer.controller.vo.FundAccountAdjustReqVO;
+import com.sam.invest.customer.controller.vo.FundAccountStatusReqVO;
 import com.sam.invest.customer.dal.dataobject.CustomerFundTxnDO;
 import com.sam.invest.customer.service.CustomerFundAccountService;
 import com.sam.invest.customer.service.CustomerService;
@@ -93,6 +94,15 @@ public class CustomerController {
     @PutMapping("/status")
     public CommonResult<Void> updateStatus(@Valid @RequestBody CustomerStatusReqVO reqVO) {
         customerService.updateStatus(reqVO.getId(), reqVO.getStatus());
+        return CommonResult.success();
+    }
+
+    @Operation(summary = "冻结 / 解冻资金账户")
+    @SaCheckPermission("customer:save")
+    @OperLog(module = "客户管理", operation = "冻结/解冻资金账户")
+    @PutMapping("/fund-account/status")
+    public CommonResult<Void> updateFundAccountStatus(@Valid @RequestBody FundAccountStatusReqVO reqVO) {
+        fundAccountService.updateAccountStatus(reqVO.getAccountId(), reqVO.getStatus());
         return CommonResult.success();
     }
 

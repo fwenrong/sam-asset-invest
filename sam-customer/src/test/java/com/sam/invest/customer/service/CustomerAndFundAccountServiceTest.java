@@ -42,6 +42,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -241,5 +242,47 @@ class CustomerAndFundAccountServiceTest {
         assertEquals("YZ2612180001", resp.getVerifyNo());
         assertTrue(resp.isPassed());
         verify(customerManager).updateVerifyResultAtomically(eq(7L), eq(1), anyString(), eq("unionpay-verify4"), any(), anyString());
+    }
+
+    @Test
+    void customerFreezeAndUnfreezeCascadeToFundAccountsAndGuardIndividualUnfreeze() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        CustomerFundAccountMapper accountMapper = mock(CustomerFundAccountMapper.class);
+        CustomerFundTxnMapper txnMapper = mock(CustomerFundTxnMapper.class);
+        CustomerManager realManager = new CustomerManager(customerMapper, accountMapper, txnMapper);
+
+        // 1. Freeze then unfreeze customer must update both customer and fund accounts both times
+        realManager.updateStatusAtomically(10L, 1, "admin");
+        realManager.updateStatusAtomically(10L, 0, "admin");
+        verify(customerMapper, times(2)).update(eq(null), any());
+        verify(accountMapper, times(2)).update(eq(null), any());
+
+        // 2. Individual fund account unfreeze blocked while customer is frozen, allowed once customer is active
+        SerialService serialService = mock(SerialService.class);
+        ObjectProvider<BankCardVerifyPort> verifyProvider = mock(ObjectProvider.class);
+        ObjectProvider<CustomerFundGatewayPort> gatewayProvider = mock(ObjectProvider.class);
+        CustomerManager mockManager = mock(CustomerManager.class);
+
+        CustomerFundAccountDO acc = new CustomerFundAccountDO();
+        acc.setId(55L);
+        acc.setCustomerId(10L);
+        acc.setStatus(1);
+        when(accountMapper.selectById(55L)).thenReturn(acc);
+
+        CustomerDO frozenCust = new CustomerDO();
+        frozenCust.setId(10L);
+        frozenCust.setStatus(1);
+        when(customerMapper.selectById(10L)).thenReturn(frozenCust);
+
+        CustomerFundAccountServiceImpl svc = new CustomerFundAccountServiceImpl(
+                accountMapper, txnMapper, customerMapper, serialService, verifyProvider, gatewayProvider, mockManager);
+
+        ServiceException blocked = assertThrows(ServiceException.class, () -> svc.updateAccountStatus(55L, 0));
+        assertEquals(ErrorCodeConstants.CUSTOMER_FROZEN.getCode(), blocked.getCode());
+        verify(mockManager, never()).updateFundAccountStatusAtomically(anyLong(), anyInt(), anyString());
+
+        frozenCust.setStatus(0);
+        svc.updateAccountStatus(55L, 0);
+        verify(mockManager).updateFundAccountStatusAtomically(eq(55L), eq(0), anyString());
     }
 }

@@ -75,12 +75,20 @@ public class CustomerManager {
                 .eq(CustomerDO::getId, customerId)
                 .set(CustomerDO::getStatus, status)
                 .set(CustomerDO::getUpdater, operator));
-        if (Integer.valueOf(1).equals(status)) {
+        if (Integer.valueOf(0).equals(status) || Integer.valueOf(1).equals(status)) {
             accountMapper.update(null, new LambdaUpdateWrapper<CustomerFundAccountDO>()
                     .eq(CustomerFundAccountDO::getCustomerId, customerId)
-                    .set(CustomerFundAccountDO::getStatus, 1)
+                    .set(CustomerFundAccountDO::getStatus, status)
                     .set(CustomerFundAccountDO::getUpdater, operator));
         }
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void updateFundAccountStatusAtomically(Long accountId, Integer status, String operator) {
+        accountMapper.update(null, new LambdaUpdateWrapper<CustomerFundAccountDO>()
+                .eq(CustomerFundAccountDO::getId, accountId)
+                .set(CustomerFundAccountDO::getStatus, status)
+                .set(CustomerFundAccountDO::getUpdater, operator));
     }
 
     @Transactional(rollbackFor = Exception.class)

@@ -111,6 +111,10 @@ export function updateCustomerStatus(id: string, status: number) {
   return request.put('/customer/status', { id, status })
 }
 
+export function updateFundAccountStatus(accountId: string, status: number) {
+  return request.put('/customer/fund-account/status', { accountId, status })
+}
+
 export function rechargeFundAccount(data: {
   accountId: string
   amount: number

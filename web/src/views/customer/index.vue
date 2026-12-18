@@ -12,6 +12,7 @@ import {
   rechargeFundAccount,
   updateCustomer,
   updateCustomerStatus,
+  updateFundAccountStatus,
   verifyBankCardFourFactor,
   withdrawFundAccount,
   type CustomerRow,
@@ -321,12 +322,31 @@ async function save() {
 async function toggleStatus(row: CustomerRow) {
   const next = row.status === 0 ? 1 : 0
   await ElMessageBox.confirm(
-    `确认${next === 1 ? '冻结' : '解冻'}客户「${row.name}」？${next === 1 ? '冻结后将同步冻结其资金账户，且不可发起新交易。' : ''}`,
+    `确认${next === 1 ? '冻结' : '解冻'}客户「${row.name}」？${
+      next === 1
+        ? '冻结后将同步冻结其资金账户，且不可发起新交易。'
+        : '解冻后将同步恢复其名下资金账户状态。'
+    }`,
     '提示',
     { type: 'warning' },
   )
   await updateCustomerStatus(row.id, next)
   ElMessage.success(next === 1 ? '已冻结' : '已解冻')
+  await load()
+}
+
+async function toggleAccountStatus(acc: FundAccount) {
+  const next = acc.status === 0 ? 1 : 0
+  await ElMessageBox.confirm(
+    `确认${next === 1 ? '冻结' : '解冻'}资金账户「${acc.accountNo}」？`,
+    '提示',
+    { type: 'warning' },
+  )
+  await updateFundAccountStatus(acc.id, next)
+  ElMessage.success(next === 1 ? '资金账户已冻结' : '资金账户已解冻')
+  if (detail.value) {
+    await openDetail(detail.value)
+  }
   await load()
 }
 
@@ -427,7 +447,7 @@ onMounted(() => {
     </div>
 
     <!-- 详情抽屉 -->
-    <el-drawer v-model="drawerVisible" title="客户详情" size="520px">
+    <el-drawer v-model="drawerVisible" title="客户详情" size="600px">
       <div v-loading="detailLoading">
         <template v-if="detail">
           <div class="detail-head">
@@ -460,7 +480,12 @@ onMounted(() => {
 
           <div class="section-title">资金账户（{{ detail.fundAccounts?.length || 0 }}）</div>
           <el-table :data="detail.fundAccounts || []" size="small" border>
-            <el-table-column prop="accountNo" label="账户编号" width="128" />
+            <el-table-column label="账户编号" width="136">
+              <template #default="{ row }">
+                <div>{{ (row as FundAccount).accountNo }}</div>
+                <el-tag v-if="row.status === 1" size="small" type="danger" style="margin-top: 2px">已冻结</el-tag>
+              </template>
+            </el-table-column>
             <el-table-column label="银行与认证" min-width="145">
               <template #default="{ row }">
                 <div>{{ (row as FundAccount).bankName || '—' }}</div>
@@ -487,7 +512,7 @@ onMounted(() => {
                 </div>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="150" align="center">
+            <el-table-column label="操作" width="195" align="center">
               <template #default="{ row }">
                 <el-button
                   v-if="userStore.hasPerm('customer:save') && row.status === 0"
@@ -504,6 +529,14 @@ onMounted(() => {
                   link type="warning" size="small"
                   @click="onFundAdjust(row as FundAccount, 'withdraw')"
                 >提现</el-button>
+                <el-button
+                  v-if="userStore.hasPerm('customer:save') && (row.status === 0 || detail.status === 0)"
+                  link :type="row.status === 0 ? 'danger' : 'success'" size="small"
+                  @click="toggleAccountStatus(row as FundAccount)"
+                >{{ row.status === 0 ? '冻结' : '解冻' }}</el-button>
+                <span v-else-if="row.status === 1 && detail.status === 1" style="font-size: 12px; color: var(--text-3)">
+                  随客户冻结
+                </span>
               </template>
             </el-table-column>
           </el-table>

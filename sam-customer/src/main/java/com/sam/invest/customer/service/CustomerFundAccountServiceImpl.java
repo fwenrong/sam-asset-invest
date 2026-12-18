@@ -369,6 +369,27 @@ public class CustomerFundAccountServiceImpl implements CustomerFundAccountServic
         return PageResult.of(page.getTotal(), page.getRecords());
     }
 
+    @Override
+    public void updateAccountStatus(Long accountId, Integer status) {
+        if (status == null || (status != 0 && status != 1)) {
+            throw new ServiceException(400, "资金账户状态只能为 0（正常）或 1（冻结）");
+        }
+        CustomerFundAccountDO acc = accountMapper.selectById(accountId);
+        if (acc == null) {
+            throw ErrorCodeConstants.FUND_ACCOUNT_NOT_EXISTS.exception("资金账户不存在");
+        }
+        if (status == 0) {
+            CustomerDO customer = customerMapper.selectById(acc.getCustomerId());
+            if (customer == null) {
+                throw ErrorCodeConstants.CUSTOMER_NOT_EXISTS.exception();
+            }
+            if (Integer.valueOf(1).equals(customer.getStatus())) {
+                throw ErrorCodeConstants.CUSTOMER_FROZEN.exception("客户仍处于冻结状态，请先解冻客户");
+            }
+        }
+        customerManager.updateFundAccountStatusAtomically(accountId, status, getUsernameOrSystem());
+    }
+
     private CustomerFundAccountDO requireActiveAccountForManualOp(Long accountId) {
         CustomerFundAccountDO acc = accountMapper.selectById(accountId);
         if (acc == null || acc.getStatus() != 0) {
