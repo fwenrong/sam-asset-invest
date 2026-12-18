@@ -101,7 +101,7 @@ interface SavedView {
 const savedViews = ref<SavedView[]>(JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'))
 
 function saveView() {
-  if (!query.bizType && !query.status) {
+  if (query.bizType === undefined && !query.status) {
     ElMessage.warning('请先选择类型或状态筛选，再保存视图')
     return
   }
