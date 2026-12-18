@@ -520,7 +520,7 @@ const reconcileDialogVisible = ref(false)
 const reconcileSaving = ref(false)
 const reconcileForm = reactive({
   statementDate: new Date().toISOString().slice(0, 10),
-  csvContent: 'txnNo,direction,amountFen,accountNo,counterAccountNo,counterAccountName,orderNo,summary\n',
+  csvContent: 'txnNo,direction,amountFen,ourAccountNo,counterAccountNo,counterAccountName,summary,txnTime\n',
 })
 
 function openReconcileImport() {
@@ -1254,7 +1254,7 @@ onMounted(load)
             v-model="reconcileForm.csvContent"
             type="textarea"
             :rows="8"
-            placeholder="格式: txnNo,direction(0入金/1出金),amountFen,accountNo,counterAccountNo,counterAccountName,orderNo,summary"
+            placeholder="格式: txnNo,direction(0入金/1出金),amountFen,ourAccountNo,counterAccountNo,counterAccountName,summary,txnTime(可选ISO时间)"
           />
         </el-form-item>
       </el-form>
