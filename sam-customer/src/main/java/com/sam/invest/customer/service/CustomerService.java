@@ -19,8 +19,11 @@ public interface CustomerService {
     /** 客户详情（含资金账户） */
     CustomerRespVO getCustomerDetail(Long id);
 
-    /** 供其他模块按 ID 批量取客户（下拉选择等） */
+    /** 供其他模块按 ID 批量取客户（内部全量查，如分红计税判定） */
     List<CustomerDO> getCustomerListByIds(List<Long> ids);
+
+    /** 供前端按 ID 批量取客户（强制数据权限过滤） */
+    List<CustomerDO> getScopedCustomerListByIds(List<Long> ids);
 
     CustomerDO getValidCustomer(Long id);
 

@@ -1,5 +1,6 @@
 package com.sam.invest.customer.service;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.sam.invest.common.exception.ServiceException;
 import com.sam.invest.common.pojo.PageResult;
@@ -18,6 +19,8 @@ import com.sam.invest.customer.enums.ErrorCodeConstants;
 import com.sam.invest.customer.port.BankCardVerifyPort;
 import com.sam.invest.customer.port.CustomerFundGatewayPort;
 import com.sam.invest.customer.service.manager.CustomerManager;
+import com.sam.invest.system.service.DataScopeService;
+import com.sam.invest.system.service.scope.DataScopeInfo;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
@@ -27,6 +30,7 @@ import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 import static com.sam.invest.system.util.SecurityUtils.getUsernameOrSystem;
 
@@ -40,6 +44,7 @@ public class CustomerFundAccountServiceImpl implements CustomerFundAccountServic
     private final SerialService serialService;
     private final ObjectProvider<BankCardVerifyPort> verifyPortProvider;
     private final ObjectProvider<CustomerFundGatewayPort> fundGatewayPortProvider;
+    private final DataScopeService dataScopeService;
     private final CustomerManager customerManager;
 
     @Override
@@ -379,7 +384,41 @@ public class CustomerFundAccountServiceImpl implements CustomerFundAccountServic
 
     @Override
     public PageResult<CustomerFundTxnDO> getFundTxnPage(Long customerId, Long accountId, int pageNo, int pageSize) {
-        Page<CustomerFundTxnDO> page = txnMapper.selectPage(customerId, accountId, pageNo, pageSize);
+        if (customerId != null) {
+            CustomerDO c = customerMapper.selectById(customerId);
+            if (c != null) {
+                dataScopeService.checkOrgAndOwner(c.getOrgCode(), c.getOwnerUserId());
+            }
+        }
+        if (accountId != null) {
+            CustomerFundAccountDO acc = accountMapper.selectById(accountId);
+            if (acc != null) {
+                checkAccountScope(acc);
+            }
+        }
+        DataScopeInfo scope = dataScopeService.getCurrentUserScope();
+        if (scope.isAllOrg() && !scope.isBookRestricted()) {
+            Page<CustomerFundTxnDO> page = txnMapper.selectPage(customerId, accountId, pageNo, pageSize);
+            return PageResult.of(page.getTotal(), page.getRecords());
+        }
+        LambdaQueryWrapper<CustomerFundTxnDO> qw = new LambdaQueryWrapper<CustomerFundTxnDO>()
+                .eq(customerId != null, CustomerFundTxnDO::getCustomerId, customerId)
+                .eq(accountId != null, CustomerFundTxnDO::getAccountId, accountId)
+                .orderByDesc(CustomerFundTxnDO::getId);
+        if (!scope.isAllOrg()) {
+            String safeOrg = scope.getOrgCode().replace("'", "");
+            String ownerCond = scope.isSelfOnly() && scope.getUserId() != null
+                    ? " AND owner_user_id = " + scope.getUserId() : "";
+            qw.inSql(CustomerFundTxnDO::getCustomerId,
+                    "SELECT id FROM customer WHERE deleted = 0 AND org_code = '" + safeOrg + "'" + ownerCond);
+        }
+        if (scope.isBookRestricted()) {
+            String books = scope.getAllowedBookCodes().stream()
+                    .map(b -> "'" + b.replace("'", "") + "'").collect(Collectors.joining(","));
+            qw.inSql(CustomerFundTxnDO::getAccountId,
+                    "SELECT id FROM customer_fund_account WHERE deleted = 0 AND book_code IN (" + books + ")");
+        }
+        Page<CustomerFundTxnDO> page = txnMapper.selectPage(new Page<>(pageNo, pageSize), qw);
         return PageResult.of(page.getTotal(), page.getRecords());
     }
 
@@ -392,8 +431,8 @@ public class CustomerFundAccountServiceImpl implements CustomerFundAccountServic
         if (acc == null) {
             throw ErrorCodeConstants.FUND_ACCOUNT_NOT_EXISTS.exception("资金账户不存在");
         }
+        CustomerDO customer = checkAccountScope(acc);
         if (status == 0) {
-            CustomerDO customer = customerMapper.selectById(acc.getCustomerId());
             if (customer == null) {
                 throw ErrorCodeConstants.CUSTOMER_NOT_EXISTS.exception();
             }
@@ -409,7 +448,19 @@ public class CustomerFundAccountServiceImpl implements CustomerFundAccountServic
         if (acc == null || acc.getStatus() != 0) {
             throw ErrorCodeConstants.FUND_ACCOUNT_NOT_EXISTS.exception();
         }
+        checkAccountScope(acc);
         return acc;
+    }
+
+    private CustomerDO checkAccountScope(CustomerFundAccountDO acc) {
+        CustomerDO customer = customerMapper.selectById(acc.getCustomerId());
+        if (customer != null) {
+            dataScopeService.checkOrgAndOwner(customer.getOrgCode(), customer.getOwnerUserId());
+        }
+        if (StringUtils.hasText(acc.getBookCode())) {
+            dataScopeService.checkBook(acc.getBookCode());
+        }
+        return customer;
     }
 
     private String nextTxnNo() {

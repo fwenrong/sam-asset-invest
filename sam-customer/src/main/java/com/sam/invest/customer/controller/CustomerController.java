@@ -58,7 +58,7 @@ public class CustomerController {
     @SaCheckPermission("customer:query")
     @GetMapping("/list-by-ids")
     public CommonResult<List<CustomerRespVO>> getCustomerListByIds(@RequestParam("ids") List<Long> ids) {
-        return CommonResult.success(customerService.getCustomerListByIds(ids).stream()
+        return CommonResult.success(customerService.getScopedCustomerListByIds(ids).stream()
                 .map(c -> {
                     CustomerRespVO vo = new CustomerRespVO();
                     vo.setId(c.getId());

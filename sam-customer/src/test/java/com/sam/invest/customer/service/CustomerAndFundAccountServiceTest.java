@@ -41,6 +41,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import org.mockito.InOrder;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -162,7 +163,8 @@ class CustomerAndFundAccountServiceTest {
         when(accountMapper.selectById(5L)).thenReturn(acc);
 
         CustomerFundAccountServiceImpl svc = new CustomerFundAccountServiceImpl(
-                accountMapper, txnMapper, customerMapper, serialService, verifyProvider, gatewayProvider, customerManager);
+                accountMapper, txnMapper, customerMapper, serialService, verifyProvider, gatewayProvider,
+                mock(DataScopeService.class), customerManager);
 
         // 1. Available balance insufficient (70,000 > 60,000)
         FundAccountAdjustReqVO overReq = new FundAccountAdjustReqVO();
@@ -232,7 +234,8 @@ class CustomerAndFundAccountServiceTest {
                 new BankCardVerifyPort.VerifyResult(true, "unionpay-verify4", "TRACE-99", null, "YZ2612180001"));
 
         CustomerFundAccountServiceImpl svc = new CustomerFundAccountServiceImpl(
-                accountMapper, txnMapper, customerMapper, serialService, verifyProvider, gatewayProvider, customerManager);
+                accountMapper, txnMapper, customerMapper, serialService, verifyProvider, gatewayProvider,
+                mock(DataScopeService.class), customerManager);
 
         BankCardVerifyReqVO req = new BankCardVerifyReqVO();
         req.setAccountId(7L);
@@ -277,7 +280,8 @@ class CustomerAndFundAccountServiceTest {
         when(customerMapper.selectById(10L)).thenReturn(frozenCust);
 
         CustomerFundAccountServiceImpl svc = new CustomerFundAccountServiceImpl(
-                accountMapper, txnMapper, customerMapper, serialService, verifyProvider, gatewayProvider, mockManager);
+                accountMapper, txnMapper, customerMapper, serialService, verifyProvider, gatewayProvider,
+                mock(DataScopeService.class), mockManager);
 
         ServiceException blocked = assertThrows(ServiceException.class, () -> svc.updateAccountStatus(55L, 0));
         assertEquals(ErrorCodeConstants.CUSTOMER_FROZEN.getCode(), blocked.getCode());
@@ -326,7 +330,8 @@ class CustomerAndFundAccountServiceTest {
         when(gwPort.requiresVerifiedCardForWithdraw(null, null)).thenReturn(true);
 
         CustomerFundAccountServiceImpl svc = new CustomerFundAccountServiceImpl(
-                accountMapper, txnMapper, customerMapper, serialService, verifyProvider, gatewayProvider, customerManager);
+                accountMapper, txnMapper, customerMapper, serialService, verifyProvider, gatewayProvider,
+                mock(DataScopeService.class), customerManager);
 
         // 1. Unverified account routed to external/async channel without explicit channelCode must fail BEFORE gateway call
         FundAccountAdjustReqVO autoReq = new FundAccountAdjustReqVO();
@@ -355,5 +360,43 @@ class CustomerAndFundAccountServiceTest {
         order.verify(gwPort).submitCustomerCapital(any());
         order.verify(customerManager).finalizeWithdrawOutcomeAtomically(
                 eq(8L), eq(777L), eq(10_000L), eq(true), eq(true), eq("GW001"), eq("cmb-direct"), anyString(), anyString(), anyString());
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    void fundAccountOpsRejectCrossOrgOrCrossBookAccess() {
+        CustomerFundAccountMapper accountMapper = mock(CustomerFundAccountMapper.class);
+        CustomerFundTxnMapper txnMapper = mock(CustomerFundTxnMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        DataScopeService dataScopeService = mock(DataScopeService.class);
+        CustomerManager customerManager = mock(CustomerManager.class);
+
+        CustomerFundAccountDO hqAcc = new CustomerFundAccountDO();
+        hqAcc.setId(1L);
+        hqAcc.setCustomerId(1L);
+        hqAcc.setStatus(0);
+        hqAcc.setBookCode("BOOK-HQ");
+        when(accountMapper.selectById(1L)).thenReturn(hqAcc);
+
+        CustomerDO hqCust = new CustomerDO();
+        hqCust.setId(1L);
+        hqCust.setOrgCode("HQ");
+        hqCust.setOwnerUserId(1L);
+        when(customerMapper.selectById(1L)).thenReturn(hqCust);
+        doThrow(new ServiceException(1002006001, "无权访问跨机构/跨账套数据"))
+                .when(dataScopeService).checkOrgAndOwner("HQ", 1L);
+
+        CustomerFundAccountServiceImpl svc = new CustomerFundAccountServiceImpl(
+                accountMapper, txnMapper, customerMapper, mock(SerialService.class),
+                mock(ObjectProvider.class), mock(ObjectProvider.class), dataScopeService, customerManager);
+
+        FundAccountAdjustReqVO rc = new FundAccountAdjustReqVO();
+        rc.setAccountId(1L);
+        rc.setAmount(10_000L);
+        assertThrows(ServiceException.class, () -> svc.rechargeWithGateway(rc));
+        assertThrows(ServiceException.class, () -> svc.withdrawWithGateway(rc));
+        assertThrows(ServiceException.class, () -> svc.updateAccountStatus(1L, 1));
+        assertThrows(ServiceException.class, () -> svc.getFundTxnPage(1L, null, 1, 10));
+        verify(customerManager, never()).updateFundAccountStatusAtomically(anyLong(), anyInt(), anyString());
     }
 }

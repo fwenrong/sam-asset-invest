@@ -87,6 +87,18 @@ public class CustomerServiceImpl implements CustomerService {
     }
 
     @Override
+    public List<CustomerDO> getScopedCustomerListByIds(List<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return List.of();
+        }
+        DataScopeInfo scope = dataScopeService.getCurrentUserScope();
+        return customerMapper.selectList(new LambdaQueryWrapper<CustomerDO>()
+                .in(CustomerDO::getId, ids)
+                .eq(!scope.isAllOrg(), CustomerDO::getOrgCode, scope.getOrgCode())
+                .eq(scope.isSelfOnly(), CustomerDO::getOwnerUserId, scope.getUserId()));
+    }
+
+    @Override
     public CustomerDO getValidCustomer(Long id) {
         CustomerDO customer = customerMapper.selectById(id);
         if (customer == null) {
