@@ -1066,8 +1066,13 @@ public class TaManager {
             long grossAmountFen = byShares
                     ? MoneyUtil.toFen(redeemShares.multiply(nav))
                     : order.getAmount();
-            if (locked.getShares().compareTo(redeemShares) < 0) {
-                throw ErrorCodeConstants.HOLDING_INSUFFICIENT.exception();
+            BigDecimal unfreezeShares = order.getFrozenShares() != null ? order.getFrozenShares() : BigDecimal.ZERO;
+            BigDecimal holdingFrozen = locked.getFrozenShares() != null ? locked.getFrozenShares() : BigDecimal.ZERO;
+            BigDecimal otherFrozen = holdingFrozen.subtract(unfreezeShares).max(BigDecimal.ZERO);
+            BigDecimal maxRedeemable = locked.getShares().subtract(otherFrozen);
+            if (maxRedeemable.compareTo(redeemShares) < 0) {
+                throw ErrorCodeConstants.HOLDING_INSUFFICIENT.exception(
+                        "持仓可用余额不足以按新净值确认（其余在途冻结 " + otherFrozen + " 份，本次需 " + redeemShares + " 份）");
             }
             TradeHoldingPort.RedeemFeeEstimate feeEst = holdingService.calcOrConsumeRedeemLots(
                     product, order.getCustomerId(), grossAmountFen, redeemShares,
@@ -1095,7 +1100,6 @@ public class TaManager {
             applyLedger(order.getCustomerId(), order.getProductId(), order.getProductCode(),
                     LEDGER_REDEEM, totalRedeemShares.negate(), nav, totalGrossFen,
                     confirmNo, afterShares, bizDate);
-            BigDecimal unfreezeShares = order.getFrozenShares() != null ? order.getFrozenShares() : BigDecimal.ZERO;
             holdingService.applyDeltaAndUnfreeze(locked, totalRedeemShares.negate(), -costDeduct, unfreezeShares);
             tradeOrderService.updateConfirmInfo(orderId, totalRedeemShares, nav, feeEst.feeFen(),
                     feeEst.effectiveRate(), confirm.getFeeRemark());

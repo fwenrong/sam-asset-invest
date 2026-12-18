@@ -2,12 +2,14 @@ package com.sam.invest.ta.service.manager;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.sam.invest.common.exception.ServiceException;
 import com.sam.invest.common.sequence.SerialService;
 import com.sam.invest.customer.service.CustomerFundAccountService;
 import com.sam.invest.customer.service.CustomerService;
 import com.sam.invest.holding.dal.dataobject.HoldingDO;
 import com.sam.invest.holding.service.HoldingService;
 import com.sam.invest.product.dal.dataobject.ProductDO;
+import com.sam.invest.product.dal.dataobject.ProductNavDO;
 import com.sam.invest.product.service.ProductService;
 import com.sam.invest.settlement.service.SettlementService;
 import com.sam.invest.ta.dal.dataobject.MoneyFundAccrualDO;
@@ -17,7 +19,9 @@ import com.sam.invest.ta.dal.mysql.ProductFeeAccrualMapper;
 import com.sam.invest.ta.dal.mysql.ProductNavCorrectionMapper;
 import com.sam.invest.ta.dal.mysql.ShareLedgerEntryMapper;
 import com.sam.invest.ta.dal.mysql.TaConfirmMapper;
+import com.sam.invest.ta.enums.ErrorCodeConstants;
 import com.sam.invest.trade.dal.dataobject.TradeOrderDO;
+import com.sam.invest.trade.enums.OrderStatusEnum;
 import com.sam.invest.trade.service.FeeCalculator;
 import com.sam.invest.trade.service.FundSwitchService;
 import com.sam.invest.trade.service.TradeOrderService;
@@ -30,6 +34,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -130,5 +135,63 @@ class TaManagerTest {
         assertEquals(0, holding.getShares().compareTo(BigDecimal.ZERO));
         assertEquals(0L, holding.getCostAmount(), "全额赎回结转未付收益后 costAmount 必须归零");
         TradeHoldingPort.RedeemFeeEstimate unused = null;
+    }
+
+    @Test
+    void confirmRedeemByAmountRejectsWhenLowerOfficialNavEncroachesOnOtherOrdersFrozenShares() {
+        TaConfirmMapper confirmMapper = mock(TaConfirmMapper.class);
+        ShareLedgerEntryMapper ledgerMapper = mock(ShareLedgerEntryMapper.class);
+        MoneyFundAccrualMapper mfMapper = mock(MoneyFundAccrualMapper.class);
+        TradeOrderService tradeOrderService = mock(TradeOrderService.class);
+        ProductService productService = mock(ProductService.class);
+        HoldingService holdingService = mock(HoldingService.class);
+        SettlementService settlementService = mock(SettlementService.class);
+        CustomerFundAccountService fundAccountService = mock(CustomerFundAccountService.class);
+        SerialService serialService = mock(SerialService.class);
+
+        LocalDate applyDate = LocalDate.of(2026, 12, 19);
+        TradeOrderDO orderA = new TradeOrderDO();
+        orderA.setId(301L);
+        orderA.setOrderNo("SH26121900000301");
+        orderA.setBizType(1);
+        orderA.setRedeemMode(0);
+        orderA.setStatus(OrderStatusEnum.SUBMIT.name());
+        orderA.setCustomerId(1L);
+        orderA.setCustomerName("张伟明");
+        orderA.setProductId(2L);
+        orderA.setProductCode("910002");
+        orderA.setProductName("稳健债");
+        orderA.setApplyDate(applyDate);
+        orderA.setAmount(100_000L); // 1000 yuan -> frozen 1000 shares at nav 1.0, needs 1250 shares at nav 0.8
+        orderA.setFrozenShares(new BigDecimal("1000.00"));
+        when(tradeOrderService.getValidOrder(301L)).thenReturn(orderA);
+
+        ProductDO prod = new ProductDO();
+        prod.setId(2L);
+        prod.setProductCode("910002");
+        prod.setName("稳健债");
+        prod.setStatus(0);
+        when(productService.getValidProduct(2L)).thenReturn(prod);
+
+        ProductNavDO officialNav = new ProductNavDO();
+        officialNav.setId(88L);
+        officialNav.setProductId(2L);
+        officialNav.setNavDate(applyDate);
+        officialNav.setNav(new BigDecimal("0.8000"));
+        when(productService.findOfficialNav(2L, applyDate)).thenReturn(officialNav);
+
+        HoldingDO locked = new HoldingDO();
+        locked.setCustomerId(1L);
+        locked.setProductId(2L);
+        locked.setShares(new BigDecimal("1500.00"));
+        locked.setFrozenShares(new BigDecimal("1500.00")); // 500 shares belong to Order B
+        when(holdingService.lockOrCreateHolding(1L, 2L)).thenReturn(locked);
+
+        TaManager manager = createManager(confirmMapper, ledgerMapper, mfMapper,
+                tradeOrderService, productService, holdingService, settlementService, fundAccountService, serialService);
+
+        ServiceException ex = assertThrows(ServiceException.class,
+                () -> manager.confirmOrderNewTx(301L, "ta01", applyDate));
+        assertEquals(ErrorCodeConstants.HOLDING_INSUFFICIENT.getCode(), ex.getCode());
     }
 }
