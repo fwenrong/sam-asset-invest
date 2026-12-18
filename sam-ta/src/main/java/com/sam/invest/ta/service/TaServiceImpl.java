@@ -1246,8 +1246,12 @@ public class TaServiceImpl implements TaService, NavCorrectionPort {
                 continue;
             }
             ProductDO prod = productService.getValidProduct(pid);
-            String rawKey = "PF" + prod.getProductCode() + "_" + periodTag.replaceAll("[^A-Za-z0-9_]", "");
-            String feeBatchNo = rawKey.length() > 36 ? rawKey.substring(0, 36) : rawKey;
+            String basePrefix = "PF" + prod.getProductCode() + "_" + periodTag.replaceAll("[^A-Za-z0-9_]", "");
+            if (basePrefix.length() > 28) {
+                basePrefix = basePrefix.substring(0, 28);
+            }
+            String seqKey = serialService.dateKey("PF");
+            String feeBatchNo = basePrefix + "_" + serialService.nextFormatted(seqKey, 6);
             String payeeName = StringUtils.hasText(prod.getManager())
                     ? prod.getManager() + " / " + (StringUtils.hasText(prod.getCustodian()) ? prod.getCustodian() : "托管人")
                     : "产品管理人/托管人费用专户";

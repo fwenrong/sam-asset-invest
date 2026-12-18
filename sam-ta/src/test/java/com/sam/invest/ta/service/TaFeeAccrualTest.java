@@ -7,6 +7,7 @@ import com.sam.invest.customer.service.CustomerService;
 import com.sam.invest.holding.service.HoldingService;
 import com.sam.invest.product.dal.dataobject.ProductDO;
 import com.sam.invest.product.service.ProductService;
+import com.sam.invest.settlement.dal.dataobject.SettlementBillDO;
 import com.sam.invest.settlement.service.FinVoucherService;
 import com.sam.invest.settlement.service.SettlementService;
 import com.sam.invest.system.service.DataScopeService;
@@ -35,7 +36,10 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -118,5 +122,59 @@ class TaFeeAccrualTest {
         verify(finVoucherService).postFeeAccrualVoucher(
                 eq("BOOK-SH"), eq("SH_CORP"), eq(pastDate), eq(8L), eq("960008"), eq(7000L), eq("ta_ops"));
         verify(holdingService, never()).sumProductTotalShares(8L);
+    }
+
+    @Test
+    void settleProductFeesGeneratesDistinctBatchNosAcrossSamePeriodReRuns() {
+        ProductFeeAccrualMapper feeMapper = mock(ProductFeeAccrualMapper.class);
+        ProductService productService = mock(ProductService.class);
+        SettlementService settlementService = mock(SettlementService.class);
+        SerialService serialService = mock(SerialService.class);
+        TaManager taManager = mock(TaManager.class);
+
+        when(serialService.dateKey("PF")).thenReturn("PF261219");
+        when(serialService.nextFormatted("PF261219", 6)).thenReturn("000001", "000002");
+
+        ProductDO prod = new ProductDO();
+        prod.setId(8L);
+        prod.setProductCode("960008");
+        prod.setOrgCode("SH_CORP");
+        prod.setManager("汇盈资管");
+        prod.setCustodian("工商银行");
+        when(productService.getValidProduct(8L)).thenReturn(prod);
+
+        ProductFeeAccrualDO row = new ProductFeeAccrualDO();
+        row.setId(1L);
+        row.setProductId(8L);
+        row.setAccrualDate(LocalDate.of(2026, 5, 10));
+        row.setTotalFeeFen(5000L);
+        when(feeMapper.selectList(any())).thenReturn(List.of(row));
+
+        when(settlementService.createProductFeePayoutBill(
+                any(), any(), any(), any(), any(), anyString(), any(), any(), any()))
+                .thenAnswer(inv -> {
+                    SettlementBillDO bill = new SettlementBillDO();
+                    bill.setId(100L);
+                    bill.setBillNo("FK-" + inv.getArgument(5));
+                    return bill;
+                });
+        when(taManager.bindFeeSettlementBillAtomically(any(), anyString(), anyString())).thenReturn(1);
+
+        TaServiceImpl taService = new TaServiceImpl(
+                mock(TaConfirmMapper.class), mock(ShareLedgerEntryMapper.class), mock(HugeRedeemDecisionMapper.class),
+                mock(MoneyFundAccrualMapper.class), feeMapper, mock(ProductNavCorrectionMapper.class),
+                mock(TradeOrderService.class), mock(FundSwitchService.class), productService,
+                mock(HoldingService.class), mock(CustomerService.class), settlementService,
+                new FeeCalculator(), serialService, mock(TradeCalendarService.class),
+                mock(DataScopeService.class), mock(ApprovalPolicyChecker.class), taManager);
+
+        Map<String, Object> first = taService.settleProductFees(8L, "MONTH", "2026-05", null, null, "ta_ops");
+        Map<String, Object> second = taService.settleProductFees(8L, "MONTH", "2026-05", null, null, "ta_ops");
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> bills1 = (List<Map<String, Object>>) first.get("bills");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> bills2 = (List<Map<String, Object>>) second.get("bills");
+        assertNotEquals(bills1.get(0).get("feeBatchNo"), bills2.get(0).get("feeBatchNo"));
     }
 }
