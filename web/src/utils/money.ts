@@ -32,8 +32,10 @@ export function fenToYuanNumber(fen: string | number | null | undefined): number
 
 /**
  * 元 → 分（四舍五入到分）。用于表单提交：页面输入元，传输存分。
+ * 自动剔除千分位逗号，避免展示格式化串回填表单后转为 NaN/0。
  */
 export function yuanToFen(yuan: number | string | null | undefined): number {
-  const value = Number(yuan ?? 0);
+  const normalized = typeof yuan === 'string' ? yuan.replace(/,/g, '').trim() : (yuan ?? 0);
+  const value = Number(normalized || 0);
   return Math.round((Number.isFinite(value) ? value : 0) * 100);
 }
