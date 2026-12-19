@@ -246,23 +246,23 @@ onMounted(loadTypes)
           </el-button>
         </div>
         <el-table v-loading="dataLoading" :data="dataRows" stripe>
-          <el-table-column prop="label" label="显示名称" min-width="160" />
-          <el-table-column prop="value" label="存储值" min-width="120">
+          <el-table-column prop="label" label="显示名称" min-width="120" show-overflow-tooltip />
+          <el-table-column prop="value" label="存储值" min-width="96" show-overflow-tooltip>
             <template #default="{ row }">
               <code class="value-code">{{ (row as DictDataRow).value }}</code>
             </template>
           </el-table-column>
-          <el-table-column prop="sort" label="排序" width="70" align="center" />
-          <el-table-column prop="remark" label="备注" min-width="160" show-overflow-tooltip />
-          <el-table-column label="状态" width="80" align="center">
+          <el-table-column prop="sort" label="排序" width="60" align="center" />
+          <el-table-column prop="remark" label="备注" min-width="120" show-overflow-tooltip />
+          <el-table-column label="状态" width="72" align="center">
             <template #default="{ row }">
               <el-tag :type="(row as DictDataRow).status === 0 ? 'success' : 'danger'" size="small">
                 {{ (row as DictDataRow).status === 0 ? '启用' : '停用' }}
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column prop="createTime" label="创建时间" width="170" />
-          <el-table-column v-if="canSave()" label="操作" width="120" fixed="right">
+          <el-table-column prop="createTime" label="创建时间" width="152" show-overflow-tooltip />
+          <el-table-column v-if="canSave()" label="操作" width="110" fixed="right">
             <template #default="{ row }">
               <el-button link type="primary" @click="openDataEdit(row as DictDataRow)">编辑</el-button>
               <el-button link type="danger" @click="onDeleteData(row as DictDataRow)">删除</el-button>
@@ -323,13 +323,16 @@ onMounted(loadTypes)
 }
 
 .type-pane {
-  width: 400px;
+  width: 340px;
   flex-shrink: 0;
   padding: 16px;
+  min-width: 0;
 }
 
 .data-pane {
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
   padding: 16px;
 }
 
@@ -345,6 +348,10 @@ onMounted(loadTypes)
   font-weight: 600;
   color: var(--text-1);
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .type-meta {
