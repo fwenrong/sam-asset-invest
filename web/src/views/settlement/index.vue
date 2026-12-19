@@ -66,6 +66,15 @@ const query = reactive({ pageNo: 1, pageSize: 10, status: '', keyword: '' })
 
 const summary = ref<Record<string, { count: number; amount: string }>>({})
 
+function sumAgg(
+  a?: { count: number; amount: string },
+  b?: { count: number; amount: string },
+): { count: number; amount: string } {
+  const cnt = Number(a?.count || 0) + Number(b?.count || 0)
+  const amt = (BigInt(a?.amount || '0') + BigInt(b?.amount || '0')).toString()
+  return { count: cnt, amount: amt }
+}
+
 const kpis = computed(() => [
   {
     label: '待收缴款',
@@ -73,7 +82,7 @@ const kpis = computed(() => [
     cls: 'gold',
   },
   {
-    label: '今日已到账缴款',
+    label: '累计已到账缴款',
     value: summary.value.purchaseArrived,
     cls: 'up',
   },
@@ -83,8 +92,8 @@ const kpis = computed(() => [
     cls: 'info',
   },
   {
-    label: '已划出返款',
-    value: summary.value.redeemTransferred,
+    label: '已划出/已完成返款',
+    value: sumAgg(summary.value.redeemTransferred, summary.value.redeemCompleted),
     cls: 'down',
   },
 ])

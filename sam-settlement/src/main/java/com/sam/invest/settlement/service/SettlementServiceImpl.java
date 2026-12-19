@@ -427,6 +427,7 @@ public class SettlementServiceImpl implements SettlementService {
         result.put("redeemPending", byKey.getOrDefault("redeemPending", emptyAgg()));
         result.put("redeemProcessing", byKey.getOrDefault("redeemProcessing", emptyAgg()));
         result.put("redeemTransferred", byKey.getOrDefault("redeemTransferred", emptyAgg()));
+        result.put("redeemCompleted", byKey.getOrDefault("redeemCompleted", emptyAgg()));
         return result;
     }
 
