@@ -145,11 +145,15 @@ async function onToggleDividendMethod(row: HoldingRow) {
   const current = row.dividendMethod === 1 ? 1 : 0
   const toMethod = current === 1 ? 0 : 1
   const label = toMethod === 1 ? '红利再投' : '现金分红'
-  await ElMessageBox.confirm(
-    `确认为客户「${row.customerName}」持有的「${row.productName}」提交分红方式变更单，改为「${label}」？`,
-    '提交分红方式变更单',
-    { type: 'info' },
-  )
+  try {
+    await ElMessageBox.confirm(
+      `确认为客户「${row.customerName}」持有的「${row.productName}」提交分红方式变更单，改为「${label}」？`,
+      '提交分红方式变更单',
+      { type: 'info' },
+    )
+  } catch {
+    return
+  }
   const change = await submitMethodChange({
     customerId: row.customerId,
     productId: row.productId,
