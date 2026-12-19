@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/stores/user'
+import { localToday } from '@/utils/date'
 import {
   accrueMoneyFundUnpaidYield,
   batchConfirm,
@@ -140,7 +141,7 @@ const hugeDecisions = ref<HugeRedeemDecisionRow[]>([])
 const hugeTotal = ref(0)
 const hugeQuery = reactive({ pageNo: 1, pageSize: 10, productId: '' })
 const hugeDialogVisible = ref(false)
-const hugeForm = reactive({ productId: '', tradeDate: new Date().toISOString().slice(0, 10), policy: 'PRORATA' })
+const hugeForm = reactive({ productId: '', tradeDate: localToday(), policy: 'PRORATA' })
 const hugeCheckResult = ref<HugeRedeemCheckResp | null>(null)
 const hugeWorking = ref(false)
 
@@ -214,7 +215,7 @@ const accrualQuery = reactive({ pageNo: 1, pageSize: 10, productId: '' })
 const yieldDialogVisible = ref(false)
 const yieldForm = reactive({
   productId: '',
-  yieldDate: new Date().toISOString().slice(0, 10),
+  yieldDate: localToday(),
   profit10k: 0.65,
   annualized7d: 2.38,
 })

@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import * as echarts from 'echarts'
 import { CHART_AXIS_COLOR, CHART_GRID_LINE_COLOR, CHART_TOOLTIP_STYLE } from '@/styles/chart-theme'
 import { useUserStore } from '@/stores/user'
+import { localToday } from '@/utils/date'
 import {
   addNav,
   createProduct,
@@ -316,7 +317,7 @@ async function togglePurchase(row: ProductRow) {
 }
 
 async function onEstablishIpo(row: ProductRow) {
-  const today = new Date().toISOString().slice(0, 10)
+  const today = localToday()
   const { value } = await ElMessageBox.prompt(
     `将为「${row.shortName || row.name}」按面值 1.0000 统一折算认购份额并计算募集期利息（若已设封闭期截止日将自动进入封闭期）`,
     '基金募集成立折算',
@@ -337,7 +338,7 @@ const raiseFailForm = reactive({ reason: '未达到基金合同约定最低成�
 async function openRaiseDialog(row: ProductRow) {
   raiseDialogVisible.value = true
   raiseLoading.value = true
-  raiseFailForm.refundDate = new Date().toISOString().slice(0, 10)
+  raiseFailForm.refundDate = localToday()
   try {
     raiseSummary.value = await getRaiseSummary(row.id)
   } finally {
@@ -365,7 +366,7 @@ async function onFailIpoRefund() {
 
 /* ---------- 产品清盘二阶段流程（发起冻结 -> 复核结算） ---------- */
 async function onInitiateLiquidation(row: ProductRow) {
-  const today = new Date().toISOString().slice(0, 10)
+  const today = localToday()
   const { value } = await ElMessageBox.prompt(
     `发起清盘将把「${row.shortName || row.name}」冻结为「清算中」，停止新申赎并自动撤销未缴款/待确认委托。请输入清盘原因：`,
     '发起产品清盘冻结',
@@ -391,7 +392,7 @@ const liqForm = reactive({
 async function openLiquidationDialog(row: ProductRow) {
   liqForm.productId = row.id
   liqForm.productName = row.shortName || row.name
-  liqForm.liquidateDate = row.liquidateDate || new Date().toISOString().slice(0, 10)
+  liqForm.liquidateDate = row.liquidateDate || localToday()
   liqForm.liquidateNav = Number(row.nav || 1)
   liqForm.reason = row.liquidateReason || '基金清盘资产清算返还持有人'
   liqDialogVisible.value = true
@@ -444,7 +445,7 @@ function openNavDialog(row: ProductRow) {
   Object.assign(navForm, {
     productId: row.id,
     productName: row.shortName || row.name,
-    navDate: new Date().toISOString().slice(0, 10),
+    navDate: localToday(),
     nav: undefined,
     navAcc: undefined,
   })
@@ -490,7 +491,7 @@ function openCorrectDialog(row: ProductRow) {
   Object.assign(correctForm, {
     productId: row.id,
     productName: row.shortName || row.name,
-    navDate: row.navDate || new Date().toISOString().slice(0, 10),
+    navDate: row.navDate || localToday(),
     newNav: row.nav ? Number(row.nav) : undefined,
     newNavAcc: row.navAcc ? Number(row.navAcc) : undefined,
     reason: '',

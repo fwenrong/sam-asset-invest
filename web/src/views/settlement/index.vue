@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/stores/user'
+import { localToday } from '@/utils/date'
 import {
   bounceAndReverseBill,
   confirmArrival,
@@ -503,7 +504,7 @@ const reconcileTotal = ref(0)
 const reconcileQuery = reactive({
   pageNo: 1,
   pageSize: 10,
-  statementDate: new Date().toISOString().slice(0, 10),
+  statementDate: localToday(),
   matchStatus: '',
   resolved: undefined as number | undefined,
 })
@@ -528,12 +529,12 @@ async function loadReconcile() {
 const reconcileDialogVisible = ref(false)
 const reconcileSaving = ref(false)
 const reconcileForm = reactive({
-  statementDate: new Date().toISOString().slice(0, 10),
+  statementDate: localToday(),
   csvContent: 'txnNo,direction,amountFen,ourAccountNo,counterAccountNo,counterAccountName,summary,txnTime\n',
 })
 
 function openReconcileImport() {
-  reconcileForm.statementDate = reconcileQuery.statementDate || new Date().toISOString().slice(0, 10)
+  reconcileForm.statementDate = reconcileQuery.statementDate || localToday()
   reconcileDialogVisible.value = true
 }
 

@@ -3,6 +3,7 @@ import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/stores/user'
 import { fenToYuan } from '@/utils/money'
+import { localToday } from '@/utils/date'
 import { listLedgerBooks, type FinLedgerBookRow } from '@/api/book'
 import { getAmlReportDetail, getAmlReportPage, screenDailyAml, submitAmlReceipt, type AmlReportRow } from '@/api/aml'
 import { downloadExportFile } from '@/api/exportCenter'
@@ -18,7 +19,7 @@ const query = reactive({
   bookCode: '',
   reportType: '',
   status: '',
-  reportDate: new Date().toISOString().slice(0, 10),
+  reportDate: localToday(),
   pageNo: 1,
   pageSize: 15,
 })

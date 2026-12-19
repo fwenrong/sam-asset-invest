@@ -3,6 +3,7 @@ import { onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useUserStore } from '@/stores/user'
 import { downloadExportFile, getExportHistory, type ExportRecordRow } from '@/api/exportCenter'
+import { localToday } from '@/utils/date'
 
 const userStore = useUserStore()
 const EXPORT_TYPE_LABELS: Record<string, string> = {
@@ -23,7 +24,7 @@ const total = ref(0)
 const query = reactive({ exportType: '', pageNo: 1, pageSize: 10 })
 
 const forms = reactive({
-  statementDate: new Date().toISOString().slice(0, 10),
+  statementDate: localToday(),
   matchStatus: '',
   orderStatus: '',
   voucherOrderId: '',
@@ -31,7 +32,7 @@ const forms = reactive({
   snapshotDate: '',
   evidenceDecision: '',
   amlBookCode: '',
-  amlReportDate: new Date().toISOString().slice(0, 10),
+  amlReportDate: localToday(),
   finBookCode: '',
 })
 
