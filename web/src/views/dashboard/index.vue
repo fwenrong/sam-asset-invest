@@ -20,12 +20,14 @@ import {
   INSTITUTIONAL_CHART_COLORS,
 } from '@/styles/chart-theme'
 import { fenToYuan, fenToYuanNumber } from '@/utils/money'
+import { getTradeDateInfo, type TradeDateInfo } from '@/api/system'
 import { subscribeRealtimeSse, type SseSubscription } from '@/api/realtime'
 
 const userStore = useUserStore()
 const router = useRouter()
 
 const summary = ref<DashboardSummary | null>(null)
+const tradeInfo = ref<TradeDateInfo | null>(null)
 const events = ref<RecentEvent[]>([])
 const charts: echarts.ECharts[] = []
 let eventsTimer: number | undefined
@@ -66,6 +68,11 @@ const todoTotal = computed(
 )
 
 const todayLabel = computed(() => {
+  if (tradeInfo.value) {
+    return tradeInfo.value.tradingDay
+      ? `${tradeInfo.value.baseDate} · 开市交易`
+      : `${tradeInfo.value.baseDate}（顺延至 ${tradeInfo.value.applyDate}）`
+  }
   const d = new Date()
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 })
@@ -245,6 +252,7 @@ function renderPie() {
 }
 
 onMounted(async () => {
+  getTradeDateInfo().then((res) => { tradeInfo.value = res }).catch(() => {})
   summary.value = await getSummary()
   await nextTick()
   render()
@@ -278,7 +286,9 @@ onBeforeUnmount(() => {
     <!-- 顶部运营指令条 -->
     <div class="ops-strip card">
       <div class="ops-left">
-        <span class="ops-badge">正常交易日</span>
+        <span class="ops-badge" :class="{ closed: tradeInfo && !tradeInfo.tradingDay }">
+          {{ tradeInfo ? (tradeInfo.tradingDay ? '正常交易日' : '休市顺延') : '交易日加载中' }}
+        </span>
         <span class="ops-title">机构资管运营总览</span>
         <span class="ops-meta mono">操作员：{{ userStore.nickname || userStore.username }} · {{ todayLabel }} · T+1 清算核对正常</span>
       </div>
@@ -432,6 +442,12 @@ onBeforeUnmount(() => {
   border: 1px solid rgba(17, 130, 73, 0.22);
   padding: 1px 8px;
   border-radius: 3px;
+}
+
+.ops-badge.closed {
+  color: #b45309;
+  background: #fef3c7;
+  border-color: rgba(180, 83, 9, 0.25);
 }
 
 .ops-title {
