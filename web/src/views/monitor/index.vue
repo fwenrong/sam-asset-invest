@@ -30,6 +30,26 @@ import {
 const userStore = useUserStore()
 const router = useRouter()
 
+const RULE_CATEGORY_LABELS: Record<string, string> = {
+  GATEWAY_STUCK: '网关滞留',
+  GATEWAY_FAIL: '网关退票/失败',
+  RECONCILE_DIFF: '对账差异',
+  NAV_MISSING: '缺失净值',
+  APPROVAL_BACKLOG: '复核积压',
+  RISK_BLOCK: '风控拦截',
+  FUND_ANOMALY: '资金账户异常',
+}
+const SEVERITY_LABELS: Record<string, string> = {
+  CRITICAL: '严重',
+  WARN: '警告',
+  INFO: '提示',
+}
+const ALERT_STATUS_LABELS: Record<string, string> = {
+  OPEN: '待处理',
+  ACKED: '已认领',
+  RESOLVED: '已闭环',
+}
+
 const activeTab = ref<'anomalies' | 'fundAnomalies' | 'alerts' | 'rules' | 'stream'>('anomalies')
 const loading = ref(false)
 const scanning = ref(false)
@@ -406,16 +426,22 @@ onBeforeUnmount(() => {
           </div>
           <el-table :data="alerts" stripe>
             <el-table-column prop="alertNo" label="告警编号" width="160" />
-            <el-table-column prop="severity" label="级别" width="95" align="center">
+            <el-table-column prop="severity" label="级别" width="80" align="center">
               <template #default="{ row }">
-                <el-tag :type="row.severity === 'CRITICAL' ? 'danger' : 'warning'" size="small">{{ row.severity }}</el-tag>
+                <el-tag :type="row.severity === 'CRITICAL' ? 'danger' : 'warning'" size="small">
+                  {{ SEVERITY_LABELS[row.severity] || row.severity }}
+                </el-tag>
               </template>
             </el-table-column>
-            <el-table-column prop="category" label="分类" width="135" />
+            <el-table-column prop="category" label="分类" width="120">
+              <template #default="{ row }">{{ RULE_CATEGORY_LABELS[row.category] || row.category }}</template>
+            </el-table-column>
             <el-table-column prop="title" label="告警标题" width="240" show-overflow-tooltip />
             <el-table-column prop="content" label="详情" min-width="240" show-overflow-tooltip />
             <el-table-column prop="notifyStatus" label="Webhook状态" width="125" />
-            <el-table-column prop="status" label="状态" width="95" />
+            <el-table-column prop="status" label="状态" width="88">
+              <template #default="{ row }">{{ ALERT_STATUS_LABELS[row.status] || row.status }}</template>
+            </el-table-column>
             <el-table-column prop="createTime" label="触发时间" width="160" />
             <el-table-column label="操作" width="145" fixed="right">
               <template #default="{ row }">
@@ -452,8 +478,16 @@ onBeforeUnmount(() => {
           <el-table :data="rules" stripe>
             <el-table-column prop="ruleCode" label="规则编码" width="180" />
             <el-table-column prop="ruleName" label="规则名称" width="210" />
-            <el-table-column prop="category" label="监控类别" width="145" />
-            <el-table-column prop="severity" label="级别" width="95" />
+            <el-table-column prop="category" label="监控类别" width="125">
+              <template #default="{ row }">{{ RULE_CATEGORY_LABELS[row.category] || row.category }}</template>
+            </el-table-column>
+            <el-table-column prop="severity" label="级别" width="80" align="center">
+              <template #default="{ row }">
+                <el-tag :type="row.severity === 'CRITICAL' ? 'danger' : 'warning'" size="small">
+                  {{ SEVERITY_LABELS[row.severity] || row.severity }}
+                </el-tag>
+              </template>
+            </el-table-column>
             <el-table-column prop="thresholdVal" label="触发阈值" width="90" align="center" />
             <el-table-column prop="cooldownMinutes" label="冷却(分)" width="85" align="center" />
             <el-table-column prop="webhookUrl" label="Webhook URL" min-width="200" show-overflow-tooltip />
@@ -482,20 +516,20 @@ onBeforeUnmount(() => {
 
         <el-tab-pane :label="`SSE 实时事件流 (${liveEvents.length})`" name="stream">
           <el-table :data="liveEvents" stripe max-height="460">
-            <el-table-column prop="id" label="游标ID" width="85" />
-            <el-table-column prop="topic" label="主题" width="95" />
-            <el-table-column prop="severity" label="级别" width="95">
+            <el-table-column prop="id" label="游标ID" width="76" />
+            <el-table-column prop="topic" label="主题" width="88" />
+            <el-table-column prop="severity" label="级别" width="76" align="center">
               <template #default="{ row }">
                 <el-tag :type="row.severity === 'CRITICAL' ? 'danger' : row.severity === 'WARN' ? 'warning' : 'info'" size="small">
-                  {{ row.severity }}
+                  {{ SEVERITY_LABELS[row.severity] || row.severity }}
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column prop="bizNo" label="关联单号" width="160" />
-            <el-table-column prop="title" label="事件标题" width="250" show-overflow-tooltip />
-            <el-table-column prop="detail" label="事件摘要" min-width="260" show-overflow-tooltip />
-            <el-table-column prop="createTime" label="发生时间" width="165" />
-            <el-table-column label="跳转" width="80">
+            <el-table-column prop="bizNo" label="关联单号" width="150" show-overflow-tooltip />
+            <el-table-column prop="title" label="事件标题" width="200" show-overflow-tooltip />
+            <el-table-column prop="detail" label="事件摘要" min-width="180" show-overflow-tooltip />
+            <el-table-column prop="createTime" label="发生时间" width="155" />
+            <el-table-column label="跳转" width="68" fixed="right" align="center">
               <template #default="{ row }">
                 <el-button v-if="row.targetPath" link type="primary" @click="router.push(row.targetPath)">查看</el-button>
               </template>
