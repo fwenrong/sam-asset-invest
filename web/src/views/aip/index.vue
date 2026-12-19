@@ -289,32 +289,32 @@ onMounted(load)
 
     <div class="table card">
       <el-table v-loading="loading" :data="rows" stripe>
-        <el-table-column prop="planNo" label="计划编号" width="160" />
-        <el-table-column prop="customerName" label="客户" min-width="96" show-overflow-tooltip />
-        <el-table-column prop="productName" label="定投产品" min-width="130" show-overflow-tooltip />
-        <el-table-column label="每期金额（元）" width="118" align="right">
+        <el-table-column prop="planNo" label="计划编号" width="142" show-overflow-tooltip />
+        <el-table-column prop="customerName" label="客户" min-width="82" show-overflow-tooltip />
+        <el-table-column prop="productName" label="定投产品" min-width="115" show-overflow-tooltip />
+        <el-table-column label="每期金额(元)" width="106" align="right">
           <template #default="{ row }">
             <span class="num">{{ fmtMoney((row as AipPlanRow).amount) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="定投周期" width="110">
+        <el-table-column label="定投周期" width="94">
           <template #default="{ row }">{{ formatCycle(row as AipPlanRow) }}</template>
         </el-table-column>
-        <el-table-column prop="nextExecDate" label="下次扣款日" width="110" />
-        <el-table-column label="累计成功" width="136">
+        <el-table-column prop="nextExecDate" label="下次扣款日" width="100" />
+        <el-table-column label="累计成功" width="124" show-overflow-tooltip>
           <template #default="{ row }">
             <span>{{ (row as AipPlanRow).totalCount }} 期 · ¥{{ fmtMoney((row as AipPlanRow).totalAmount) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="90">
+        <el-table-column label="状态" width="84">
           <template #default="{ row }">
             <span class="status-pill" :class="STATUS_CLASS[(row as AipPlanRow).status]">
               <span class="dot" />{{ STATUS_LABELS[(row as AipPlanRow).status] || (row as AipPlanRow).status }}
             </span>
           </template>
         </el-table-column>
-        <el-table-column prop="lastExecMsg" label="最近执行说明" min-width="160" show-overflow-tooltip />
-        <el-table-column label="操作" width="230" fixed="right">
+        <el-table-column prop="lastExecMsg" label="最近执行说明" min-width="120" show-overflow-tooltip />
+        <el-table-column label="操作" width="208" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="openLogs(row as AipPlanRow)">记录</el-button>
             <template v-if="userStore.hasPerm('trade:aip:save')">
