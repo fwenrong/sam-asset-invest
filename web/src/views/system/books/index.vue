@@ -16,6 +16,14 @@ import { downloadExportFile } from '@/api/exportCenter'
 const userStore = useUserStore()
 const activeTab = ref<'books' | 'trial' | 'vouchers'>('books')
 
+const VOUCHER_TYPE_LABELS: Record<string, string> = {
+  PURCHASE_ARRIVAL: '申购到账',
+  PAYOUT_SETTLED: '返款核销',
+  PAYOUT_BOUNCE_REV: '退票冲正',
+  FEE_ACCRUAL: '费用计提',
+  FEE_SETTLED: '费用划付',
+}
+
 const books = ref<FinLedgerBookRow[]>([])
 const loadingBooks = ref(false)
 const dialogVisible = ref(false)
@@ -261,22 +269,24 @@ onMounted(async () => {
             <el-button @click="onExportVouchers">导出分录 CSV</el-button>
           </div>
           <el-table :data="vouchers" stripe>
-            <el-table-column prop="bookCode" label="账套" width="105" />
-            <el-table-column prop="voucherNo" label="凭证号" width="165" />
-            <el-table-column prop="bizDate" label="业务日" width="110" />
-            <el-table-column prop="voucherType" label="类型" width="155" />
-            <el-table-column prop="subjectCode" label="科目" width="90" />
-            <el-table-column prop="subjectName" label="科目名称" width="175" />
-            <el-table-column label="方向" width="70" align="center">
+            <el-table-column prop="bookCode" label="账套" width="90" show-overflow-tooltip />
+            <el-table-column prop="voucherNo" label="凭证号" width="142" show-overflow-tooltip />
+            <el-table-column prop="bizDate" label="业务日" width="96" />
+            <el-table-column prop="voucherType" label="类型" width="84">
+              <template #default="{ row }">{{ VOUCHER_TYPE_LABELS[row.voucherType] || row.voucherType }}</template>
+            </el-table-column>
+            <el-table-column prop="subjectCode" label="科目" width="68" />
+            <el-table-column prop="subjectName" label="科目名称" min-width="115" show-overflow-tooltip />
+            <el-table-column label="方向" width="54" align="center">
               <template #default="{ row }">
                 <el-tag :type="row.dcFlag === 'D' ? 'primary' : 'warning'" size="small">{{ row.dcFlag === 'D' ? '借' : '贷' }}</el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="金额(元)" width="130" align="right">
+            <el-table-column label="金额(元)" width="106" align="right">
               <template #default="{ row }">{{ fenToYuan(row.amount) }}</template>
             </el-table-column>
-            <el-table-column prop="sourceBizNo" label="来源单号" width="160" />
-            <el-table-column prop="summary" label="摘要" min-width="200" show-overflow-tooltip />
+            <el-table-column prop="sourceBizNo" label="来源单号" width="138" show-overflow-tooltip />
+            <el-table-column prop="summary" label="摘要" min-width="130" show-overflow-tooltip />
           </el-table>
           <el-pagination
             v-model:current-page="voucherQuery.pageNo"
