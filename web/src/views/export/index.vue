@@ -5,6 +5,18 @@ import { useUserStore } from '@/stores/user'
 import { downloadExportFile, getExportHistory, type ExportRecordRow } from '@/api/exportCenter'
 
 const userStore = useUserStore()
+const EXPORT_TYPE_LABELS: Record<string, string> = {
+  RECONCILE_STATEMENT: '银行对账单',
+  TRADE_VOUCHER: '交易电子交割凭证',
+  TRADE_ORDER_LEDGER: '交易订单台账',
+  HOLDING_STATEMENT: '持仓对账单',
+  RISK_EVIDENCE: '风控证据台账',
+  AML_PACKET_XML: 'AML 批量XML报文',
+  AML_LVTR_XML: 'AML 大额XML报文',
+  AML_STR_XML: 'AML 可疑XML报文',
+  AML_REPORT_CSV: 'AML 报送台账',
+  FIN_VOUCHER_CSV: '账套财务凭证',
+}
 const working = ref(false)
 const history = ref<ExportRecordRow[]>([])
 const total = ref(0)
@@ -174,7 +186,11 @@ onMounted(loadHistory)
       </div>
       <el-table :data="history" stripe>
         <el-table-column prop="exportNo" label="导出批次号" width="160" />
-        <el-table-column prop="exportType" label="类型" width="165" />
+        <el-table-column prop="exportType" label="类型" width="150">
+          <template #default="{ row }">
+            {{ EXPORT_TYPE_LABELS[(row as ExportRecordRow).exportType] || (row as ExportRecordRow).exportType }}
+          </template>
+        </el-table-column>
         <el-table-column prop="fileName" label="文件名" min-width="210" show-overflow-tooltip />
         <el-table-column prop="format" label="格式" width="75" align="center" />
         <el-table-column prop="rowCount" label="行数" width="80" align="center" />
