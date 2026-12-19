@@ -285,7 +285,7 @@ async function onToggleDividendMethod(row: HoldingRow) {
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column v-if="userStore.hasPerm('dividend:save')" label="操作" width="112" fixed="right">
+        <el-table-column v-if="userStore.hasPerm('dividend:save')" label="操作" width="128" fixed="right" align="center">
           <template #default="{ row }">
             <el-button link type="primary" @click="onToggleDividendMethod(row as HoldingRow)">
               变更分红方式
