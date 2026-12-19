@@ -21,6 +21,16 @@ import {
 const userStore = useUserStore()
 const activeTab = ref<'rules' | 'blacklist' | 'evidence'>('rules')
 
+const BLACKLIST_MODE_LABELS: Record<string, string> = {
+  PURCHASE_ONLY: '仅限申购/转入',
+  ALL: '全业务强拦截',
+}
+const DECISION_LABELS: Record<string, string> = {
+  PASS: '通过',
+  WARN: '提示/冷静期',
+  BLOCK: '拦截',
+}
+
 const activeRule = ref<RiskRuleVersionRow | null>(null)
 const versions = ref<RiskRuleVersionRow[]>([])
 const ruleDialogVisible = ref(false)
@@ -160,7 +170,7 @@ onMounted(async () => {
           全局单日上限：{{ activeRule.dailyCustLimitFen ? `¥${fenToYuan(activeRule.dailyCustLimitFen)}` : '按产品配置' }} ·
           默认冷静期：{{ activeRule.defaultCoolingHours }}h ·
           全局禁止跨风险：{{ activeRule.forbidCrossRisk === 1 ? '开启' : '按产品规则' }} ·
-          黑名单模式：{{ activeRule.blacklistBlockMode }}
+          黑名单模式：{{ BLACKLIST_MODE_LABELS[activeRule.blacklistBlockMode] || activeRule.blacklistBlockMode }}
         </div>
       </div>
       <el-button v-if="userStore.hasPerm('trade:risk:manage')" type="primary" @click="ruleDialogVisible = true">
@@ -190,7 +200,11 @@ onMounted(async () => {
               <template #default="{ row }">{{ row.dailyCustLimitFen ? `¥${fenToYuan(row.dailyCustLimitFen)}` : '不限' }}</template>
             </el-table-column>
             <el-table-column prop="defaultCoolingHours" label="冷静期(h)" width="90" align="center" />
-            <el-table-column prop="blacklistBlockMode" label="黑名单模式" width="135" />
+            <el-table-column prop="blacklistBlockMode" label="黑名单模式" width="135">
+              <template #default="{ row }">
+                {{ BLACKLIST_MODE_LABELS[row.blacklistBlockMode] || row.blacklistBlockMode }}
+              </template>
+            </el-table-column>
             <el-table-column prop="publishedBy" label="发布人" width="100" />
             <el-table-column prop="remark" label="变更说明" min-width="200" show-overflow-tooltip />
             <el-table-column label="操作" width="100" fixed="right">
@@ -274,10 +288,10 @@ onMounted(async () => {
           </div>
           <el-table :data="evidences" stripe>
             <el-table-column prop="evidenceNo" label="证据编号" width="160" />
-            <el-table-column prop="decision" label="裁决" width="90" align="center">
+            <el-table-column prop="decision" label="裁决" width="105" align="center">
               <template #default="{ row }">
                 <el-tag :type="row.decision === 'BLOCK' ? 'danger' : row.decision === 'WARN' ? 'warning' : 'success'" size="small">
-                  {{ row.decision }}
+                  {{ DECISION_LABELS[row.decision] || row.decision }}
                 </el-tag>
               </template>
             </el-table-column>
