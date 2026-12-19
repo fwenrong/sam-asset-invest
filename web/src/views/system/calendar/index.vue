@@ -169,8 +169,15 @@ function dayMarks(d: TradeCalendarDay): string[] {
   if (d.isLastYear === 1) tags.push('年末')
   else if (d.isLastQuarter === 1) tags.push('季末')
   else if (d.isLastMonth === 1) tags.push('月末')
-  else if (d.isLastWeek === 1) tags.push('周末')
+  else if (d.isLastWeek === 1) tags.push('周收')
   return tags
+}
+
+const DAY_TAG_TITLES: Record<string, string> = {
+  年末: '本年最后一个交易日',
+  季末: '本季度最后一个交易日',
+  月末: '本月最后一个交易日',
+  周收: '本周最后一个交易日',
 }
 
 onMounted(loadAll)
@@ -284,7 +291,12 @@ onMounted(loadAll)
                 </span>
               </div>
               <div class="day-tags">
-                <span v-for="tag in dayMarks(cell.day)" :key="tag" class="mini-tag">{{ tag }}</span>
+                <span
+                  v-for="tag in dayMarks(cell.day)"
+                  :key="tag"
+                  class="mini-tag"
+                  :title="DAY_TAG_TITLES[tag] || tag"
+                >{{ tag }}</span>
                 <span v-if="cell.day.source === 'manual'" class="mini-tag manual">人工</span>
               </div>
               <div v-if="cell.day.remark" class="day-remark" :title="cell.day.remark">{{ cell.day.remark }}</div>
