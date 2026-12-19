@@ -1,5 +1,6 @@
 ﻿<script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/stores/user'
 import { localToday } from '@/utils/date'
@@ -54,6 +55,26 @@ import { getCustomerPage, type CustomerRow } from '@/api/customer'
 import { fenToYuan, yuanToFen } from '@/utils/money'
 
 const userStore = useUserStore()
+const route = useRoute()
+
+const TAB_QUERY_MAP: Record<string, 'confirm' | 'ledger' | 'huge' | 'accrual' | 'feeAccrual' | 'eod' | 'ofd'> = {
+  confirm: 'confirm',
+  ledger: 'ledger',
+  huge: 'huge',
+  accrual: 'accrual',
+  feeAccrual: 'feeAccrual',
+  eod: 'eod',
+  ofd: 'ofd',
+}
+
+function applyRouteTab() {
+  const t = String(route.query.tab || '')
+  if (t && TAB_QUERY_MAP[t]) {
+    activePane.value = TAB_QUERY_MAP[t]
+  }
+}
+
+watch(() => route.query.tab, applyRouteTab)
 
 const activePane = ref<'confirm' | 'ledger' | 'huge' | 'accrual' | 'feeAccrual' | 'eod' | 'ofd'>('confirm')
 const LEDGER_BIZ = ['申购', '赎回', '红利再投', '初始登记', '基金转出', '基金转入', '货币收益结转', 'T+0快赎', '冲正调账', '基金清盘']
@@ -719,6 +740,7 @@ async function onDispatchOfdApply() {
 }
 
 onMounted(async () => {
+  applyRouteTab()
   await load()
   loadHugeDecisions().catch(() => {})
   loadAccruals().catch(() => {})
@@ -763,19 +785,19 @@ onMounted(async () => {
       <el-button v-if="userStore.hasPerm('ta:confirm')" type="success" plain @click="openYieldDialog">
         货币收益结转
       </el-button>
-      <el-button v-if="userStore.hasPerm('ta:confirm')" plain @click="openAdjustDialog">
+      <el-button v-if="userStore.hasPerm('ta:adjust')" plain @click="openAdjustDialog">
         人工调账
       </el-button>
       <el-button v-if="userStore.hasPerm('ta:confirm')" plain :loading="feeAccrualRunning" @click="onRunFeeAccrual">
         费用日计提
       </el-button>
-      <el-button v-if="userStore.hasPerm('ta:confirm')" type="primary" plain :loading="eodRunning" @click="onRunFullEod">
+      <el-button v-if="userStore.hasPerm('ta:eod')" type="primary" plain :loading="eodRunning" @click="onRunFullEod">
         执行日终批处理
       </el-button>
-      <el-button v-if="userStore.hasPerm('ta:confirm')" plain :loading="ofdWorking" @click="onExportApplyOfd">
+      <el-button v-if="userStore.hasPerm('ta:query')" plain :loading="ofdWorking" @click="onExportApplyOfd">
         OFD 01 导出
       </el-button>
-      <el-button v-if="userStore.hasPerm('ta:confirm')" plain @click="ofdDialogVisible = true">
+      <el-button v-if="userStore.hasPerm('ta:ofd')" plain @click="ofdDialogVisible = true">
         OFD 02 报盘
       </el-button>
       <div class="toolbar-spacer" />
@@ -839,7 +861,7 @@ onMounted(async () => {
         <el-table-column label="操作" width="90" fixed="right">
           <template #default="{ row }">
             <el-button
-              v-if="userStore.hasPerm('ta:confirm') && (row as TaConfirm).status === 0 && (row as TaConfirm).bizType !== 8"
+              v-if="userStore.hasPerm('ta:adjust') && (row as TaConfirm).status === 0 && (row as TaConfirm).bizType !== 8"
               link
               type="danger"
               @click="openReverseDialog(row as TaConfirm)"
@@ -1065,10 +1087,10 @@ onMounted(async () => {
           <el-option v-for="(lbl, code) in EOD_STEP_LABELS" :key="code" :label="lbl" :value="code" />
         </el-select>
         <el-button type="primary" @click="loadEodLogs">查询</el-button>
-        <el-button v-if="userStore.hasPerm('ta:confirm')" plain :loading="eodRunning" @click="onRunEodStep('NAV_SYNC')">单跑净值</el-button>
-        <el-button v-if="userStore.hasPerm('ta:confirm')" plain :loading="eodRunning" @click="onRunEodStep('AUTO_CANCEL_UNPAID')">超时撤单</el-button>
-        <el-button v-if="userStore.hasPerm('ta:confirm')" plain :loading="eodRunning" @click="onRunEodStep('AUTO_CONFIRM')">自动确认</el-button>
-        <el-button v-if="userStore.hasPerm('ta:confirm')" plain :loading="eodRunning" @click="onRunEodStep('AUTO_RECONCILE')">自动对账</el-button>
+        <el-button v-if="userStore.hasPerm('ta:eod')" plain :loading="eodRunning" @click="onRunEodStep('NAV_SYNC')">单跑净值</el-button>
+        <el-button v-if="userStore.hasPerm('ta:eod')" plain :loading="eodRunning" @click="onRunEodStep('AUTO_CANCEL_UNPAID')">超时撤单</el-button>
+        <el-button v-if="userStore.hasPerm('ta:eod')" plain :loading="eodRunning" @click="onRunEodStep('AUTO_CONFIRM')">自动确认</el-button>
+        <el-button v-if="userStore.hasPerm('ta:eod')" plain :loading="eodRunning" @click="onRunEodStep('AUTO_RECONCILE')">自动对账</el-button>
       </div>
       <el-table :data="eodLogs" stripe>
         <el-table-column prop="batchNo" label="批次号" width="155" />
@@ -1119,10 +1141,10 @@ onMounted(async () => {
         </span>
         <div style="margin-left: auto; display: flex; gap: 8px">
           <el-button size="small" @click="loadOfdSftpStatus">刷新通道</el-button>
-          <el-button v-if="userStore.hasPerm('ta:confirm')" size="small" type="primary" plain :loading="ofdWorking" @click="onPushOfdSftp">
+          <el-button v-if="userStore.hasPerm('ta:ofd')" size="small" type="primary" plain :loading="ofdWorking" @click="onPushOfdSftp">
             SFTP 推送日终报盘
           </el-button>
-          <el-button v-if="userStore.hasPerm('ta:confirm')" size="small" type="success" plain :loading="ofdWorking" @click="onPullOfdSftp">
+          <el-button v-if="userStore.hasPerm('ta:ofd')" size="small" type="success" plain :loading="ofdWorking" @click="onPullOfdSftp">
             SFTP 拉取并导入回盘
           </el-button>
         </div>
@@ -1145,16 +1167,16 @@ onMounted(async () => {
           <el-option label="联调发送" value="DISPATCH" />
         </el-select>
         <el-button type="primary" @click="loadOfdLogs">查询</el-button>
-        <el-button v-if="userStore.hasPerm('ta:confirm')" plain :loading="ofdWorking" @click="onExportAccountOfd">
+        <el-button v-if="userStore.hasPerm('ta:ofd')" plain :loading="ofdWorking" @click="onExportAccountOfd">
           导出 A1 账户报盘
         </el-button>
-        <el-button v-if="userStore.hasPerm('ta:confirm')" type="success" plain :loading="ofdWorking" @click="onExportConfirmOfd">
+        <el-button v-if="userStore.hasPerm('ta:query')" type="success" plain :loading="ofdWorking" @click="onExportConfirmOfd">
           导出 02 确认报盘
         </el-button>
-        <el-button v-if="userStore.hasPerm('ta:confirm')" type="warning" plain :loading="ofdWorking" @click="onExportDividendOfd">
+        <el-button v-if="userStore.hasPerm('ta:query')" type="warning" plain :loading="ofdWorking" @click="onExportDividendOfd">
           导出 03 分红报盘
         </el-button>
-        <el-button v-if="userStore.hasPerm('ta:confirm')" plain :loading="ofdWorking" @click="ofdDialogVisible = true">
+        <el-button v-if="userStore.hasPerm('ta:ofd')" plain :loading="ofdWorking" @click="ofdDialogVisible = true">
           定长/标准 OFD 工作台
         </el-button>
       </div>

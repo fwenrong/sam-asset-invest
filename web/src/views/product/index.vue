@@ -859,7 +859,7 @@ onMounted(() => {
               编辑
             </el-button>
             <el-button
-              v-if="userStore.hasPerm('ta:confirm') && (row as ProductRow).status === 3"
+              v-if="userStore.hasPerm('product:lifecycle') && (row as ProductRow).status === 3"
               link
               type="success"
               @click.stop="onEstablishIpo(row as ProductRow)"
@@ -867,7 +867,7 @@ onMounted(() => {
               募集成立
             </el-button>
             <el-button
-              v-if="(userStore.hasPerm('ta:confirm') || userStore.hasPerm('product:save')) && (row as ProductRow).status === 3"
+              v-if="userStore.hasPerm('product:lifecycle') && (row as ProductRow).status === 3"
               link
               type="danger"
               @click.stop="openRaiseDialog(row as ProductRow)"
@@ -875,7 +875,7 @@ onMounted(() => {
               募集进度/退款
             </el-button>
             <el-button
-              v-if="(userStore.hasPerm('product:save') || userStore.hasPerm('ta:confirm')) && [0, 1, 4].includes((row as ProductRow).status)"
+              v-if="userStore.hasPerm('product:lifecycle') && [0, 1, 4].includes((row as ProductRow).status)"
               link
               type="danger"
               @click.stop="onInitiateLiquidation(row as ProductRow)"
@@ -883,7 +883,7 @@ onMounted(() => {
               发起清盘
             </el-button>
             <el-button
-              v-if="(userStore.hasPerm('product:save') || userStore.hasPerm('ta:confirm')) && (row as ProductRow).status === 2"
+              v-if="userStore.hasPerm('product:lifecycle') && (row as ProductRow).status === 2"
               link
               type="warning"
               @click.stop="openLiquidationDialog(row as ProductRow)"

@@ -11,6 +11,7 @@ import { getOrderPage } from '@/api/trade'
 import { getTradeDateInfo, type TradeDateInfo } from '@/api/system'
 import { getUnreadAlertCount } from '@/api/monitor'
 import { subscribeRealtimeSse, type SseSubscription } from '@/api/realtime'
+import SidebarMenuItem, { type NavMenuItem } from './SidebarMenuItem.vue'
 import logoUrl from '@/assets/logo.png'
 
 const userStore = useUserStore()
@@ -133,14 +134,33 @@ function onSearchSelect(item: SearchItem) {
   router.push({ path: item.path, query: { keyword: searchKeyword.value } })
 }
 
-/** 仅渲染 D-目录 与 M-菜单，按钮权限不下沉到导航 */
-const navMenus = computed(() =>
-  userStore.menus
-    .filter((m) => m.type === 'D' || m.type === 'M')
-    .map((m) => ({ ...m, children: (m.children || []).filter((c) => c.type === 'M' || c.type === 'D') })),
-)
+/** 递归过滤 D-目录 与 M-菜单，按钮权限不下沉到导航，且裁剪无可见子项的空目录 */
+function filterNavTree(nodes: NavMenuItem[]): NavMenuItem[] {
+  const result: NavMenuItem[] = []
+  for (const m of nodes || []) {
+    if (m.type !== 'D' && m.type !== 'M') continue
+    const children = filterNavTree(m.children || [])
+    if (m.type === 'D' && children.length === 0) continue
+    result.push({ ...m, children })
+  }
+  return result
+}
 
-const activePath = computed(() => route.path)
+const navMenus = computed(() => filterNavTree(userStore.menus))
+
+function collectLeafPaths(nodes: NavMenuItem[], out = new Set<string>()): Set<string> {
+  for (const n of nodes) {
+    if (n.type === 'M' && n.path) out.add(n.path)
+    if (n.children?.length) collectLeafPaths(n.children, out)
+  }
+  return out
+}
+
+const activePath = computed(() => {
+  const leaves = collectLeafPaths(navMenus.value)
+  if (leaves.has(route.fullPath)) return route.fullPath
+  return route.path
+})
 
 /* ---------- 侧边栏可收缩（状态持久化） ---------- */
 const COLLAPSE_KEY = 'sam_sidebar_collapsed'
@@ -194,23 +214,10 @@ async function onLogout() {
           class="sidebar-menu"
           :collapse="sidebarCollapsed"
           :collapse-transition="false"
+          unique-opened
           @select="onMenuSelect"
         >
-          <template v-for="menu in navMenus" :key="menu.id">
-            <el-sub-menu v-if="menu.children && menu.children.length > 0" :index="menu.path!">
-              <template #title>
-                <el-icon v-if="menu.icon"><component :is="menu.icon" /></el-icon>
-                <span>{{ menu.name }}</span>
-              </template>
-              <el-menu-item v-for="child in menu.children" :key="child.id" :index="child.path!">
-                {{ child.name }}
-              </el-menu-item>
-            </el-sub-menu>
-            <el-menu-item v-else :index="menu.path!">
-              <el-icon v-if="menu.icon"><component :is="menu.icon" /></el-icon>
-              <span>{{ menu.name }}</span>
-            </el-menu-item>
-          </template>
+          <SidebarMenuItem v-for="menu in navMenus" :key="menu.id" :item="menu" />
         </el-menu>
       </el-scrollbar>
       <div v-if="!sidebarCollapsed" class="sidebar-foot">
@@ -410,6 +417,20 @@ async function onLogout() {
   --el-menu-hover-bg-color: var(--nav-hover-bg);
   --el-menu-active-color: #ffffff;
   --el-menu-hover-text-color: #ffffff;
+  --el-menu-base-level-padding: 14px;
+  --el-menu-level-padding: 14px;
+}
+
+.sidebar-menu :deep(.el-sub-menu .el-sub-menu__title) {
+  font-size: 12.5px;
+  height: 34px;
+  line-height: 34px;
+}
+
+.sidebar-menu :deep(.el-sub-menu .el-sub-menu .el-menu-item) {
+  font-size: 12.5px;
+  height: 34px;
+  line-height: 34px;
 }
 
 .sidebar.collapsed .sidebar-menu {

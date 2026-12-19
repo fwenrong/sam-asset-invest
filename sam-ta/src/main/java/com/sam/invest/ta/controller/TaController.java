@@ -123,7 +123,7 @@ public class TaController {
     }
 
     @Operation(summary = "募集期产品成立折算（按面值 1.0000 + 认购期利息折算全部已缴款认购单并激活产品）")
-    @SaCheckPermission("ta:confirm")
+    @SaCheckPermission("product:lifecycle")
     @OperLog(module = "份额登记", operation = "募集基金成立折算")
     @PostMapping("/ipo/establish")
     public CommonResult<Map<String, Object>> establishIpo(
@@ -142,7 +142,7 @@ public class TaController {
     }
 
     @Operation(summary = "募集失败自动退款（未缴款自动撤单解冻、已缴款本息原路退回资金账户并置为募集失败）")
-    @SaCheckPermission(value = {"ta:confirm", "product:save"}, mode = SaMode.OR)
+    @SaCheckPermission("product:lifecycle")
     @OperLog(module = "份额登记", operation = "募集失败自动退款")
     @PostMapping("/ipo/fail")
     public CommonResult<Map<String, Object>> failIpo(
@@ -155,7 +155,7 @@ public class TaController {
     }
 
     @Operation(summary = "发起产品清盘冻结（置为清算中 status=2、禁止新交易并自动撤销待缴款/待确认单）")
-    @SaCheckPermission(value = {"product:save", "ta:confirm"}, mode = SaMode.OR)
+    @SaCheckPermission("product:lifecycle")
     @OperLog(module = "产品管理", operation = "发起产品清盘冻结")
     @PostMapping("/liquidation/initiate")
     public CommonResult<Map<String, Object>> initiateLiquidation(
@@ -177,7 +177,7 @@ public class TaController {
     }
 
     @Operation(summary = "提交产品清盘结算双人复核工单（PRODUCT_LIQUIDATE）")
-    @SaCheckPermission(value = {"product:save", "ta:confirm"}, mode = SaMode.OR)
+    @SaCheckPermission("product:lifecycle")
     @OperLog(module = "份额登记", operation = "提交产品清盘复核")
     @PostMapping("/liquidation/submit")
     public CommonResult<ApprovalRequestDO> submitLiquidationApproval(@RequestBody Map<String, Object> body) {
@@ -194,7 +194,7 @@ public class TaController {
     }
 
     @Operation(summary = "执行产品清盘资产结算（受双人复核严格策略保护）")
-    @SaCheckPermission("ta:confirm")
+    @SaCheckPermission("product:lifecycle")
     @OperLog(module = "份额登记", operation = "执行产品清盘结算")
     @PostMapping("/liquidation/execute")
     public CommonResult<Map<String, Object>> executeLiquidation(
@@ -292,7 +292,7 @@ public class TaController {
     }
 
     @Operation(summary = "交易冲正/红冲调账（对已确认记录生成红冲分录并原子回退/补回持仓）")
-    @SaCheckPermission("ta:confirm")
+    @SaCheckPermission("ta:adjust")
     @OperLog(module = "份额登记", operation = "交易红冲调账")
     @PostMapping("/confirm/reverse")
     public CommonResult<TaConfirmDO> reverseConfirm(
@@ -304,7 +304,7 @@ public class TaController {
     }
 
     @Operation(summary = "人工错账调账（直接增减份额并保持份额台账与持仓零差量）")
-    @SaCheckPermission("ta:confirm")
+    @SaCheckPermission("ta:adjust")
     @OperLog(module = "份额登记", operation = "人工错账调账")
     @PostMapping("/ledger/adjust")
     public CommonResult<TaConfirmDO> manualAdjustLedger(@RequestBody Map<String, Object> body) {
@@ -359,7 +359,7 @@ public class TaController {
     }
 
     @Operation(summary = "日终批处理执行单步调度")
-    @SaCheckPermission("ta:confirm")
+    @SaCheckPermission("ta:eod")
     @OperLog(module = "日终批处理", operation = "执行单步批处理")
     @PostMapping("/eod/run-step")
     public CommonResult<EodBatchLogDO> runEodStep(
@@ -372,7 +372,7 @@ public class TaController {
     }
 
     @Operation(summary = "一键执行日终批处理全链路")
-    @SaCheckPermission("ta:confirm")
+    @SaCheckPermission("ta:eod")
     @OperLog(module = "日终批处理", operation = "一键日终批处理")
     @PostMapping("/eod/run-full")
     public CommonResult<Map<String, Object>> runFullEod(
@@ -420,7 +420,7 @@ public class TaController {
     }
 
     @Operation(summary = "导入外接 TA 确认回盘 OFD 02 文件并完成确认与校验")
-    @SaCheckPermission("ta:confirm")
+    @SaCheckPermission("ta:ofd")
     @OperLog(module = "份额登记", operation = "导入OFD确认回盘")
     @PostMapping("/ofd/import-confirm")
     public CommonResult<Map<String, Object>> importConfirmOfd(@RequestBody Map<String, String> body) {
@@ -454,7 +454,7 @@ public class TaController {
     }
 
     @Operation(summary = "导入外接 TA OFD 04 持仓对账报盘并核对份额差异")
-    @SaCheckPermission("ta:confirm")
+    @SaCheckPermission("ta:ofd")
     @OperLog(module = "份额登记", operation = "导入OFD持仓对账")
     @PostMapping("/ofd/reconcile-holding")
     public CommonResult<Map<String, Object>> reconcileHoldingOfd(@RequestBody Map<String, String> body) {
@@ -464,7 +464,7 @@ public class TaController {
     }
 
     @Operation(summary = "导出中登 OFD A1 账户申请报盘（开户/销户/资料修改）")
-    @SaCheckPermission("ta:confirm")
+    @SaCheckPermission("ta:ofd")
     @OperLog(module = "份额登记", operation = "导出OFD账户申请报盘")
     @PostMapping("/ofd/account/export")
     public CommonResult<Map<String, Object>> exportAccountOfd(
@@ -477,7 +477,7 @@ public class TaController {
     }
 
     @Operation(summary = "导入中登 OFD A2 账户确认回盘并同步客户中登基金账号")
-    @SaCheckPermission("ta:confirm")
+    @SaCheckPermission("ta:ofd")
     @OperLog(module = "份额登记", operation = "导入OFD账户确认回盘")
     @PostMapping("/ofd/account/import")
     public CommonResult<Map<String, Object>> importAccountConfirmOfd(@RequestBody Map<String, String> body) {
@@ -499,7 +499,7 @@ public class TaController {
     }
 
     @Operation(summary = "导入中登 OFD 05 基金净值参数报盘（正式净值入库）")
-    @SaCheckPermission("ta:confirm")
+    @SaCheckPermission("ta:ofd")
     @OperLog(module = "份额登记", operation = "导入OFD净值参数")
     @PostMapping("/ofd/nav/import")
     public CommonResult<Map<String, Object>> importNavParamOfd(@RequestBody Map<String, String> body) {
@@ -522,7 +522,7 @@ public class TaController {
     }
 
     @Operation(summary = "导入中登 OFD 06 基金分红参数报盘")
-    @SaCheckPermission("ta:confirm")
+    @SaCheckPermission("ta:ofd")
     @OperLog(module = "份额登记", operation = "导入OFD分红参数")
     @PostMapping("/ofd/dividend-param/import")
     public CommonResult<Map<String, Object>> importDividendParamOfd(@RequestBody Map<String, String> body) {
@@ -532,7 +532,7 @@ public class TaController {
     }
 
     @Operation(summary = "生成中登 OFDINDEX 索引文件")
-    @SaCheckPermission("ta:confirm")
+    @SaCheckPermission("ta:ofd")
     @OperLog(module = "份额登记", operation = "生成OFDINDEX索引")
     @PostMapping("/ofd/index/build")
     public CommonResult<Map<String, Object>> buildOfdIndex(@RequestBody Map<String, Object> body) {
@@ -567,7 +567,7 @@ public class TaController {
     }
 
     @Operation(summary = "立即通过 SFTP / 前置机推送今日 OFD 申请报盘与 OFDINDEX 索引")
-    @SaCheckPermission("ta:confirm")
+    @SaCheckPermission("ta:ofd")
     @OperLog(module = "份额登记", operation = "SFTP推送OFD报盘")
     @PostMapping("/ofd/sftp/push")
     public CommonResult<Map<String, Object>> pushOfdSftp(
@@ -582,7 +582,7 @@ public class TaController {
     }
 
     @Operation(summary = "立即扫描 SFTP / 前置机接收目录并自动校验索引导入回盘")
-    @SaCheckPermission("ta:confirm")
+    @SaCheckPermission("ta:ofd")
     @OperLog(module = "份额登记", operation = "SFTP拉取导入OFD回盘")
     @PostMapping("/ofd/sftp/pull")
     public CommonResult<Map<String, Object>> pullOfdSftp() {
@@ -591,7 +591,7 @@ public class TaController {
     }
 
     @Operation(summary = "向外部 TA 接口发送 OFD 01 申请报盘并联动回盘联调")
-    @SaCheckPermission("ta:confirm")
+    @SaCheckPermission("ta:ofd")
     @OperLog(module = "份额登记", operation = "联调发送OFD申请报盘")
     @PostMapping("/ofd/dispatch")
     public CommonResult<Map<String, Object>> dispatchApplyOfd(

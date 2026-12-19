@@ -862,3 +862,97 @@ INSERT IGNORE INTO `alert_rule` (`rule_code`, `rule_name`, `category`, `severity
     ('NAV_TODAY_MISSING',   '交易日正常产品缺失今日净值',   'NAV_MISSING',      'WARN',     1,  60, 1, 1, '交易日状态正常产品未录入当日净值'),
     ('APPROVAL_BACKLOG',    '双人复核工单积压待办',         'APPROVAL_BACKLOG', 'WARN',     3,  30, 1, 1, '待复核高风险工单达到或超过阈值'),
     ('RISK_BLACKLIST_HIT',  '交易风控/黑名单拦截事件',      'RISK_BLOCK',       'CRITICAL', 1,   5, 1, 1, '命中风控黑名单或全局硬限额拦截');
+
+-- 10. 菜单体系重组为 7 大一级域 → 二级子目录 → 三级业务页面（幂等，保留原 ID 1..63 兼容存量授权）
+INSERT IGNORE INTO `sys_menu` (`id`, `name`, `permission`, `type`, `parent_id`, `path`, `component`, `icon`, `sort`, `status`, `creator`, `updater`) VALUES
+    (101, '客户与产品',       NULL,            'D', 0,   '/domain/master',       NULL,                  'Briefcase',       2, 0, 'system', 'system'),
+    (102, '交易运营',         NULL,            'D', 0,   '/domain/trade',        NULL,                  'TrendCharts',     3, 0, 'system', 'system'),
+    (103, '清算与登记',       NULL,            'D', 0,   '/domain/settlement',   NULL,                  'Money',           4, 0, 'system', 'system'),
+    (104, '财务与报表',       NULL,            'D', 0,   '/domain/finance',      NULL,                  'DataAnalysis',    5, 0, 'system', 'system'),
+    (105, '风控合规与监控',   NULL,            'D', 0,   '/domain/compliance',   NULL,                  'Lock',            6, 0, 'system', 'system'),
+    (111, '客户中心',         NULL,            'D', 101, '/master/customer',     NULL,                  'User',            1, 0, 'system', 'system'),
+    (112, '产品中心',         NULL,            'D', 101, '/master/product',      NULL,                  'Goods',           2, 0, 'system', 'system'),
+    (113, '委托交易',         NULL,            'D', 102, '/trade-ops/orders',    NULL,                  'Tickets',         1, 0, 'system', 'system'),
+    (114, '持仓与收益',       NULL,            'D', 102, '/trade-ops/holding',   NULL,                  'Wallet',          2, 0, 'system', 'system'),
+    (115, '资金清算',         NULL,            'D', 103, '/settle-ops/funds',    NULL,                  'CreditCard',      1, 0, 'system', 'system'),
+    (116, 'TA 份额登记',      NULL,            'D', 103, '/settle-ops/ta',       NULL,                  'Notebook',        2, 0, 'system', 'system'),
+    (117, '账务核算',         NULL,            'D', 104, '/finance/books',       NULL,                  'Files',           1, 0, 'system', 'system'),
+    (118, '报表导出',         NULL,            'D', 104, '/finance/export',      NULL,                  'Download',        2, 0, 'system', 'system'),
+    (119, '净值走势查询',     'product:query', 'M', 112, '/dashboard/nav-trend', 'dashboard/nav-trend', 'TrendCharts',     2, 0, 'system', 'system'),
+    (120, '实时监控',         NULL,            'D', 105, '/compliance/monitor',  NULL,                  'Monitor',         1, 0, 'system', 'system'),
+    (121, '风控复核',         NULL,            'D', 105, '/compliance/risk',     NULL,                  'Stamp',           2, 0, 'system', 'system'),
+    (122, '监管报送',         NULL,            'D', 105, '/compliance/report',   NULL,                  'Document',        3, 0, 'system', 'system'),
+    (123, '组织权限',         NULL,            'D', 9,   '/system/org',          NULL,                  'Avatar',          1, 0, 'system', 'system'),
+    (124, '基础参数',         NULL,            'D', 9,   '/system/config',       NULL,                  'Collection',      2, 0, 'system', 'system'),
+    (125, '审计日志',         NULL,            'D', 9,   '/system/audit',        NULL,                  'DocumentChecked', 3, 0, 'system', 'system'),
+    (130, '募集成败与清盘',   'product:lifecycle',     'B', 3,   NULL, NULL, NULL, 5, 0, 'system', 'system'),
+    (131, '网关通道配置探活', 'settle:gateway:config', 'B', 6,   NULL, NULL, NULL, 4, 0, 'system', 'system'),
+    (132, '跨日退票冲正追回', 'settle:bounce:reverse', 'B', 6,   NULL, NULL, NULL, 5, 0, 'system', 'system'),
+    (133, '人工调账与红冲',   'ta:adjust',             'B', 8,   NULL, NULL, NULL, 3, 0, 'system', 'system'),
+    (134, '日终批处理执行',   'ta:eod',                'B', 8,   NULL, NULL, NULL, 4, 0, 'system', 'system'),
+    (135, 'OFD 报盘与 SFTP',  'ta:ofd',                'B', 8,   NULL, NULL, NULL, 5, 0, 'system', 'system'),
+    (141, '银行流水',         'settle:query',          'M', 115, '/settlement?tab=flow',       'settlement/index', 'List',        2, 0, 'system', 'system'),
+    (142, '三方对账单',       'settle:query',          'M', 115, '/settlement?tab=reconcile',  'settlement/index', 'Document',    3, 0, 'system', 'system'),
+    (143, '资金网关',         'settle:query',          'M', 115, '/settlement?tab=gateway',    'settlement/index', 'Connection',  4, 0, 'system', 'system'),
+    (144, '退票冲正凭证',     'settle:query',          'M', 115, '/settlement?tab=bounce',     'settlement/index', 'RefreshLeft', 5, 0, 'system', 'system'),
+    (151, '份额台账',         'ta:query',              'M', 116, '/ta?tab=ledger',             'ta/index',         'Tickets',     2, 0, 'system', 'system'),
+    (152, '巨额赎回记录',     'ta:query',              'M', 116, '/ta?tab=huge',               'ta/index',         'Warning',     3, 0, 'system', 'system'),
+    (153, '货基收益结转',     'ta:query',              'M', 116, '/ta?tab=accrual',            'ta/index',         'Coin',        4, 0, 'system', 'system'),
+    (154, '费用计提',         'ta:query',              'M', 116, '/ta?tab=feeAccrual',         'ta/index',         'Files',       5, 0, 'system', 'system'),
+    (155, '日终批处理',       'ta:query',              'M', 116, '/ta?tab=eod',                'ta/index',         'Timer',       6, 0, 'system', 'system'),
+    (156, 'OFD 报盘中心',     'ta:query',              'M', 116, '/ta?tab=ofd',                'ta/index',         'Upload',      7, 0, 'system', 'system'),
+    (161, '资金账户异常',     'monitor:intraday:view', 'M', 120, '/monitor?tab=fundAnomalies', 'monitor/index',    'Warning',     2, 0, 'system', 'system'),
+    (162, '告警通知台',       'monitor:intraday:view', 'M', 120, '/monitor?tab=alerts',        'monitor/index',    'Bell',        3, 0, 'system', 'system'),
+    (163, '告警规则与Webhook','monitor:intraday:view', 'M', 120, '/monitor?tab=rules',         'monitor/index',    'Setting',     4, 0, 'system', 'system'),
+    (164, 'SSE 实时事件流',   'monitor:intraday:view', 'M', 120, '/monitor?tab=stream',        'monitor/index',    'Connection',  5, 0, 'system', 'system');
+
+UPDATE `sys_menu` SET `sort` = 7 WHERE `id` = 9;
+UPDATE `sys_menu` SET `parent_id` = 111, `name` = '客户档案与资金账户', `sort` = 1 WHERE `id` = 2;
+UPDATE `sys_menu` SET `parent_id` = 112, `name` = '基金产品与净值',     `sort` = 1 WHERE `id` = 3;
+UPDATE `sys_menu` SET `parent_id` = 113, `name` = '申赎与基金转换',     `sort` = 1 WHERE `id` = 4;
+UPDATE `sys_menu` SET `parent_id` = 113, `name` = '定投计划管理',       `sort` = 2 WHERE `id` = 45;
+UPDATE `sys_menu` SET `parent_id` = 114, `name` = '客户持仓与快照',     `sort` = 1 WHERE `id` = 5;
+UPDATE `sys_menu` SET `parent_id` = 114, `name` = '分红管理',           `sort` = 2 WHERE `id` = 7;
+UPDATE `sys_menu` SET `parent_id` = 115, `name` = '缴款与返款单',       `permission` = 'settle:query', `path` = '/settlement?tab=purchase', `sort` = 1 WHERE `id` = 6;
+UPDATE `sys_menu` SET `parent_id` = 116, `name` = '确认记录',           `permission` = 'ta:query',     `path` = '/ta?tab=confirm',          `sort` = 1 WHERE `id` = 8;
+UPDATE `sys_menu` SET `parent_id` = 117, `name` = '多法人账套与凭证',   `sort` = 1 WHERE `id` = 60;
+UPDATE `sys_menu` SET `parent_id` = 118, `name` = '对账单与凭证导出',   `sort` = 1 WHERE `id` = 56;
+UPDATE `sys_menu` SET `parent_id` = 120, `name` = '盘中异常明细',       `path` = '/monitor?tab=anomalies', `sort` = 1 WHERE `id` = 53;
+UPDATE `sys_menu` SET `parent_id` = 121, `name` = '双人复核中心',       `sort` = 1 WHERE `id` = 48;
+UPDATE `sys_menu` SET `parent_id` = 121, `name` = '风控规则与黑名单',   `sort` = 2, `icon` = 'Warning' WHERE `id` = 58;
+UPDATE `sys_menu` SET `parent_id` = 122, `name` = '反洗钱合规报送',     `sort` = 1 WHERE `id` = 62;
+UPDATE `sys_menu` SET `parent_id` = 123, `sort` = 1 WHERE `id` = 10;
+UPDATE `sys_menu` SET `parent_id` = 123, `sort` = 2 WHERE `id` = 11;
+UPDATE `sys_menu` SET `parent_id` = 123, `sort` = 3 WHERE `id` = 12;
+UPDATE `sys_menu` SET `parent_id` = 124, `sort` = 1 WHERE `id` = 36;
+UPDATE `sys_menu` SET `parent_id` = 124, `sort` = 2 WHERE `id` = 40;
+UPDATE `sys_menu` SET `parent_id` = 125, `sort` = 1 WHERE `id` = 43;
+
+-- 新增合规风控岗与财务会计岗预设角色（幂等）
+INSERT IGNORE INTO `sys_role` (`id`, `name`, `code`, `sort`, `status`, `remark`, `creator`, `updater`) VALUES
+    (5, '合规风控岗', 'compliance_ops', 5, 0, '风控规则、黑名单、复核与AML', 'system', 'system'),
+    (6, '财务会计岗', 'finance_ops',    6, 0, '多法人账套、凭证核算与报表',  'system', 'system');
+
+-- 为存量内置角色与新增角色补齐全部祖先目录、Tab 菜单与细分按钮权限（幂等）
+INSERT IGNORE INTO `sys_role_menu` (`role_id`, `menu_id`)
+SELECT 1, `id` FROM `sys_menu` WHERE `deleted` = 0;
+
+INSERT IGNORE INTO `sys_role_menu` (`role_id`, `menu_id`) VALUES
+    (2, 101), (2, 102), (2, 104), (2, 105), (2, 111), (2, 112), (2, 113), (2, 114), (2, 118), (2, 119), (2, 120), (2, 121), (2, 122),
+    (2, 161), (2, 162), (2, 163), (2, 164),
+    (3, 101), (3, 102), (3, 103), (3, 104), (3, 105), (3, 111), (3, 112), (3, 113), (3, 114), (3, 115), (3, 117), (3, 118), (3, 119), (3, 120), (3, 121), (3, 122),
+    (3, 131), (3, 132), (3, 141), (3, 142), (3, 143), (3, 144), (3, 161), (3, 162), (3, 163), (3, 164),
+    (4, 101), (4, 102), (4, 103), (4, 104), (4, 105), (4, 111), (4, 112), (4, 113), (4, 114), (4, 116), (4, 118), (4, 119), (4, 120), (4, 121),
+    (4, 7), (4, 23), (4, 34), (4, 130), (4, 133), (4, 134), (4, 135), (4, 151), (4, 152), (4, 153), (4, 154), (4, 155), (4, 156), (4, 161), (4, 162), (4, 163), (4, 164);
+
+INSERT IGNORE INTO `sys_role_menu` (`role_id`, `menu_id`)
+SELECT 5, `id` FROM `sys_menu`
+WHERE `deleted` = 0
+  AND (`id` IN (1, 9, 101, 102, 104, 105, 111, 112, 113, 114, 118, 120, 121, 122, 125, 2, 3, 119, 4, 5, 53, 161, 162, 163, 164, 56, 48, 58, 62, 43)
+       OR `permission` IN ('customer:query', 'product:query', 'trade:query', 'holding:query', 'export:center:query', 'export:center:run', 'monitor:intraday:view', 'monitor:alert:manage', 'system:approval:list', 'system:approval:submit', 'system:approval:check', 'system:approval:policy', 'trade:risk:query', 'trade:risk:manage', 'compliance:aml:query', 'compliance:aml:manage', 'system:oper-log:query'));
+
+INSERT IGNORE INTO `sys_role_menu` (`role_id`, `menu_id`)
+SELECT 6, `id` FROM `sys_menu`
+WHERE `deleted` = 0
+  AND (`id` IN (1, 101, 102, 103, 104, 105, 111, 112, 113, 114, 115, 116, 117, 118, 121, 122, 2, 3, 119, 4, 5, 7, 6, 141, 142, 143, 144, 8, 151, 152, 153, 154, 155, 156, 60, 56, 48, 62)
+       OR `permission` IN ('customer:query', 'product:query', 'trade:query', 'holding:query', 'dividend:query', 'settle:query', 'ta:query', 'system:book:query', 'system:book:manage', 'export:center:query', 'export:center:run', 'system:approval:list', 'system:approval:submit', 'system:approval:check', 'compliance:aml:query'));

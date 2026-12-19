@@ -84,7 +84,7 @@ public class SettlementController {
     }
 
     @Operation(summary = "返款跨日/已出账退票登记与全自动冲正")
-    @SaCheckPermission("settle:confirm")
+    @SaCheckPermission("settle:bounce:reverse")
     @OperLog(module = "资金清算", operation = "返款退票自动冲正")
     @PostMapping("/bill/bounce-reverse")
     public CommonResult<SettlementBounceReversalDO> bounceAndReverseBill(
@@ -94,7 +94,7 @@ public class SettlementController {
     }
 
     @Operation(summary = "重试追回客户余额不足的挂起退票款")
-    @SaCheckPermission("settle:confirm")
+    @SaCheckPermission("settle:bounce:reverse")
     @OperLog(module = "资金清算", operation = "重试退票资金追回")
     @PostMapping("/bounce/retry-clawback")
     public CommonResult<SettlementBounceReversalDO> retryBounceClawback(@RequestParam("reversalId") Long reversalId) {

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/stores/user'
 import { localToday } from '@/utils/date'
@@ -39,6 +40,15 @@ import { fenToYuan, yuanToFen } from '@/utils/money'
 const userStore = useUserStore()
 
 const TAB = { PURCHASE: 0, REDEEM: 1, FLOW: 2, RECONCILE: 3, GATEWAY: 4, BOUNCE: 5 }
+const TAB_QUERY_MAP: Record<string, number> = {
+  purchase: TAB.PURCHASE,
+  redeem: TAB.REDEEM,
+  flow: TAB.FLOW,
+  reconcile: TAB.RECONCILE,
+  gateway: TAB.GATEWAY,
+  bounce: TAB.BOUNCE,
+}
+const route = useRoute()
 const activeTab = ref<number>(TAB.PURCHASE)
 
 const BILL_STATUS_LABELS: Record<string, string> = {
@@ -586,7 +596,24 @@ async function onResolveReconcile(row: BankReconcileRow) {
   await loadReconcile()
 }
 
-onMounted(load)
+onMounted(() => {
+  const t = String(route.query.tab || '')
+  if (t && TAB_QUERY_MAP[t] !== undefined) {
+    switchTab(TAB_QUERY_MAP[t])
+  } else {
+    load()
+  }
+})
+
+watch(
+  () => route.query.tab,
+  (val) => {
+    const t = String(val || '')
+    if (t && TAB_QUERY_MAP[t] !== undefined) {
+      switchTab(TAB_QUERY_MAP[t])
+    }
+  },
+)
 </script>
 
 <template>
@@ -755,7 +782,7 @@ onMounted(load)
         <el-table-column label="操作" width="100" fixed="right" align="center">
           <template #default="{ row }">
             <el-button
-              v-if="userStore.hasPerm('settle:confirm') && (row as BounceReversalRow).status === 'CLAWBACK_PENDING'"
+              v-if="userStore.hasPerm('settle:bounce:reverse') && (row as BounceReversalRow).status === 'CLAWBACK_PENDING'"
               link
               type="danger"
               size="small"
@@ -809,7 +836,7 @@ onMounted(load)
         <el-table-column label="操作" width="240" align="center">
           <template #default="{ row }">
             <el-button
-              v-if="userStore.hasPerm('settle:confirm')"
+              v-if="userStore.hasPerm('settle:gateway:config')"
               link
               type="primary"
               size="small"
@@ -819,7 +846,7 @@ onMounted(load)
             </el-button>
             <el-button
               v-if="
-                userStore.hasPerm('settle:confirm') &&
+                userStore.hasPerm('settle:gateway:config') &&
                   !['MOCK', 'OFFLINE_FLOW'].includes((row as BankGatewayChannelRow).providerType)
               "
               link
@@ -831,7 +858,7 @@ onMounted(load)
             </el-button>
             <el-button
               v-if="
-                userStore.hasPerm('settle:confirm') &&
+                userStore.hasPerm('settle:gateway:config') &&
                   !['MOCK', 'OFFLINE_FLOW'].includes((row as BankGatewayChannelRow).providerType)
               "
               link
@@ -842,7 +869,7 @@ onMounted(load)
               换协议
             </el-button>
             <el-button
-              v-if="userStore.hasPerm('settle:confirm')"
+              v-if="userStore.hasPerm('settle:gateway:config')"
               link
               type="success"
               size="small"
@@ -1147,7 +1174,7 @@ onMounted(load)
               </el-button>
               <el-button
                 v-if="
-                  userStore.hasPerm('settle:confirm') &&
+                  userStore.hasPerm('settle:bounce:reverse') &&
                     ['PROCESSING', 'TRANSFERRED', 'COMPLETED'].includes((row as SettlementBill).status)
                 "
                 link

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/stores/user'
 import { fenToYuan } from '@/utils/money'
@@ -29,6 +29,24 @@ import {
 
 const userStore = useUserStore()
 const router = useRouter()
+const route = useRoute()
+
+const MONITOR_TABS: Record<string, 'anomalies' | 'fundAnomalies' | 'alerts' | 'rules' | 'stream'> = {
+  anomalies: 'anomalies',
+  fundAnomalies: 'fundAnomalies',
+  alerts: 'alerts',
+  rules: 'rules',
+  stream: 'stream',
+}
+
+function applyRouteTab() {
+  const t = String(route.query.tab || '')
+  if (t && MONITOR_TABS[t]) {
+    activeTab.value = MONITOR_TABS[t]
+  }
+}
+
+watch(() => route.query.tab, applyRouteTab)
 
 const RULE_CATEGORY_LABELS: Record<string, string> = {
   GATEWAY_STUCK: '网关滞留',
@@ -237,6 +255,7 @@ async function onTestWebhook(row: any) {
 }
 
 onMounted(async () => {
+  applyRouteTab()
   await Promise.all([loadOverview(), loadFundAnomalies(), loadAlerts(), loadRules(), loadRecentStream()])
 })
 

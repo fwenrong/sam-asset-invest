@@ -55,7 +55,7 @@ public class BankGatewayController {
     }
 
     @Operation(summary = "更新资金网关通道配置（启停/同步异步模式/端点/优先级）")
-    @SaCheckPermission("settle:confirm")
+    @SaCheckPermission("settle:gateway:config")
     @OperLog(module = "资金清算", operation = "配置网关通道")
     @PutMapping("/channels")
     public CommonResult<BankGatewayChannelDO> updateChannel(@Valid @RequestBody BankGatewayChannelSaveReqVO reqVO) {
@@ -157,7 +157,7 @@ public class BankGatewayController {
     }
 
     @Operation(summary = "执行银行/三方通道协议、密钥与证书联调自检")
-    @SaCheckPermission("settle:confirm")
+    @SaCheckPermission("settle:gateway:config")
     @OperLog(module = "资金清算", operation = "通道联调体检")
     @PostMapping("/probe")
     public CommonResult<Map<String, Object>> probeChannel(@RequestParam("channelCode") String channelCode) {
