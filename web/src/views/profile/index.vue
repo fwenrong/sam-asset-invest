@@ -225,7 +225,7 @@ onMounted(loadProfile)
           <div class="panel-title">修改登录密码</div>
           <span v-if="profile" class="policy-tip">{{ profile.passwordPolicyDesc }}</span>
         </div>
-        <el-form label-width="90px" style="max-width: 460px">
+        <el-form label-width="108px" style="max-width: 480px">
           <el-form-item label="原密码" required>
             <el-input v-model="pwdForm.oldPassword" type="password" show-password />
           </el-form-item>
