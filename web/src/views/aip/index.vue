@@ -145,7 +145,10 @@ watch(
 )
 
 async function save() {
-  await formRef.value?.validate()
+  if (formRef.value) {
+    const valid = await formRef.value.validate().catch(() => false)
+    if (!valid) return
+  }
   if (preview.value && preview.value.riskCheckStatus === 'MISMATCH_CONFIRMABLE' && !form.confirmRiskMismatch) {
     ElMessage.warning('请先确认客户适当性风险越级声明')
     return

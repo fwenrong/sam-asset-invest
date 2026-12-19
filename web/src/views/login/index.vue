@@ -80,7 +80,10 @@ async function finishLogin(res: LoginResp) {
 }
 
 async function onSubmit() {
-  await formRef.value?.validate()
+  if (formRef.value) {
+    const valid = await formRef.value.validate().catch(() => false)
+    if (!valid) return
+  }
   loading.value = true
   try {
     const res = await login({

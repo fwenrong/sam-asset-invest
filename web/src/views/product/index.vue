@@ -277,7 +277,10 @@ function openEdit(row: ProductRow) {
 }
 
 async function save() {
-  await formRef.value?.validate()
+  if (formRef.value) {
+    const valid = await formRef.value.validate().catch(() => false)
+    if (!valid) return
+  }
   saving.value = true
   try {
     const payload: ProductSave = {

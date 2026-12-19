@@ -342,7 +342,10 @@ async function openCreate() {
 }
 
 async function save() {
-  await formRef.value?.validate()
+  if (formRef.value) {
+    const valid = await formRef.value.validate().catch(() => false)
+    if (!valid) return
+  }
   if (customerFrozen.value) {
     ElMessage.warning('客户已冻结，禁止交易')
     return
