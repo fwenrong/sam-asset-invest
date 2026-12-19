@@ -76,8 +76,26 @@ export function subscribeRealtimeSse(options: {
         },
         signal: controller.signal,
       })
+      const contentType = resp.headers.get('content-type') || ''
+      if (resp.status === 401 || resp.status === 403) {
+        closed = true
+        return
+      }
       if (!resp.ok || !resp.body) {
         throw new Error(`SSE HTTP ${resp.status}`)
+      }
+      if (!contentType.includes('text/event-stream')) {
+        const text = await resp.text().catch(() => '')
+        try {
+          const parsed = JSON.parse(text)
+          if (parsed && (parsed.code === 401 || parsed.code === 403)) {
+            closed = true
+            return
+          }
+        } catch {
+          // 非 JSON 异常响应，按普通断线重连处理
+        }
+        throw new Error(`SSE unexpected content-type: ${contentType}`)
       }
       options.onStatusChange?.(true)
 
