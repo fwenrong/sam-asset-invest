@@ -51,7 +51,11 @@ async function api(path, { method = 'GET', token, body } = {}) {
   console.log(`  API 播种 ${seededOk}/150 笔 SUBMIT 申购订单，耗时 ${Date.now() - tSeed}ms`);
 
   let ensured = 0;
-  for (let i = 0; i < 3; i++) ensured += await api('/settlement/ensure-bills', { method: 'POST', token: admin });
+  for (let i = 0; i < 3; i++) {
+    const r = await api('/settlement/ensure-bills', { method: 'POST', token: admin });
+    if (r.code !== 0) { console.log('  ensure-bills 异常:', JSON.stringify(r)); break; }
+    ensured += Number(r.data || 0);
+  }
   console.log('  缴款单补齐:', ensured);
 
   const tArrive = Date.now();
