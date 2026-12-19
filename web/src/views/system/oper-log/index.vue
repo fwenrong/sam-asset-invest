@@ -105,19 +105,19 @@ onMounted(load)
 
     <div class="table card">
       <el-table v-loading="loading" :data="rows" stripe @row-click="openDetail">
-        <el-table-column prop="createTime" label="操作时间" width="165" />
-        <el-table-column prop="username" label="操作人" width="110">
+        <el-table-column prop="createTime" label="操作时间" width="152" show-overflow-tooltip />
+        <el-table-column prop="username" label="操作人" width="90" show-overflow-tooltip>
           <template #default="{ row }">
             <span class="mono">{{ (row as OperLogRow).username || 'system' }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="module" label="业务模块" width="110">
+        <el-table-column prop="module" label="业务模块" width="96" show-overflow-tooltip>
           <template #default="{ row }">
             <span class="biz-tag purchase">{{ (row as OperLogRow).module }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="operation" label="操作动作" width="150" show-overflow-tooltip />
-        <el-table-column label="结果" width="95">
+        <el-table-column prop="operation" label="操作动作" width="128" show-overflow-tooltip />
+        <el-table-column label="结果" width="142">
           <template #default="{ row }">
             <span class="status-pill" :class="(row as OperLogRow).resultCode === 0 ? 'ok' : 'warn'">
               <span class="dot" />
@@ -125,17 +125,17 @@ onMounted(load)
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="耗时" width="85" align="right">
+        <el-table-column label="耗时" width="72" align="right">
           <template #default="{ row }">
             <span class="mono">{{ (row as OperLogRow).durationMs ?? 0 }}ms</span>
           </template>
         </el-table-column>
-        <el-table-column prop="ip" label="来源 IP" width="130">
+        <el-table-column prop="ip" label="来源 IP" width="112" show-overflow-tooltip>
           <template #default="{ row }">
             <span class="mono">{{ (row as OperLogRow).ip || '—' }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="method" label="调用方法" min-width="220" show-overflow-tooltip />
+        <el-table-column prop="method" label="调用方法" min-width="140" show-overflow-tooltip />
       </el-table>
 
       <el-pagination
