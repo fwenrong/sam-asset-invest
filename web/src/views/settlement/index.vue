@@ -66,6 +66,23 @@ watch(activeTab, (val) => {
   }
 })
 
+const PROVIDER_TYPE_LABELS: Record<string, string> = {
+  MOCK: '本地模拟通道',
+  OFFLINE_FLOW: '离线流水对账',
+  HTTP_REST: '通用 HTTP 网关',
+  CMB_H2H: '招行银企直连',
+  ICBC_H2H: '工行银企直连',
+  ALIPAY_ENT: '支付宝企业网关',
+  UNIONPAY_VERIFY4: '银联四要素核验',
+}
+const SIGN_TYPE_LABELS: Record<string, string> = {
+  NONE: '无签名',
+  HMAC_SHA256: 'HMAC-SHA256',
+  RSA_SHA256: 'RSA-SHA256',
+  RSA2: 'RSA2',
+  AES_GCM: 'AES-GCM',
+}
+
 const BILL_STATUS_LABELS: Record<string, string> = {
   PENDING: '待确认',
   PROCESSING: '受理中',
@@ -860,7 +877,11 @@ watch(
       <el-table :data="channels" size="small" border style="margin-bottom: 16px">
         <el-table-column prop="channelCode" label="通道编码" width="115" show-overflow-tooltip />
         <el-table-column prop="channelName" label="通道名称" min-width="140" show-overflow-tooltip />
-        <el-table-column prop="providerType" label="协议适配器" width="140" show-overflow-tooltip />
+        <el-table-column label="协议适配器" width="130" show-overflow-tooltip>
+          <template #default="{ row }">
+            {{ PROVIDER_TYPE_LABELS[(row as BankGatewayChannelRow).providerType] || (row as BankGatewayChannelRow).providerType }}
+          </template>
+        </el-table-column>
         <el-table-column label="模式" width="96" align="center">
           <template #default="{ row }">
             <el-tag :type="(row as BankGatewayChannelRow).asyncMode === 1 ? 'warning' : 'success'" size="small">
@@ -868,7 +889,11 @@ watch(
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="signType" label="签名" width="96" show-overflow-tooltip />
+        <el-table-column label="签名" width="104" show-overflow-tooltip>
+          <template #default="{ row }">
+            {{ SIGN_TYPE_LABELS[(row as BankGatewayChannelRow).signType] || (row as BankGatewayChannelRow).signType }}
+          </template>
+        </el-table-column>
         <el-table-column label="外部端点" min-width="120" show-overflow-tooltip>
           <template #default="{ row }">
             {{ (row as BankGatewayChannelRow).endpointUrl || '（本地适配/环境变量）' }}

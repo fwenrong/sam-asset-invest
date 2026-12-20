@@ -189,7 +189,7 @@ onMounted(async () => {
             <el-table-column prop="status" label="状态" width="95" align="center">
               <template #default="{ row }">
                 <el-tag :type="row.status === 'ACTIVE' ? 'success' : row.status === 'DRAFT' ? 'warning' : 'info'" size="small">
-                  {{ row.status }}
+                  {{ ({ ACTIVE: '生效中', DRAFT: '草稿', ARCHIVED: '已归档' } as Record<string, string>)[row.status] || row.status }}
                 </el-tag>
               </template>
             </el-table-column>
@@ -334,8 +334,8 @@ onMounted(async () => {
         </el-form-item>
         <el-form-item label="黑名单拦截模式">
           <el-select v-model="ruleForm.blacklistBlockMode" style="width: 100%">
-            <el-option label="PURCHASE_ONLY（拦截申购/定投/转入，保障赎回）" value="PURCHASE_ONLY" />
-            <el-option label="ALL（全业务强拦截）" value="ALL" />
+            <el-option label="仅限申购/转入（拦截申购/定投/转入，保障赎回）" value="PURCHASE_ONLY" />
+            <el-option label="全业务强拦截（拦截申购、赎回、转换及定投）" value="ALL" />
           </el-select>
         </el-form-item>
         <el-form-item label="版本说明"><el-input v-model="ruleForm.remark" type="textarea" :rows="2" /></el-form-item>
@@ -361,16 +361,16 @@ onMounted(async () => {
         <el-form-item label="主体名称"><el-input v-model="blForm.targetName" /></el-form-item>
         <el-form-item label="风险等级">
           <el-select v-model="blForm.riskLevel" style="width: 100%">
-            <el-option label="HIGH" value="HIGH" />
-            <el-option label="CRITICAL" value="CRITICAL" />
+            <el-option label="高风险" value="HIGH" />
+            <el-option label="极高风险" value="CRITICAL" />
           </el-select>
         </el-form-item>
         <el-form-item label="名单来源">
           <el-select v-model="blForm.source" style="width: 100%">
-            <el-option label="人工加入 MANUAL" value="MANUAL" />
-            <el-option label="反洗钱 AML" value="AML" />
-            <el-option label="制裁名单 SANCTION" value="SANCTION" />
-            <el-option label="欺诈拦截 FRAUD" value="FRAUD" />
+            <el-option label="人工加入" value="MANUAL" />
+            <el-option label="反洗钱推送" value="AML" />
+            <el-option label="制裁名单" value="SANCTION" />
+            <el-option label="欺诈拦截" value="FRAUD" />
           </el-select>
         </el-form-item>
         <el-form-item label="列入原因"><el-input v-model="blForm.reason" type="textarea" :rows="2" /></el-form-item>

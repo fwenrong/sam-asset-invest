@@ -304,7 +304,7 @@ onMounted(async () => {
 
         <el-tab-pane label="双人复核策略配置" name="policies">
           <el-table :data="policies" stripe>
-            <el-table-column prop="actionType" label="策略编码" width="200" />
+            <el-table-column prop="actionType" label="策略编码" width="235" show-overflow-tooltip />
             <el-table-column prop="actionName" label="控制动作" width="180" />
             <el-table-column label="双人复核" width="100">
               <template #default="{ row }">

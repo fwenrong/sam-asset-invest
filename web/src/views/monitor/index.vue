@@ -502,7 +502,7 @@ onBeforeUnmount(() => {
 
         <el-tab-pane label="告警规则与 Webhook 配置" name="rules">
           <el-table :data="rules" stripe>
-            <el-table-column prop="ruleCode" label="规则编码" width="180" />
+            <el-table-column prop="ruleCode" label="规则编码" width="215" show-overflow-tooltip />
             <el-table-column prop="ruleName" label="规则名称" width="210" />
             <el-table-column prop="category" label="监控类别" width="125">
               <template #default="{ row }">{{ RULE_CATEGORY_LABELS[row.category] || row.category }}</template>

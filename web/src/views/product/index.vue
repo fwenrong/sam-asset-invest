@@ -1174,24 +1174,24 @@ onMounted(() => {
       <el-form label-width="126px" size="small">
         <el-form-item label="路由模式">
           <el-select v-model="channelForm.provider" style="width: 240px">
-            <el-option value="composite" label="composite · 多渠道按序自动主备切换" />
-            <el-option value="eastmoney" label="eastmoney · 东方财富(天天基金)" />
-            <el-option value="danjuan" label="danjuan · 蛋卷基金" />
-            <el-option value="sina" label="sina · 新浪财经 OpenAPI" />
-            <el-option value="valuation-file" label="valuation-file · 外部托管行估值表" />
-            <el-option value="mock" label="mock · 本地随机模拟源" />
+            <el-option value="composite" label="多渠道按序自动主备切换" />
+            <el-option value="eastmoney" label="东方财富（天天基金）" />
+            <el-option value="danjuan" label="蛋卷基金" />
+            <el-option value="sina" label="新浪财经 OpenAPI" />
+            <el-option value="valuation-file" label="外部托管行估值表" />
+            <el-option value="mock" label="本地随机模拟源" />
           </el-select>
         </el-form-item>
         <el-form-item label="主备渠道顺序">
           <el-select v-model="channelForm.channels" multiple style="width: 460px">
-            <el-option value="eastmoney" label="eastmoney（东方财富/天天基金）" />
-            <el-option value="danjuan" label="danjuan（蛋卷基金）" />
-            <el-option value="sina" label="sina（新浪财经）" />
-            <el-option value="valuation-file" label="valuation-file（托管行估值表）" />
+            <el-option value="eastmoney" label="东方财富（天天基金）" />
+            <el-option value="danjuan" label="蛋卷基金" />
+            <el-option value="sina" label="新浪财经" />
+            <el-option value="valuation-file" label="托管行估值表" />
           </el-select>
         </el-form-item>
         <el-form-item label="演示代码兜底">
-          <el-switch v-model="channelForm.fallbackToMock" active-text="公募无记录(如9xxxxx)回退mock" inactive-text="严格禁用mock" />
+          <el-switch v-model="channelForm.fallbackToMock" active-text="公募无记录(如9xxxxx)回退模拟源" inactive-text="严格禁用模拟源" />
         </el-form-item>
         <el-form-item label="托管行估值表文件">
           <el-switch v-model="channelForm.valuationFileEnabled" style="margin-right: 10px" />
@@ -1207,7 +1207,13 @@ onMounted(() => {
           </template>
         </el-table-column>
         <el-table-column prop="endpoint" label="数据源地址" min-width="190" show-overflow-tooltip />
-        <el-table-column prop="lastStatus" label="健康" width="76" align="center" />
+        <el-table-column label="健康" width="76" align="center">
+          <template #default="{ row }">
+            <el-tag :type="row.lastStatus === 'ERROR' || row.lastStatus === 'FAILED' ? 'danger' : row.lastStatus === 'OK' || row.lastStatus === 'SUCCESS' ? 'success' : 'info'" size="small">
+              {{ ({ IDLE: '待命', OK: '正常', SUCCESS: '正常', ERROR: '异常', FAILED: '异常' } as Record<string, string>)[row.lastStatus] || row.lastStatus || '待命' }}
+            </el-tag>
+          </template>
+        </el-table-column>
         <el-table-column label="单通道实测" width="95" align="center">
           <template #default="{ row }">
             <el-button link type="primary" :loading="syncLoading" @click="onSyncNav(row.code)">触发同步</el-button>
