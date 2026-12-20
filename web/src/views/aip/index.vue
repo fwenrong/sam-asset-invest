@@ -147,7 +147,10 @@ watch(
 async function save() {
   if (formRef.value) {
     const valid = await formRef.value.validate().catch(() => false)
-    if (!valid) return
+    if (!valid) {
+      ElMessage.warning('请完善定投计划必填信息')
+      return
+    }
   }
   if (preview.value && preview.value.riskCheckStatus === 'MISMATCH_CONFIRMABLE' && !form.confirmRiskMismatch) {
     ElMessage.warning('请先确认客户适当性风险越级声明')

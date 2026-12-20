@@ -474,7 +474,22 @@ watch(
   },
 )
 
+const switchFormRef = ref()
+const switchRules = {
+  customerId: [{ required: true, message: '请选择客户', trigger: 'change' }],
+  fromProductId: [{ required: true, message: '请选择转出产品', trigger: 'change' }],
+  toProductId: [{ required: true, message: '请选择转入产品', trigger: 'change' }],
+  switchShares: [{ required: true, message: '请输入转出份额', trigger: 'blur' }],
+}
+
 async function saveSwitch() {
+  if (switchFormRef.value) {
+    const valid = await switchFormRef.value.validate().catch(() => false)
+    if (!valid) {
+      ElMessage.warning('请完善基金转换必填信息')
+      return
+    }
+  }
   if (!switchForm.customerId || !switchForm.fromProductId || !switchForm.toProductId) {
     ElMessage.warning('请选择客户、转出产品和转入产品')
     return
@@ -1122,8 +1137,8 @@ onMounted(load)
 
     <!-- 发起基金转换 -->
     <el-dialog v-model="switchDialogVisible" title="发起基金转换" width="600px">
-      <el-form :model="switchForm" label-width="96px">
-        <el-form-item label="客户">
+      <el-form ref="switchFormRef" :model="switchForm" :rules="switchRules" label-width="96px">
+        <el-form-item label="客户" prop="customerId">
           <el-select v-model="switchForm.customerId" filterable placeholder="选择客户" style="width: 100%">
             <el-option
               v-for="c in customers"
@@ -1134,7 +1149,7 @@ onMounted(load)
             />
           </el-select>
         </el-form-item>
-        <el-form-item label="转出产品">
+        <el-form-item label="转出产品" prop="fromProductId">
           <el-select v-model="switchForm.fromProductId" filterable placeholder="选择持有转出产品" style="width: 100%">
             <el-option
               v-for="p in products"
@@ -1144,7 +1159,7 @@ onMounted(load)
             />
           </el-select>
         </el-form-item>
-        <el-form-item label="转入产品">
+        <el-form-item label="转入产品" prop="toProductId">
           <el-select v-model="switchForm.toProductId" filterable placeholder="选择目标转入产品" style="width: 100%">
             <el-option
               v-for="p in products"
@@ -1161,7 +1176,7 @@ onMounted(load)
             <el-radio :value="1">全额转出</el-radio>
           </el-radio-group>
         </el-form-item>
-        <el-form-item v-if="switchForm.switchMode === 0" label="转出份额">
+        <el-form-item v-if="switchForm.switchMode === 0" label="转出份额" prop="switchShares">
           <el-input-number
             v-model="switchForm.switchShares"
             :precision="2"
