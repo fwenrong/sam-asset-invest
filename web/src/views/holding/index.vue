@@ -187,7 +187,7 @@ async function onToggleDividendMethod(row: HoldingRow) {
           v-model="query.productCode"
           placeholder="产品代码（如 910001）"
           clearable
-          style="width: 160px"
+          style="width: 190px"
           @keyup.enter="onSearch"
         />
         <el-input
@@ -222,15 +222,15 @@ async function onToggleDividendMethod(row: HoldingRow) {
 
     <div class="table card">
       <el-table v-loading="loading" :data="rows" stripe>
-        <el-table-column prop="customerName" label="客户" min-width="96" show-overflow-tooltip />
-        <el-table-column prop="productCode" label="代码" width="68" />
-        <el-table-column prop="productName" label="产品" min-width="116" show-overflow-tooltip />
-        <el-table-column label="总份额" width="98" align="right">
+        <el-table-column prop="customerName" label="客户" width="76" show-overflow-tooltip />
+        <el-table-column prop="productCode" label="代码" width="66" />
+        <el-table-column prop="productName" label="产品" min-width="102" show-overflow-tooltip />
+        <el-table-column label="总份额" width="82" align="right">
           <template #default="{ row }">
             <span class="num">{{ fmt((row as HoldingRow).shares) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="在途冻结" width="92" align="right">
+        <el-table-column label="冻结" width="72" align="right">
           <template #default="{ row }">
             <span
               class="num"
@@ -240,36 +240,36 @@ async function onToggleDividendMethod(row: HoldingRow) {
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="可用份额" width="98" align="right">
+        <el-table-column label="可用份额" width="82" align="right">
           <template #default="{ row }">
             <span class="num" style="font-weight: 600">
               {{ fmt((row as HoldingRow).availableShares ?? (row as HoldingRow).shares) }}
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="最新净值" width="80" align="right">
+        <el-table-column label="净值" width="68" align="right">
           <template #default="{ row }">
             <span class="num">{{ fmt((row as HoldingRow).nav, 4) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="市值（元）" width="108" align="right">
+        <el-table-column label="市值(元)" width="90" align="right">
           <template #default="{ row }">
             <span class="num">{{ fmtMoney((row as HoldingRow).marketValue) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="持仓成本（元）" width="110" align="right">
+        <el-table-column label="成本(元)" width="90" align="right">
           <template #default="{ row }">
             <span class="num">{{ fmtMoney((row as HoldingRow).costAmount) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="浮动盈亏" width="100" align="right">
+        <el-table-column label="浮动盈亏" width="86" align="right">
           <template #default="{ row }">
             <span class="num" :class="Number((row as HoldingRow).profit) >= 0 ? 'up' : 'down'">
               {{ Number((row as HoldingRow).profit) > 0 ? '+' : '' }}{{ fmtMoney((row as HoldingRow).profit) }}
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="盈亏比例" width="86" align="right">
+        <el-table-column label="盈亏%" width="76" align="right">
           <template #default="{ row }">
             <span class="num" :class="Number((row as HoldingRow).profitRate) >= 0 ? 'up' : 'down'">
               <el-icon v-if="Number((row as HoldingRow).profitRate) >= 0" :size="11"><ArrowUp /></el-icon>
@@ -278,14 +278,14 @@ async function onToggleDividendMethod(row: HoldingRow) {
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="默认分红方式" width="110" align="center">
+        <el-table-column label="分红方式" width="84" align="center">
           <template #default="{ row }">
             <el-tag size="small" :type="(row as HoldingRow).dividendMethod === 1 ? 'warning' : 'info'" effect="plain">
               {{ (row as HoldingRow).dividendMethod === 1 ? '红利再投' : '现金分红' }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column v-if="userStore.hasPerm('dividend:save')" label="操作" width="128" fixed="right" align="center">
+        <el-table-column v-if="userStore.hasPerm('dividend:save')" label="操作" width="106" fixed="right" align="center">
           <template #default="{ row }">
             <el-button link type="primary" @click="onToggleDividendMethod(row as HoldingRow)">
               变更分红方式

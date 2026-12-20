@@ -391,33 +391,33 @@ onMounted(() => {
 
     <div class="table card">
       <el-table v-loading="loading" :data="rows" stripe @row-click="openDetail">
-        <el-table-column prop="customerNo" label="客户编号" width="130" />
-        <el-table-column prop="name" label="客户名称" min-width="200" show-overflow-tooltip />
-        <el-table-column label="类型" width="80">
+        <el-table-column prop="customerNo" label="客户编号" width="110" />
+        <el-table-column prop="name" label="客户名称" min-width="140" show-overflow-tooltip />
+        <el-table-column label="类型" width="70">
           <template #default="{ row }">
             <el-tag :type="row.type === 1 ? 'warning' : 'info'" size="small" effect="plain">
               {{ dictLabel(dictTypeOptions, row.type, TYPE_LABELS) }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="certNo" label="证件号码" width="190" show-overflow-tooltip />
-        <el-table-column prop="mobile" label="手机号" width="130" />
-        <el-table-column label="风险等级" width="135" align="center">
+        <el-table-column prop="certNo" label="证件号码" width="165" show-overflow-tooltip />
+        <el-table-column prop="mobile" label="手机号" width="115" />
+        <el-table-column label="风险等级" width="115" align="center">
           <template #default="{ row }">
             <span class="risk">{{ row.riskLevel }}</span>
             <el-tag v-if="row.riskExpired" type="danger" size="small" style="margin-left: 4px">测评过期</el-tag>
             <el-tag v-else-if="row.professionalInvestor === 1" type="success" size="small" style="margin-left: 4px">专业</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="90">
+        <el-table-column label="状态" width="76">
           <template #default="{ row }">
             <span class="status-pill" :class="row.status === 0 ? 'ok' : 'frozen'">
               <span class="dot" />{{ row.status === 0 ? '正常' : '冻结' }}
             </span>
           </template>
         </el-table-column>
-        <el-table-column prop="createTime" label="创建时间" width="170" />
-        <el-table-column label="操作" width="150" fixed="right">
+        <el-table-column prop="createTime" label="创建时间" width="152" />
+        <el-table-column label="操作" width="106" fixed="right" align="center">
           <template #default="{ row }">
             <el-button
               v-if="userStore.hasPerm('customer:save')"

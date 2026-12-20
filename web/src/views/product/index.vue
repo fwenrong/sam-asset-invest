@@ -786,45 +786,49 @@ onMounted(() => {
 
     <div class="table card">
       <el-table v-loading="loading" :data="rows" stripe @row-click="openDetail">
-        <el-table-column prop="productCode" label="代码" width="80" />
-        <el-table-column label="产品名称" min-width="220" show-overflow-tooltip>
+        <el-table-column prop="productCode" label="代码" width="76" />
+        <el-table-column label="产品名称" min-width="150" show-overflow-tooltip>
           <template #default="{ row }">
             <span class="prod-name">{{ row.shortName || row.name }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="类型" width="90">
+        <el-table-column label="类型" width="76">
           <template #default="{ row }">
             <el-tag size="small" effect="plain">{{ TYPE_LABELS[row.type] }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="单位净值" width="110" align="right">
+        <el-table-column label="单位净值" width="88" align="right">
           <template #default="{ row }">
             <span class="num">{{ Number(row.nav).toFixed(4) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="日涨跌" width="100" align="right">
+        <el-table-column label="日涨跌" width="86" align="right">
           <template #default="{ row }">
-            <span class="num" :class="Number(row.navChangePct) >= 0 ? 'up' : 'down'">
-              <el-icon v-if="Number(row.navChangePct) >= 0" :size="11"><ArrowUp /></el-icon>
-              <el-icon v-else :size="11"><ArrowDown /></el-icon>
+            <span
+              class="num"
+              :class="Number(row.navChangePct) > 0 ? 'up' : Number(row.navChangePct) < 0 ? 'down' : ''"
+              :style="Number(row.navChangePct) === 0 ? 'color: var(--text-3)' : ''"
+            >
+              <el-icon v-if="Number(row.navChangePct) > 0" :size="11"><ArrowUp /></el-icon>
+              <el-icon v-else-if="Number(row.navChangePct) < 0" :size="11"><ArrowDown /></el-icon>
               {{ Number(row.navChangePct).toFixed(2) }}%
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="规模（元）" width="150" align="right">
+        <el-table-column label="规模（元）" width="128" align="right">
           <template #default="{ row }">
             <span class="num">{{ fmtMoney(row.scale) }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="navDate" label="净值日期" width="110" />
-        <el-table-column label="状态" width="100">
+        <el-table-column prop="navDate" label="净值日期" width="98" />
+        <el-table-column label="状态" width="82">
           <template #default="{ row }">
             <span class="status-pill" :class="STATUS_CLASS[row.status]">
               <span class="dot" />{{ STATUS_LABELS[row.status] }}
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="320" fixed="right">
+        <el-table-column label="操作" width="265" fixed="right">
           <template #default="{ row }">
             <el-button
               v-if="userStore.hasPerm('product:nav')"

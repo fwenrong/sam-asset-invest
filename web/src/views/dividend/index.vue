@@ -327,28 +327,28 @@ onMounted(async () => {
 
     <div v-show="activePane === 'plan'" class="table card">
       <el-table v-loading="loading" :data="rows" stripe @row-click="openDetail">
-        <el-table-column prop="planNo" label="方案编号" width="136" show-overflow-tooltip />
-        <el-table-column prop="productName" label="产品" min-width="130" show-overflow-tooltip />
-        <el-table-column label="分红方式" width="88">
+        <el-table-column prop="planNo" label="方案编号" width="126" show-overflow-tooltip />
+        <el-table-column prop="productName" label="产品" min-width="115" show-overflow-tooltip />
+        <el-table-column label="方式" width="82">
           <template #default="{ row }">
             <span class="biz-tag" :class="(row as DividendPlan).method === 0 ? 'purchase' : 'reinvest'">
               {{ METHOD_LABELS[(row as DividendPlan).method] }}
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="每份分红" width="86" align="right">
+        <el-table-column label="每份分红" width="80" align="right">
           <template #default="{ row }">
             <span class="num">{{ fmt((row as DividendPlan).dividendPerUnit, 4) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="分红总额" width="108" align="right">
+        <el-table-column label="分红总额" width="96" align="right">
           <template #default="{ row }">
             <span class="num">{{ fmtMoney((row as DividendPlan).totalAmount) }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="recordDate" label="登记日" width="96" />
-        <el-table-column prop="exNavDate" label="除息净值日" width="98" />
-        <el-table-column label="除息校核" width="80" align="center">
+        <el-table-column prop="recordDate" label="登记日" width="94" />
+        <el-table-column prop="exNavDate" label="除息日" width="94" />
+        <el-table-column label="除息校核" width="76" align="center">
           <template #default="{ row }">
             <el-tag
               size="small"
@@ -358,15 +358,15 @@ onMounted(async () => {
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="payDate" label="发放日" width="96" />
-        <el-table-column label="状态" width="92">
+        <el-table-column prop="payDate" label="发放日" width="94" />
+        <el-table-column label="状态" width="84">
           <template #default="{ row }">
             <span class="status-pill" :class="STATUS_CLASS[(row as DividendPlan).status]">
               <span class="dot" />{{ STATUS_LABELS[(row as DividendPlan).status] }}
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="176" fixed="right">
+        <el-table-column label="操作" width="145" fixed="right">
           <template #default="{ row }">
             <el-button
               v-if="userStore.hasPerm('dividend:save') && (row as DividendPlan).status === 'DRAFT'"
