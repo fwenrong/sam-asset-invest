@@ -234,9 +234,11 @@ async function onLogout() {
         <div class="topbar-left">
           <div class="topbar-title">{{ route.meta.title || '' }}</div>
           <span class="biz-date-chip mono">
-            营业日 {{ tradeInfo?.applyDate || bizDate }}
             <template v-if="tradeInfo">
-              · {{ tradeInfo.tradingDay ? '开市' : '休市顺延' }}
+              {{ tradeInfo.tradingDay ? `营业日 ${tradeInfo.applyDate} · 开市` : `自然日 ${tradeInfo.baseDate || bizDate} · 休市（顺延 ${tradeInfo.applyDate}）` }}
+            </template>
+            <template v-else>
+              营业日 {{ bizDate }}
             </template>
           </span>
         </div>

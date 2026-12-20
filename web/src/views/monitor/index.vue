@@ -277,7 +277,7 @@ onBeforeUnmount(() => {
       <div>
         <div class="head-title">盘中异常监控台 & 实时事件流</div>
         <div class="head-sub mono">
-          营业日 {{ summary.bizDate || '-' }} · {{ summary.tradingDay ? '开市交易中' : '休市日' }} ·
+          监控日 {{ summary.bizDate || '-' }} · {{ summary.tradingDay ? '开市交易中' : '休市日' }} ·
           SSE 长连接：
           <el-tag :type="sseConnected ? 'success' : 'warning'" size="small">
             {{ sseConnected ? `已连接（游标 #${cursorId}）` : '重连/补拉中' }}
