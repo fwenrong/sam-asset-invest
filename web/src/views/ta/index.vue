@@ -1,6 +1,6 @@
 ﻿<script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/stores/user'
 import { localToday } from '@/utils/date'
@@ -56,6 +56,7 @@ import { fenToYuan, yuanToFen } from '@/utils/money'
 
 const userStore = useUserStore()
 const route = useRoute()
+const router = useRouter()
 
 const TAB_QUERY_MAP: Record<string, 'confirm' | 'ledger' | 'huge' | 'accrual' | 'feeAccrual' | 'eod' | 'ofd'> = {
   confirm: 'confirm',
@@ -76,7 +77,14 @@ function applyRouteTab() {
 
 watch(() => route.query.tab, applyRouteTab)
 
-const activePane = ref<'confirm' | 'ledger' | 'huge' | 'accrual' | 'feeAccrual' | 'eod' | 'ofd'>('confirm')
+const activePane = ref<'confirm' | 'ledger' | 'huge' | 'accrual' | 'feeAccrual' | 'eod' | 'ofd'>(
+  TAB_QUERY_MAP[String(route.query.tab || '')] ?? 'confirm',
+)
+watch(activePane, (val) => {
+  if (route.query.tab !== val) {
+    router.replace({ query: { ...route.query, tab: val } })
+  }
+})
 const LEDGER_BIZ = ['申购', '赎回', '红利再投', '初始登记', '基金转出', '基金转入', '货币收益结转', 'T+0快赎', '冲正调账', '基金清盘']
 const CONFIRM_BIZ = ['申购确认', '赎回确认', '红利再投确认', '—', '基金转出确认', '基金转入确认', '货币收益结转', 'T+0快赎确认', '红冲调账', '基金清盘确认']
 const CONFIRM_STATUS_LABEL: Record<number, string> = { 0: '有效', 1: '已冲正', 2: '红冲单' }

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/stores/user'
 import { localToday } from '@/utils/date'
@@ -48,8 +48,23 @@ const TAB_QUERY_MAP: Record<string, number> = {
   gateway: TAB.GATEWAY,
   bounce: TAB.BOUNCE,
 }
+const TAB_TO_QUERY: Record<number, string> = {
+  [TAB.PURCHASE]: 'purchase',
+  [TAB.REDEEM]: 'redeem',
+  [TAB.FLOW]: 'flow',
+  [TAB.RECONCILE]: 'reconcile',
+  [TAB.GATEWAY]: 'gateway',
+  [TAB.BOUNCE]: 'bounce',
+}
 const route = useRoute()
-const activeTab = ref<number>(TAB.PURCHASE)
+const router = useRouter()
+const activeTab = ref<number>(TAB_QUERY_MAP[String(route.query.tab || '')] ?? TAB.PURCHASE)
+watch(activeTab, (val) => {
+  const q = TAB_TO_QUERY[val]
+  if (q && route.query.tab !== q) {
+    router.replace({ query: { ...route.query, tab: q } })
+  }
+})
 
 const BILL_STATUS_LABELS: Record<string, string> = {
   PENDING: '待确认',

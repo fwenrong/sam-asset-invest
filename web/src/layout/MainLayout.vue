@@ -159,6 +159,9 @@ function collectLeafPaths(nodes: NavMenuItem[], out = new Set<string>()): Set<st
 const activePath = computed(() => {
   const leaves = collectLeafPaths(navMenus.value)
   if (leaves.has(route.fullPath)) return route.fullPath
+  if (route.path === '/settlement' && route.query.tab === 'redeem' && leaves.has('/settlement?tab=purchase')) {
+    return '/settlement?tab=purchase'
+  }
   return route.path
 })
 

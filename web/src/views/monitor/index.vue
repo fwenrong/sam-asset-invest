@@ -68,7 +68,14 @@ const ALERT_STATUS_LABELS: Record<string, string> = {
   RESOLVED: '已闭环',
 }
 
-const activeTab = ref<'anomalies' | 'fundAnomalies' | 'alerts' | 'rules' | 'stream'>('anomalies')
+const activeTab = ref<'anomalies' | 'fundAnomalies' | 'alerts' | 'rules' | 'stream'>(
+  MONITOR_TABS[String(route.query.tab || '')] ?? 'anomalies',
+)
+watch(activeTab, (val) => {
+  if (route.query.tab !== val) {
+    router.replace({ query: { ...route.query, tab: val } })
+  }
+})
 const loading = ref(false)
 const scanning = ref(false)
 const sseConnected = ref(false)
