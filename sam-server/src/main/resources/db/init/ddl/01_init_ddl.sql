@@ -4,7 +4,7 @@
 -- 说明：
 --   1. 由基础表结构及 V1 ~ V13 与演进特性全部整理合并而成，已包含最终表结构、字段调整与全部索引（共 58 张表）。
 --   2. 金额字段统一使用 BIGINT 存储（单位：分），份额/净值使用 DECIMAL(26,8)，费率使用 DECIMAL(6,4)。
---   3. 本文件仅包含表结构定义（DDL）；初始化数据见同目录 02_init_dml.sql。
+--   3. 本文件仅包含表结构定义（DDL）；初始化数据见 ../dml/01_init_dml.sql。
 --   4. 未硬编码 USE 库名，便于按环境指定目标库执行；如需建库可参考下方示例：
 --        CREATE DATABASE IF NOT EXISTS `sam_invest`
 --          DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;

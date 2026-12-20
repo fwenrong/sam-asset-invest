@@ -4,7 +4,7 @@
  *
  * 验证顺序：
  *   1. 静态门禁：db/init DDL+DML 完整性、Service/Manager 最小原子事务边界、YAML 凭据脱敏检查
- *   2. （可选）按 SAM_RESET_DB=true 重建隔离数据库并执行 01_init_ddl.sql + 02_init_dml.sql
+ *   2. （可选）按 SAM_RESET_DB=true 重建隔离数据库并执行 ddl/01_init_ddl.sql + dml/01_init_dml.sql
  *   3. 启动 sam-server.jar（注入临时内存 RSA-2048 密钥与 HMAC Secret，无真实凭据落盘）并等待 /actuator/health
  *   4. 依次执行：p0-settlement-test -> p03-p04-test -> p1-monitor-risk-export-test -> 补录今日正式净值 -> concurrency-test -> load-test
  *   5. （可选）按 SAM_RUN_BACKUP_DRILL=true 执行 MySQL + Redis 备份恢复演练并清理临时库/备份
@@ -61,10 +61,10 @@ function walkJavaFiles(dir, out = []) {
 
 function runStaticChecks() {
   console.log('=== [1/6] Static Checks (DB init, YAML secrets, Manager TX boundary) ===');
-  const ddlPath = path.join(rootDir, 'sam-server/src/main/resources/db/init/01_init_ddl.sql');
-  const dmlPath = path.join(rootDir, 'sam-server/src/main/resources/db/init/02_init_dml.sql');
+  const ddlPath = path.join(rootDir, 'sam-server/src/main/resources/db/init/ddl/01_init_ddl.sql');
+  const dmlPath = path.join(rootDir, 'sam-server/src/main/resources/db/init/dml/01_init_dml.sql');
   if (!existsSync(ddlPath) || !existsSync(dmlPath)) {
-    throw new Error('Missing db/init/01_init_ddl.sql or 02_init_dml.sql');
+    throw new Error('Missing db/init/ddl/01_init_ddl.sql or db/init/dml/01_init_dml.sql');
   }
 
   // Validate Flyway migration filenames if any incremental migrations exist
@@ -163,15 +163,13 @@ function mysqlSourceFile(targetDb, relFile) {
 }
 
 if (resetDb) {
-  console.log(`=== [2/6] Initializing clean database '${dbName}' from db/init/ ===`);
+  console.log(`=== [2/6] Initializing clean database '${dbName}' from db/init/ (ddl + dml) ===`);
   mysqlQuery(`DROP DATABASE IF EXISTS \`${dbName}\`; CREATE DATABASE \`${dbName}\` DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;`);
-  mysqlSourceFile(dbName, 'sam-server/src/main/resources/db/init/01_init_ddl.sql');
-  mysqlSourceFile(dbName, 'sam-server/src/main/resources/db/init/02_init_dml.sql');
-  mysqlSourceFile(dbName, 'sam-server/src/main/resources/db/init/03_upgrade_existing_schema.sql');
-  console.log(`  PASS initialized '${dbName}' from db/init/ (01+02+03)`);
+  mysqlSourceFile(dbName, 'sam-server/src/main/resources/db/init/ddl/01_init_ddl.sql');
+  mysqlSourceFile(dbName, 'sam-server/src/main/resources/db/init/dml/01_init_dml.sql');
+  console.log(`  PASS initialized '${dbName}' from db/init/ddl & db/init/dml`);
 } else {
-  mysqlSourceFile(dbName, 'sam-server/src/main/resources/db/init/03_upgrade_existing_schema.sql');
-  console.log(`=== [2/6] Using existing database '${dbName}' (SAM_RESET_DB=false, applied 03_upgrade_existing_schema.sql) ===`);
+  console.log(`=== [2/6] Using existing database '${dbName}' (SAM_RESET_DB=false) ===`);
 }
 
 const { publicKey, privateKey } = generateKeyPairSync('rsa', {

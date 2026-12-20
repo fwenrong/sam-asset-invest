@@ -19,9 +19,8 @@ jobs:
           java-version: '25'
       - name: Verify db/init scripts, optional migrations & no leaked secrets
         run: |
-          test -s sam-server/src/main/resources/db/init/01_init_ddl.sql
-          test -s sam-server/src/main/resources/db/init/02_init_dml.sql
-          test -s sam-server/src/main/resources/db/init/03_upgrade_existing_schema.sql
+          test -s sam-server/src/main/resources/db/init/ddl/01_init_ddl.sql
+          test -s sam-server/src/main/resources/db/init/dml/01_init_dml.sql
           if ls sam-server/src/main/resources/db/migration/V*.sql >/dev/null 2>&1; then
             ls -1 sam-server/src/main/resources/db/migration/V*.sql | sort -V
           fi

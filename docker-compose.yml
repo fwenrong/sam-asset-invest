@@ -1,4 +1,4 @@
-# 一键启动：MySQL 8.4 + Redis 7 + SAM 后端（首次启动自动执行 db/init/ 初始化 DDL 与 DML）
+# 一键启动：MySQL 8.4 + Redis 7 + SAM 后端（首次启动自动执行 db/init/ddl 与 db/init/dml 初始化）
 #   docker compose up -d
 #   后端: http://127.0.0.1:48080/swagger-ui/index.html
 #   前端: cd web && npm install && npm run dev -- --port 5175
@@ -15,7 +15,8 @@ services:
       - "3306:3306"
     volumes:
       - sam-mysql-data:/var/lib/mysql
-      - ./sam-server/src/main/resources/db/init:/docker-entrypoint-initdb.d:ro
+      - ./sam-server/src/main/resources/db/init/ddl/01_init_ddl.sql:/docker-entrypoint-initdb.d/01_init_ddl.sql:ro
+      - ./sam-server/src/main/resources/db/init/dml/01_init_dml.sql:/docker-entrypoint-initdb.d/02_init_dml.sql:ro
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-psam_dev_only"]
       interval: 5s

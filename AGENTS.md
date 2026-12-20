@@ -47,7 +47,7 @@ web/（前端，独立 npm 工程）
 2. **状态机**：订单/清算单/分红方案的状态推进必须用条件更新守卫（`UPDATE ... WHERE status=期望原态`，0 行即冲突报错），并追加日志表（`trade_order_log`）；禁止读-改-写整实体 `updateById`（会覆盖并发变更的状态），必须定向列更新（`LambdaUpdateWrapper.set`）
 3. **持仓变更**：必须经 `HoldingService.lockOrCreateHolding`（`SELECT ... FOR UPDATE`）→ `applyDelta`；锁序恒为 持仓行 → 订单行；台账分录 `afterShares` 在行锁内计算
 4. **批量处理**：不要把逐单业务包进一个整体事务（内层异常标记 rollback-only，即使 catch 提交仍抛 `UnexpectedRollbackException`）；每单独立事务 + try/catch 隔离，参照 `TaServiceImpl.batchConfirm`，并保留恢复扫描（CONFIRMED 未登记）
-5. **单号**：`SerialService.nextFormatted(dateKey(prefix), width)`；禁止 count+1 取号。`biz_serial` 号段行的 current_value **必须 ≥ 业务表存量最大号**（对齐写法见 `db/init/02_init_dml.sql`）——落后会重放撞号
+5. **单号**：`SerialService.nextFormatted(dateKey(prefix), width)`；禁止 count+1 取号。`biz_serial` 号段行的 current_value **必须 ≥ 业务表存量最大号**（对齐写法见 `db/init/dml/01_init_dml.sql`）——落后会重放撞号
 6. **幂等**：写操作入口尽量带客户端幂等键（参照 `trade_order.client_req_id`：查已有 → insert 捕获 DuplicateKey 回查返回）
 7. **统计**：跨行聚合用 SQL GROUP BY（参照 `ShareLedgerEntryMapper.aggregateShares` / `SettlementBillMapper.aggregateByBizStatus`），禁止全表加载
 8. **外部依赖接口化**。沿用 `BankGatewayAdapter`、`NavSource`、`FeeCalculator`。银行适配器接入时验证渠道幂等、异步回执和对账行为，净值适配器接入时验证来源和适用净值日。
@@ -56,7 +56,7 @@ web/（前端，独立 npm 工程）
 
 ## 数据库迁移（Flyway）
 
-- 新库先创建目标 schema，再依次执行 `sam-server/src/main/resources/db/init/01_init_ddl.sql` 和 `02_init_dml.sql`。初始化数据含演示账号与虚构主数据，真实环境单独准备所需的系统数据。
+- 新库先创建目标 schema，再依次执行 `sam-server/src/main/resources/db/init/ddl/01_init_ddl.sql` 和 `sam-server/src/main/resources/db/init/dml/01_init_dml.sql`。初始化数据含演示账号与虚构主数据，真实环境单独准备所需的系统数据。
 - Flyway 启动时对已初始化的库建立版本 `0` 基线，后续增量放在 `sam-server/src/main/resources/db/migration/V<N>__desc.sql`，从 `V1` 起编号。已发布迁移通过新增版本演进。
 - 新增表默认带审计四字段 + `deleted` 逻辑删除位；关联用 ID，不用物理外键
 - **号段和计数类基础数据变更须与存量数据对齐**。初始化号段时，用业务表最大号校准 `biz_serial`。
@@ -77,7 +77,7 @@ web/（前端，独立 npm 工程）
 4. **SB4 模块化**：Flyway 自动配置在独立 artifact `spring-boot-flyway`；Jackson 是 Jackson 3（`tools.jackson` 包，自定义序列化用 `JsonMapperBuilderCustomizer` + SimpleModule）
 5. **JDK 23+ 默认关闭隐式注解处理**——Lombok 必须显式 `<proc>full</proc>`（已在 BOM 配置）
 6. **Vite HMR 偶发模块图陈旧**（新增 export 后导航报 "does not provide an export"）——重启 dev server 清缓存；路由层已挂 `router.onError` 防静默中断
-7. **新库/新前缀首日**：`biz_serial` 行由取号时自动初始化；若手工清理过数据，需参照 `db/init/02_init_dml.sql` 同步对齐号段，否则重放撞号
+7. **新库/新前缀首日**：`biz_serial` 行由取号时自动初始化；若手工清理过数据，需参照 `db/init/dml/01_init_dml.sql` 同步对齐号段，否则重放撞号
 8. **DB 排查**：用数据库客户端直查（biz_serial / flyway_schema_history / 业务表）；敏感诊断逻辑不要以宽权限端点形式留在代码里
 9. **模块直接引用依赖必须显式声明**：例如 `sam-server` 的 `SaTokenConfig` 直接引用 `SaInterceptor`，必须在 `sam-server/pom.xml` 显式声明 `sa-token-spring-boot4-starter` 与 `sa-token-spring-boot-webmvc-v3v4-common`，否则 IDEA JPS 或单模块编译会报 `程序包 cn.dev33.satoken.interceptor 不存在`。Windows 下若 `48080` 偶发被 WSL2/WinNAT 保留端口占块，可用 `--server.port=38080` 配合环境变量 `SAM_BASE_URL=http://127.0.0.1:38080` 验证
 
