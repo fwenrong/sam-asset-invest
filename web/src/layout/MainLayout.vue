@@ -443,11 +443,34 @@ async function onLogout() {
   position: relative;
   margin: 2px 8px;
   width: calc(100% - 16px);
+  box-sizing: border-box;
   border-radius: 4px;
   height: 38px;
   line-height: 38px;
   font-size: 13px;
   border: 1px solid transparent;
+}
+
+.sidebar-menu :deep(.el-sub-menu__title) {
+  padding-right: 30px !important;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-menu :deep(.el-sub-menu__title .el-sub-menu__icon-arrow) {
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  width: 12px;
+  height: 12px;
+  margin-top: -6px;
+  font-size: 12px;
+  pointer-events: none;
+}
+
+.sidebar-menu :deep(.el-sub-menu > .el-menu) {
+  overflow: hidden;
 }
 
 .sidebar-menu :deep(.el-menu-item .el-icon),
