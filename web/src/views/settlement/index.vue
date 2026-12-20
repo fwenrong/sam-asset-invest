@@ -858,30 +858,30 @@ watch(
         多银行资金网关通道（同步 / 异步二阶段 / 流水核销）
       </div>
       <el-table :data="channels" size="small" border style="margin-bottom: 16px">
-        <el-table-column prop="channelCode" label="通道编码" width="130" />
-        <el-table-column prop="channelName" label="通道名称" min-width="190" />
-        <el-table-column prop="providerType" label="协议适配器" width="118" />
-        <el-table-column label="模式" width="108" align="center">
+        <el-table-column prop="channelCode" label="通道编码" width="115" show-overflow-tooltip />
+        <el-table-column prop="channelName" label="通道名称" min-width="140" show-overflow-tooltip />
+        <el-table-column prop="providerType" label="协议适配器" width="140" show-overflow-tooltip />
+        <el-table-column label="模式" width="96" align="center">
           <template #default="{ row }">
             <el-tag :type="(row as BankGatewayChannelRow).asyncMode === 1 ? 'warning' : 'success'" size="small">
               {{ (row as BankGatewayChannelRow).asyncMode === 1 ? '异步二阶段' : '同步即时' }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="signType" label="签名" width="110" />
-        <el-table-column label="外部端点" min-width="180" show-overflow-tooltip>
+        <el-table-column prop="signType" label="签名" width="96" show-overflow-tooltip />
+        <el-table-column label="外部端点" min-width="120" show-overflow-tooltip>
           <template #default="{ row }">
             {{ (row as BankGatewayChannelRow).endpointUrl || '（本地适配/环境变量）' }}
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="80" align="center">
+        <el-table-column label="状态" width="68" align="center">
           <template #default="{ row }">
             <el-tag :type="(row as BankGatewayChannelRow).enabled === 1 ? 'success' : 'info'" size="small">
               {{ (row as BankGatewayChannelRow).enabled === 1 ? '启用' : '停用' }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="240" align="center">
+        <el-table-column label="操作" width="210" fixed="right" align="center">
           <template #default="{ row }">
             <el-button
               v-if="userStore.hasPerm('settle:gateway:config')"

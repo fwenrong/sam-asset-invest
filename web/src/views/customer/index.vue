@@ -450,7 +450,7 @@ onMounted(() => {
     </div>
 
     <!-- 详情抽屉 -->
-    <el-drawer v-model="drawerVisible" title="客户详情" size="600px">
+    <el-drawer v-model="drawerVisible" title="客户详情" size="720px">
       <div v-loading="detailLoading">
         <template v-if="detail">
           <div class="detail-head">
@@ -515,8 +515,9 @@ onMounted(() => {
                 </div>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="195" align="center">
+            <el-table-column label="操作" width="185" fixed="right" align="center">
               <template #default="{ row }">
+                <div style="display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 6px">
                 <el-button
                   v-if="userStore.hasPerm('customer:save') && row.status === 0"
                   link type="success" size="small"
@@ -540,6 +541,7 @@ onMounted(() => {
                 <span v-else-if="row.status === 1 && detail.status === 1" style="font-size: 12px; color: var(--text-3)">
                   随客户冻结
                 </span>
+                </div>
               </template>
             </el-table-column>
           </el-table>
