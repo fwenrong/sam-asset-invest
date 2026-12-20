@@ -88,35 +88,39 @@ const searchItems = ref<SearchItem[]>([])
 
 async function fetchSearch(keyword: string, cb: (results: SearchItem[]) => void) {
   searchKeyword.value = keyword
-  if (!keyword || keyword.trim().length === 0) {
+  const q = keyword?.trim()
+  if (!q) {
     searchItems.value = []
     cb([])
     return
   }
   searchLoading.value = true
   try {
-    const [c, p, o] = await Promise.all([
-      getCustomerPage({ pageNo: 1, pageSize: 5, keyword }),
-      getProductPage({ pageNo: 1, pageSize: 5, keyword }),
-      getOrderPage({ pageNo: 1, pageSize: 5, keyword }),
+    const [cRes, pRes, oRes] = await Promise.allSettled([
+      getCustomerPage({ pageNo: 1, pageSize: 5, keyword: q }),
+      getProductPage({ pageNo: 1, pageSize: 5, keyword: q }),
+      getOrderPage({ pageNo: 1, pageSize: 5, keyword: q }),
     ])
+    const cList = cRes.status === 'fulfilled' ? cRes.value.list : []
+    const pList = pRes.status === 'fulfilled' ? pRes.value.list : []
+    const oList = oRes.status === 'fulfilled' ? oRes.value.list : []
     const items: SearchItem[] = [
-      ...c.list.map((x) => ({
-        value: `c-${x.id}`,
+      ...cList.map((x) => ({
+        value: x.customerNo,
         group: '客户',
         label: x.name,
         desc: `${x.customerNo} · ${x.status === 1 ? '已冻结' : '正常'}`,
         path: '/customer',
       })),
-      ...p.list.map((x) => ({
-        value: `p-${x.id}`,
+      ...pList.map((x) => ({
+        value: x.productCode,
         group: '产品',
         label: x.shortName || x.name,
         desc: `${x.productCode} · 净值 ${Number(x.nav).toFixed(4)}`,
         path: '/product',
       })),
-      ...o.list.map((x) => ({
-        value: `o-${x.id}`,
+      ...oList.map((x) => ({
+        value: x.orderNo,
         group: '订单',
         label: x.orderNo,
         desc: `${x.customerName} · ${x.productName} · ${x.statusLabel}`,
@@ -125,13 +129,15 @@ async function fetchSearch(keyword: string, cb: (results: SearchItem[]) => void)
     ]
     searchItems.value = items
     cb(items)
+  } catch {
+    cb([])
   } finally {
     searchLoading.value = false
   }
 }
 
 function onSearchSelect(item: SearchItem) {
-  router.push({ path: item.path, query: { keyword: searchKeyword.value } })
+  router.push({ path: item.path, query: { keyword: item.value || searchKeyword.value } })
 }
 
 /** 递归过滤 D-目录 与 M-菜单，按钮权限不下沉到导航，且裁剪无可见子项的空目录 */
@@ -248,6 +254,7 @@ async function onLogout() {
             :fetch-suggestions="fetchSearch"
             placeholder="检索客户号 / 产品代码 / 交易订单号"
             :trigger-on-focus="false"
+            :teleported="false"
             :prefix-icon="Search"
             clearable
             size="default"
