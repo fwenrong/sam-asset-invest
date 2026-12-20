@@ -30,7 +30,7 @@ async function refreshCaptcha() {
   try {
     const res = await getCaptcha(form.username)
     form.captchaId = res.captchaId
-    form.captchaCode = ''
+    form.captchaCode = res.defaultCode || ''
     captchaImg.value = res.imageBase64
   } finally {
     captchaLoading.value = false

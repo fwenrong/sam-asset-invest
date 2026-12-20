@@ -218,6 +218,9 @@ sam:
       # local 模式下允许首试无验证码（前端页面仍始终展示并提交验证码；失败 1 次后接口强制必填）
       captcha-fail-threshold: 1
       captcha-ttl-seconds: 120
+      # 测试万能验证码开关（默认关闭；开启时自动填入并放行 9999，prod 环境强制关闭）
+      captcha-test-bypass: ${SAM_CAPTCHA_TEST_BYPASS:false}
+      captcha-test-code: ${SAM_CAPTCHA_TEST_CODE:9999}
   approval:
     # 是否默认严禁未走双人复核的高风险直连操作（local 默认按策略表开关与金额阈值控制，prod 默认开启）
     strict-direct-block: false

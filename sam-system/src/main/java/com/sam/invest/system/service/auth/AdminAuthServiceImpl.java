@@ -47,7 +47,7 @@ public class AdminAuthServiceImpl implements AdminAuthService {
     public AuthCaptchaRespVO createCaptcha(String username) {
         CaptchaService.CaptchaImage img = captchaService.generate();
         boolean required = loginSecurityService.shouldVerifyCaptcha(username, true);
-        return new AuthCaptchaRespVO(img.captchaId(), img.imageBase64(), required);
+        return new AuthCaptchaRespVO(img.captchaId(), img.imageBase64(), required, img.defaultCode());
     }
 
     @Override

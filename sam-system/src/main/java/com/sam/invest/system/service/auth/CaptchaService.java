@@ -29,21 +29,42 @@ public class CaptchaService {
     @Value("${sam.security.login.captcha-ttl-seconds:120}")
     private long ttlSeconds;
 
+    @Value("${sam.security.login.captcha-test-bypass:false}")
+    private boolean testBypass;
+
+    @Value("${sam.security.login.captcha-test-code:9999}")
+    private String testCode;
+
     public CaptchaImage generate() {
-        StringBuilder code = new StringBuilder(4);
-        for (int i = 0; i < 4; i++) {
-            code.append(CHARS[random.nextInt(CHARS.length)]);
+        String codeStr;
+        if (testBypass && StringUtils.hasText(testCode)) {
+            codeStr = testCode.trim();
+        } else {
+            StringBuilder code = new StringBuilder(4);
+            for (int i = 0; i < 4; i++) {
+                code.append(CHARS[random.nextInt(CHARS.length)]);
+            }
+            codeStr = code.toString();
         }
         String captchaId = UUID.randomUUID().toString().replace("-", "");
         stringRedisTemplate.opsForValue().set(
                 KEY_PREFIX + captchaId,
-                code.toString(),
+                codeStr,
                 Duration.ofSeconds(Math.max(30L, ttlSeconds)));
-        return new CaptchaImage(captchaId, buildSvgDataUri(code.toString()));
+        return new CaptchaImage(captchaId, buildSvgDataUri(codeStr), testBypass ? codeStr : null);
     }
 
     public boolean verifyAndConsume(String captchaId, String inputCode) {
-        if (!StringUtils.hasText(captchaId) || !StringUtils.hasText(inputCode)) {
+        if (!StringUtils.hasText(inputCode)) {
+            return false;
+        }
+        if (testBypass && StringUtils.hasText(testCode) && testCode.trim().equalsIgnoreCase(inputCode.trim())) {
+            if (StringUtils.hasText(captchaId)) {
+                stringRedisTemplate.opsForValue().getAndDelete(KEY_PREFIX + captchaId.trim());
+            }
+            return true;
+        }
+        if (!StringUtils.hasText(captchaId)) {
             return false;
         }
         String expected = stringRedisTemplate.opsForValue().getAndDelete(KEY_PREFIX + captchaId.trim());
@@ -86,6 +107,6 @@ public class CaptchaService {
         return "data:image/svg+xml;base64," + b64;
     }
 
-    public record CaptchaImage(String captchaId, String imageBase64) {
+    public record CaptchaImage(String captchaId, String imageBase64, String defaultCode) {
     }
 }

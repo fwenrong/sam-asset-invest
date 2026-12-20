@@ -31,6 +31,7 @@ export interface CaptchaResp {
   captchaId: string
   imageBase64: string
   captchaRequired: boolean
+  defaultCode?: string | null
 }
 
 export interface LoginResp {

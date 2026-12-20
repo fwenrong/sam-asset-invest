@@ -12,4 +12,5 @@ public class AuthCaptchaRespVO {
     private String captchaId;
     private String imageBase64;
     private Boolean captchaRequired;
+    private String defaultCode;
 }
