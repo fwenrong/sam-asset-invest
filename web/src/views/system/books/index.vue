@@ -199,23 +199,23 @@ onMounted(async () => {
       <el-tabs v-model="activeTab" @tab-change="(name) => { if (name === 'trial') loadTrial(); if (name === 'vouchers') loadVouchers() }">
         <el-tab-pane label="法人账套主数据" name="books">
           <el-table :data="books" :loading="loadingBooks" stripe>
-            <el-table-column prop="bookCode" label="账套编码" width="120" />
-            <el-table-column prop="bookName" label="账套名称" width="170" />
-            <el-table-column prop="orgCode" label="绑定机构" width="110" />
-            <el-table-column prop="legalEntityName" label="法人主体全称" min-width="200" show-overflow-tooltip />
-            <el-table-column prop="pbocOrgCode" label="人行报送码" width="150" />
-            <el-table-column label="自然人AML门槛" width="130" align="right">
+            <el-table-column prop="bookCode" label="账套编码" width="104" />
+            <el-table-column prop="bookName" label="账套名称" width="136" show-overflow-tooltip />
+            <el-table-column prop="orgCode" label="机构" width="84" />
+            <el-table-column prop="legalEntityName" label="法人主体全称" min-width="150" show-overflow-tooltip />
+            <el-table-column prop="pbocOrgCode" label="人行报送码" width="128" show-overflow-tooltip />
+            <el-table-column label="自然人AML门槛" width="114" align="right">
               <template #default="{ row }">{{ fenToYuan(row.amlLargePersonFen) }} 元</template>
             </el-table-column>
-            <el-table-column label="机构AML门槛" width="130" align="right">
+            <el-table-column label="机构AML门槛" width="114" align="right">
               <template #default="{ row }">{{ fenToYuan(row.amlLargeInstFen) }} 元</template>
             </el-table-column>
-            <el-table-column label="状态" width="80" align="center">
+            <el-table-column label="状态" width="68" align="center">
               <template #default="{ row }">
                 <el-tag :type="row.status === 0 ? 'success' : 'info'" size="small">{{ row.status === 0 ? '启用' : '封存' }}</el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="100" fixed="right">
+            <el-table-column label="操作" width="76" fixed="right" align="center">
               <template #default="{ row }">
                 <el-button v-if="userStore.hasPerm('system:book:manage')" link type="primary" @click="openEdit(row as FinLedgerBookRow)">配置</el-button>
               </template>

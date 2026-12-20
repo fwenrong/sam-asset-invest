@@ -147,32 +147,35 @@ onMounted(async () => {
       </div>
 
       <el-table :data="rows" :loading="loading" stripe>
-        <el-table-column prop="reportNo" label="报送编号" width="160" />
-        <el-table-column prop="bookCode" label="账套" width="100" />
-        <el-table-column label="类型" width="105" align="center">
+        <el-table-column prop="reportNo" label="报送编号" width="128" show-overflow-tooltip />
+        <el-table-column prop="bookCode" label="账套" width="82" show-overflow-tooltip />
+        <el-table-column label="类型" width="86" align="center">
           <template #default="{ row }">
             <el-tag :type="row.reportType === 'SUSPICIOUS' ? 'danger' : 'warning'" size="small">
               {{ row.reportType === 'LARGE_VALUE' ? '大额 LVTR' : '可疑 STR' }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="featureCode" label="特征码" width="105" />
-        <el-table-column prop="reportDate" label="业务日" width="105" />
-        <el-table-column prop="customerName" label="客户名称" width="130" />
-        <el-table-column label="金额(元)" width="125" align="right">
+        <el-table-column prop="featureCode" label="特征码" width="84" show-overflow-tooltip />
+        <el-table-column prop="reportDate" label="业务日" width="94" />
+        <el-table-column prop="customerName" label="客户名称" width="84" show-overflow-tooltip />
+        <el-table-column label="金额(元)" width="96" align="right">
           <template #default="{ row }">{{ fenToYuan(row.totalAmountFen) }}</template>
         </el-table-column>
-        <el-table-column prop="riskScore" label="风险分" width="75" align="center" />
-        <el-table-column prop="status" label="状态" width="105">
+        <el-table-column prop="riskScore" label="风险分" width="66" align="center" />
+        <el-table-column prop="status" label="状态" width="82" align="center">
           <template #default="{ row }">
             <el-tag :type="row.status === 'SUBMITTED' ? 'success' : row.status === 'EXPORTED' ? 'primary' : 'info'" size="small">
-              {{ row.status }}
+              {{ ({ DRAFT: '草稿', EXPORTED: '已导出', SUBMITTED: '已报送' } as Record<string, string>)[row.status] || row.status }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="pbocReceiptNo" label="人行回执号" width="150" show-overflow-tooltip />
-        <el-table-column prop="reason" label="筛查依据" min-width="220" show-overflow-tooltip />
-        <el-table-column label="操作" width="210" fixed="right">
+        <el-table-column prop="reason" label="筛查依据 / 回执" min-width="110" show-overflow-tooltip>
+          <template #default="{ row }">
+            {{ row.pbocReceiptNo ? `[回执 ${row.pbocReceiptNo}] ` : '' }}{{ row.reason }}
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="152" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="onViewXml(row as AmlReportRow)">报文</el-button>
             <el-button v-if="userStore.hasPerm('compliance:aml:manage')" link type="primary" @click="onExportSingleXml(row as AmlReportRow)">

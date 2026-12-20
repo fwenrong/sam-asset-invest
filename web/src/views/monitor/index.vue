@@ -407,18 +407,18 @@ onBeforeUnmount(() => {
             </el-button>
           </div>
           <el-table :data="fundAnomalies" stripe>
-            <el-table-column prop="anomalyNo" label="异常编号" width="155" />
-            <el-table-column prop="bookCode" label="账套" width="95" />
-            <el-table-column prop="customerName" label="客户" width="120" />
-            <el-table-column prop="accountNo" label="资金账号" width="145" />
-            <el-table-column prop="anomalyType" label="特征类型" width="165" />
-            <el-table-column label="涉及金额(元)" width="120" align="right">
+            <el-table-column prop="anomalyNo" label="异常编号" width="132" show-overflow-tooltip />
+            <el-table-column prop="bookCode" label="账套" width="76" show-overflow-tooltip />
+            <el-table-column prop="customerName" label="客户" width="84" show-overflow-tooltip />
+            <el-table-column prop="accountNo" label="资金账号" width="118" show-overflow-tooltip />
+            <el-table-column prop="anomalyType" label="特征类型" width="120" show-overflow-tooltip />
+            <el-table-column label="金额(元)" width="96" align="right">
               <template #default="{ row }">{{ fenToYuan(row.triggerAmountFen) }}</template>
             </el-table-column>
-            <el-table-column prop="status" label="处置状态" width="155" />
-            <el-table-column prop="relatedAmlReportNo" label="关联AML报告" width="155" />
-            <el-table-column prop="summary" label="特征说明" min-width="240" show-overflow-tooltip />
-            <el-table-column label="操作" width="210" fixed="right">
+            <el-table-column prop="status" label="处置状态" width="105" show-overflow-tooltip />
+            <el-table-column prop="relatedAmlReportNo" label="关联AML" width="110" show-overflow-tooltip />
+            <el-table-column prop="summary" label="特征说明" min-width="115" show-overflow-tooltip />
+            <el-table-column label="操作" width="145" fixed="right">
               <template #default="{ row }">
                 <template v-if="(row.status === 'OPEN' || row.status === 'INVESTIGATING') && userStore.hasPerm('monitor:alert:manage')">
                   <el-button link type="danger" @click="onHandleFundAnomaly(row as FundAnomalyRow, 'CONFIRMED_SUSPICIOUS', true)">转AML可疑</el-button>
@@ -451,25 +451,25 @@ onBeforeUnmount(() => {
             <el-button @click="loadAlerts">查询</el-button>
           </div>
           <el-table :data="alerts" stripe>
-            <el-table-column prop="alertNo" label="告警编号" width="160" />
-            <el-table-column prop="severity" label="级别" width="80" align="center">
+            <el-table-column prop="alertNo" label="告警编号" width="132" show-overflow-tooltip />
+            <el-table-column prop="severity" label="级别" width="68" align="center">
               <template #default="{ row }">
                 <el-tag :type="row.severity === 'CRITICAL' ? 'danger' : 'warning'" size="small">
                   {{ SEVERITY_LABELS[row.severity] || row.severity }}
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column prop="category" label="分类" width="120">
+            <el-table-column prop="category" label="分类" width="98" show-overflow-tooltip>
               <template #default="{ row }">{{ RULE_CATEGORY_LABELS[row.category] || row.category }}</template>
             </el-table-column>
-            <el-table-column prop="title" label="告警标题" width="240" show-overflow-tooltip />
-            <el-table-column prop="content" label="详情" min-width="240" show-overflow-tooltip />
-            <el-table-column prop="notifyStatus" label="Webhook状态" width="125" />
-            <el-table-column prop="status" label="状态" width="88">
+            <el-table-column prop="title" label="告警标题" width="170" show-overflow-tooltip />
+            <el-table-column prop="content" label="详情" min-width="150" show-overflow-tooltip />
+            <el-table-column prop="notifyStatus" label="Webhook" width="92" show-overflow-tooltip />
+            <el-table-column prop="status" label="状态" width="76">
               <template #default="{ row }">{{ ALERT_STATUS_LABELS[row.status] || row.status }}</template>
             </el-table-column>
-            <el-table-column prop="createTime" label="触发时间" width="160" />
-            <el-table-column label="操作" width="145" fixed="right">
+            <el-table-column prop="createTime" label="触发时间" width="144" />
+            <el-table-column label="操作" width="110" fixed="right">
               <template #default="{ row }">
                 <el-button
                   v-if="row.status === 'OPEN' && userStore.hasPerm('monitor:alert:manage')"
@@ -502,27 +502,27 @@ onBeforeUnmount(() => {
 
         <el-tab-pane label="告警规则与 Webhook 配置" name="rules">
           <el-table :data="rules" stripe>
-            <el-table-column prop="ruleCode" label="规则编码" width="215" show-overflow-tooltip />
-            <el-table-column prop="ruleName" label="规则名称" width="210" />
-            <el-table-column prop="category" label="监控类别" width="125">
+            <el-table-column prop="ruleCode" label="规则编码" width="195" show-overflow-tooltip />
+            <el-table-column prop="ruleName" label="规则名称" width="165" show-overflow-tooltip />
+            <el-table-column prop="category" label="监控类别" width="104">
               <template #default="{ row }">{{ RULE_CATEGORY_LABELS[row.category] || row.category }}</template>
             </el-table-column>
-            <el-table-column prop="severity" label="级别" width="80" align="center">
+            <el-table-column prop="severity" label="级别" width="68" align="center">
               <template #default="{ row }">
                 <el-tag :type="row.severity === 'CRITICAL' ? 'danger' : 'warning'" size="small">
                   {{ SEVERITY_LABELS[row.severity] || row.severity }}
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column prop="thresholdVal" label="触发阈值" width="90" align="center" />
-            <el-table-column prop="cooldownMinutes" label="冷却(分)" width="85" align="center" />
-            <el-table-column prop="webhookUrl" label="Webhook URL" min-width="200" show-overflow-tooltip />
-            <el-table-column label="启用" width="75" align="center">
+            <el-table-column prop="thresholdVal" label="阈值" width="66" align="center" />
+            <el-table-column prop="cooldownMinutes" label="冷却(分)" width="74" align="center" />
+            <el-table-column prop="webhookUrl" label="Webhook URL" min-width="130" show-overflow-tooltip />
+            <el-table-column label="启用" width="66" align="center">
               <template #default="{ row }">
                 <el-tag :type="row.enabled === 1 ? 'success' : 'info'" size="small">{{ row.enabled === 1 ? '启用' : '停用' }}</el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="150" fixed="right">
+            <el-table-column label="操作" width="120" fixed="right">
               <template #default="{ row }">
                 <el-button v-if="userStore.hasPerm('monitor:alert:manage')" type="primary" link @click="openRuleEdit(row)">
                   编辑
@@ -596,7 +596,7 @@ onBeforeUnmount(() => {
 .head-title { font-size: 16px; font-weight: 700; color: var(--text-1); }
 .head-sub { font-size: 12px; color: var(--text-2); margin-top: 4px; }
 .head-actions { display: flex; gap: 8px; }
-.kpi-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; }
+.kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(136px, 1fr)); gap: 10px; }
 .kpi { padding: 12px 14px; border-left: 3px solid var(--blue-600); }
 .kpi.danger { border-left-color: #dc2626; }
 .kpi.warn { border-left-color: #d97706; }

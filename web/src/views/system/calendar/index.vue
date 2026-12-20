@@ -315,16 +315,16 @@ onMounted(loadAll)
               <span>{{ TRIGGER_LABELS[(row as TradeCalendarSyncLog).triggerType] || (row as TradeCalendarSyncLog).triggerType }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="结果" width="66">
+          <el-table-column label="结果" width="76">
             <template #default="{ row }">
               <span class="status-pill" :class="(row as TradeCalendarSyncLog).success === 1 ? 'ok' : 'warn'">
                 <span class="dot" />{{ (row as TradeCalendarSyncLog).success === 1 ? '成功' : '未就绪' }}
               </span>
             </template>
           </el-table-column>
-          <el-table-column prop="tradingDays" label="开市日" width="62" align="right" />
-          <el-table-column prop="message" label="说明" min-width="140" show-overflow-tooltip />
-          <el-table-column prop="createTime" label="时间" width="145" />
+          <el-table-column prop="tradingDays" label="开市" width="54" align="right" />
+          <el-table-column prop="message" label="说明" min-width="110" show-overflow-tooltip />
+          <el-table-column prop="createTime" label="时间" width="136" />
         </el-table>
       </div>
     </div>

@@ -182,32 +182,32 @@ onMounted(async () => {
       <el-tabs v-model="activeTab">
         <el-tab-pane label="风控规则版本管理" name="rules">
           <el-table :data="versions" stripe>
-            <el-table-column prop="versionNo" label="版本" width="75" align="center">
+            <el-table-column prop="versionNo" label="版本" width="64" align="center">
               <template #default="{ row }">v{{ row.versionNo }}</template>
             </el-table-column>
-            <el-table-column prop="ruleName" label="规则名称" width="210" />
-            <el-table-column prop="status" label="状态" width="95" align="center">
+            <el-table-column prop="ruleName" label="规则名称" width="165" show-overflow-tooltip />
+            <el-table-column prop="status" label="状态" width="78" align="center">
               <template #default="{ row }">
                 <el-tag :type="row.status === 'ACTIVE' ? 'success' : row.status === 'DRAFT' ? 'warning' : 'info'" size="small">
                   {{ ({ ACTIVE: '生效中', DRAFT: '草稿', ARCHIVED: '已归档' } as Record<string, string>)[row.status] || row.status }}
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="全局单笔上限" width="130" align="right">
+            <el-table-column label="单笔上限" width="106" align="right">
               <template #default="{ row }">{{ row.singleOrderLimitFen ? `¥${fenToYuan(row.singleOrderLimitFen)}` : '不限' }}</template>
             </el-table-column>
-            <el-table-column label="全局单日上限" width="130" align="right">
+            <el-table-column label="单日上限" width="106" align="right">
               <template #default="{ row }">{{ row.dailyCustLimitFen ? `¥${fenToYuan(row.dailyCustLimitFen)}` : '不限' }}</template>
             </el-table-column>
-            <el-table-column prop="defaultCoolingHours" label="冷静期(h)" width="90" align="center" />
-            <el-table-column prop="blacklistBlockMode" label="黑名单模式" width="135">
+            <el-table-column prop="defaultCoolingHours" label="冷静期(h)" width="78" align="center" />
+            <el-table-column prop="blacklistBlockMode" label="黑名单模式" width="115">
               <template #default="{ row }">
                 {{ BLACKLIST_MODE_LABELS[row.blacklistBlockMode] || row.blacklistBlockMode }}
               </template>
             </el-table-column>
-            <el-table-column prop="publishedBy" label="发布人" width="100" />
-            <el-table-column prop="remark" label="变更说明" min-width="200" show-overflow-tooltip />
-            <el-table-column label="操作" width="100" fixed="right">
+            <el-table-column prop="publishedBy" label="发布人" width="84" />
+            <el-table-column prop="remark" label="变更说明" min-width="150" show-overflow-tooltip />
+            <el-table-column label="操作" width="90" fixed="right">
               <template #default="{ row }">
                 <el-button
                   v-if="row.status === 'DRAFT' && userStore.hasPerm('trade:risk:manage')"

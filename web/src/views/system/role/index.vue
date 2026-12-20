@@ -227,37 +227,37 @@ onMounted(load)
 
     <div class="table card">
       <el-table v-loading="loading" :data="rows" stripe>
-        <el-table-column prop="name" label="角色名称" width="180">
+        <el-table-column prop="name" label="角色名称" width="145" show-overflow-tooltip>
           <template #default="{ row }">
             {{ (row as RoleRow).name }}
-            <el-tag v-if="isBuiltIn(row as RoleRow)" size="small" type="info" style="margin-left: 6px">内置</el-tag>
+            <el-tag v-if="isBuiltIn(row as RoleRow)" size="small" type="info" style="margin-left: 4px">内置</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="code" label="编码" width="160" />
-        <el-table-column label="数据范围" width="150">
+        <el-table-column prop="code" label="编码" width="128" show-overflow-tooltip />
+        <el-table-column label="数据范围" width="115">
           <template #default="{ row }">
             <el-tag size="small" :type="(row as RoleRow).dataScope === 'ALL' || !(row as RoleRow).dataScope ? 'success' : 'warning'">
               {{ { ALL: '全部机构', ORG: '本机构', SELF: '仅本人' }[(row as RoleRow).dataScope || 'ALL'] }}
             </el-tag>
-            <span v-if="(row as RoleRow).scopeProductTypes" style="margin-left: 6px; font-size: 12px; color: var(--text-3)">
+            <span v-if="(row as RoleRow).scopeProductTypes" style="margin-left: 4px; font-size: 12px; color: var(--text-3)">
               产品线:[{{ (row as RoleRow).scopeProductTypes }}]
             </span>
-            <span v-if="(row as RoleRow).scopeBookCodes" style="margin-left: 6px; font-size: 12px; color: var(--text-3)">
+            <span v-if="(row as RoleRow).scopeBookCodes" style="margin-left: 4px; font-size: 12px; color: var(--text-3)">
               账套:[{{ (row as RoleRow).scopeBookCodes }}]
             </span>
           </template>
         </el-table-column>
-        <el-table-column prop="sort" label="排序" width="80" align="center" />
-        <el-table-column label="状态" width="90">
+        <el-table-column prop="sort" label="排序" width="60" align="center" />
+        <el-table-column label="状态" width="70" align="center">
           <template #default="{ row }">
             <el-tag :type="(row as RoleRow).status === 0 ? 'success' : 'danger'" size="small">
               {{ (row as RoleRow).status === 0 ? '启用' : '停用' }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="remark" label="备注" min-width="200" show-overflow-tooltip />
-        <el-table-column prop="createTime" label="创建时间" width="170" />
-        <el-table-column label="操作" width="220" fixed="right">
+        <el-table-column prop="remark" label="备注" min-width="140" show-overflow-tooltip />
+        <el-table-column prop="createTime" label="创建时间" width="150" />
+        <el-table-column label="操作" width="215" fixed="right">
           <template #default="{ row }">
             <template v-if="!isBuiltIn(row as RoleRow) && userStore.hasPerm('system:role:save')">
               <el-button link type="primary" @click="openEdit(row as RoleRow)">编辑</el-button>

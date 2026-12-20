@@ -143,27 +143,27 @@ onMounted(load)
         :tree-props="{ children: 'children' }"
         default-expand-all
       >
-        <el-table-column prop="name" label="名称" min-width="200" />
-        <el-table-column label="类型" width="80" align="center">
+        <el-table-column prop="name" label="名称" min-width="195" show-overflow-tooltip />
+        <el-table-column label="类型" width="68" align="center">
           <template #default="{ row }">
             <el-tag :type="TYPE_TAGS[(row as MenuRow).type]" size="small">
               {{ TYPE_LABELS[(row as MenuRow).type] }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="permission" label="权限标识" min-width="160" show-overflow-tooltip />
-        <el-table-column prop="path" label="路由路径" min-width="120" show-overflow-tooltip />
-        <el-table-column prop="component" label="组件" min-width="160" show-overflow-tooltip />
-        <el-table-column prop="sort" label="排序" width="70" align="center" />
-        <el-table-column label="状态" width="80" align="center">
+        <el-table-column prop="permission" label="权限标识" min-width="135" show-overflow-tooltip />
+        <el-table-column prop="path" label="路由路径" min-width="115" show-overflow-tooltip />
+        <el-table-column prop="component" label="组件" min-width="125" show-overflow-tooltip />
+        <el-table-column prop="sort" label="排序" width="56" align="center" />
+        <el-table-column label="状态" width="68" align="center">
           <template #default="{ row }">
             <el-tag :type="(row as MenuRow).status === 0 ? 'success' : 'danger'" size="small">
               {{ (row as MenuRow).status === 0 ? '启用' : '停用' }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="createTime" label="创建时间" width="170" />
-        <el-table-column v-if="userStore.hasPerm('system:menu:save')" label="操作" width="190" fixed="right">
+        <el-table-column prop="createTime" label="创建时间" width="146" />
+        <el-table-column v-if="userStore.hasPerm('system:menu:save')" label="操作" width="160" fixed="right">
           <template #default="{ row }">
             <el-button
               v-if="canHaveChildren(row as MenuRow)"

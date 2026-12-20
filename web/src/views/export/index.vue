@@ -186,18 +186,18 @@ onMounted(loadHistory)
         </div>
       </div>
       <el-table :data="history" stripe>
-        <el-table-column prop="exportNo" label="导出批次号" width="160" />
-        <el-table-column prop="exportType" label="类型" width="150">
+        <el-table-column prop="exportNo" label="导出批次号" width="136" show-overflow-tooltip />
+        <el-table-column prop="exportType" label="类型" width="120" show-overflow-tooltip>
           <template #default="{ row }">
             {{ EXPORT_TYPE_LABELS[(row as ExportRecordRow).exportType] || (row as ExportRecordRow).exportType }}
           </template>
         </el-table-column>
-        <el-table-column prop="fileName" label="文件名" min-width="210" show-overflow-tooltip />
-        <el-table-column prop="format" label="格式" width="75" align="center" />
-        <el-table-column prop="rowCount" label="行数" width="80" align="center" />
-        <el-table-column prop="fileSha256" label="SHA-256 校验码" min-width="240" show-overflow-tooltip />
-        <el-table-column prop="operator" label="操作人" width="100" />
-        <el-table-column prop="createTime" label="导出时间" width="165" />
+        <el-table-column prop="fileName" label="文件名" min-width="150" show-overflow-tooltip />
+        <el-table-column prop="format" label="格式" width="64" align="center" />
+        <el-table-column prop="rowCount" label="行数" width="64" align="center" />
+        <el-table-column prop="fileSha256" label="SHA-256 校验码" min-width="160" show-overflow-tooltip />
+        <el-table-column prop="operator" label="操作人" width="84" show-overflow-tooltip />
+        <el-table-column prop="createTime" label="导出时间" width="150" />
       </el-table>
       <el-pagination
         v-model:current-page="query.pageNo"
