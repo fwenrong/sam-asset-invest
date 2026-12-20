@@ -72,12 +72,20 @@ function openEdit(row: UserRow) {
 }
 
 async function save() {
+  if (!form.username?.trim()) {
+    ElMessage.warning('请填写账号')
+    return
+  }
+  if (!form.nickname?.trim()) {
+    ElMessage.warning('请填写姓名')
+    return
+  }
   const payload: UserSave = {
     id: form.id,
-    username: form.username,
-    nickname: form.nickname,
-    mobile: form.mobile || undefined,
-    email: form.email || undefined,
+    username: form.username.trim(),
+    nickname: form.nickname.trim(),
+    mobile: form.mobile?.trim() || undefined,
+    email: form.email?.trim() || undefined,
     orgCode: form.orgCode?.trim() || 'HQ',
     roleIds: form.roleIds,
   }
@@ -93,23 +101,35 @@ async function save() {
 
 async function toggleStatus(row: UserRow) {
   const next = row.status === 0 ? 1 : 0
-  await ElMessageBox.confirm(`确认${next === 1 ? '停用' : '启用'}用户「${row.nickname}」？`, '提示', {
-    type: 'warning',
-  })
+  try {
+    await ElMessageBox.confirm(`确认${next === 1 ? '停用' : '启用'}用户「${row.nickname}」？`, '提示', {
+      type: 'warning',
+    })
+  } catch (err) {
+    if (err === 'cancel' || err === 'close') return
+    throw err
+  }
   await updateUserStatus(row.id, next)
   await load()
 }
 
 async function resetPwd(row: UserRow) {
-  const { value } = await ElMessageBox.prompt(
-    `为「${row.nickname}」设置新密码（8~32 位，需含大小写字母、数字和特殊字符）`,
-    '重置密码',
-    {
-      inputType: 'password',
-      inputValidator: (v: string) =>
-        (v && v.length >= 8 && v.length <= 32) || '长度需在 8-32 位之间，且含大小写字母/数字/特殊字符',
-    },
-  )
+  let value = ''
+  try {
+    const res = await ElMessageBox.prompt(
+      `为「${row.nickname}」设置新密码（8~32 位，需含大小写字母、数字和特殊字符）`,
+      '重置密码',
+      {
+        inputType: 'password',
+        inputValidator: (v: string) =>
+          (v && v.length >= 8 && v.length <= 32) || '长度需在 8-32 位之间，且含大小写字母/数字/特殊字符',
+      },
+    )
+    value = res.value
+  } catch (err) {
+    if (err === 'cancel' || err === 'close') return
+    throw err
+  }
   await resetUserPassword(row.id, value)
   ElMessage.success('密码已重置，用户下次登录需改密')
 }

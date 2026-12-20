@@ -272,13 +272,42 @@ async function onToggleChannelEnabled(ch: BankGatewayChannelRow) {
   await loadGateway()
 }
 
+async function promptInput(
+  message: string,
+  title: string,
+  options?: Parameters<typeof ElMessageBox.prompt>[2],
+): Promise<string | null> {
+  try {
+    const { value } = await ElMessageBox.prompt(message, title, options)
+    return value ?? ''
+  } catch (err) {
+    if (err === 'cancel' || err === 'close') return null
+    throw err
+  }
+}
+
+async function confirmAction(
+  message: string,
+  title: string,
+  options?: Parameters<typeof ElMessageBox.confirm>[2],
+): Promise<boolean> {
+  try {
+    await ElMessageBox.confirm(message, title, options)
+    return true
+  } catch (err) {
+    if (err === 'cancel' || err === 'close') return false
+    throw err
+  }
+}
+
 async function onEditChannelEndpoint(ch: BankGatewayChannelRow) {
-  const { value } = await ElMessageBox.prompt(
+  const value = await promptInput(
     `设置通道 ${ch.channelName}（${ch.channelCode}）外部网关基地址（例如 https://bank.example.com/api；留空则读取环境变量配置）`,
     '配置外部银行网关端点',
     { inputValue: ch.endpointUrl || '' },
   )
-  await updateGatewayChannel({ channelCode: ch.channelCode, endpointUrl: value?.trim() || '' })
+  if (value === null) return
+  await updateGatewayChannel({ channelCode: ch.channelCode, endpointUrl: value.trim() || '' })
   ElMessage.success('通道端点已更新')
   await loadGateway()
 }
@@ -291,12 +320,13 @@ async function onProbeChannel(ch: BankGatewayChannelRow) {
 }
 
 async function onEditChannelProtocol(ch: BankGatewayChannelRow) {
-  const { value } = await ElMessageBox.prompt(
+  const value = await promptInput(
     `选择或输入协议适配器类型（HTTP_REST / CMB_H2H / ICBC_H2H / ALIPAY_ENT / UNIONPAY_VERIFY4）`,
     `切换协议适配器 · ${ch.channelCode}`,
     { inputValue: ch.providerType || 'HTTP_REST' },
   )
-  const pt = value?.trim().toUpperCase()
+  if (value === null) return
+  const pt = value.trim().toUpperCase()
   if (!pt) return
   await updateGatewayChannel({ channelCode: ch.channelCode, providerType: pt })
   ElMessage.success(`通道 ${ch.channelCode} 已切换协议为 ${pt}`)
@@ -325,20 +355,21 @@ async function loadBounces() {
 }
 
 async function onBounceReverse(row: SettlementBill) {
-  const { value } = await ElMessageBox.prompt(
+  const value = await promptInput(
     `将对返款单 ${row.billNo}（当前状态：${BILL_STATUS_LABELS[row.status] || row.status}）执行退票冲正：自动生成银行回流流水并回冲已入账客户资金与订单状态。请输入退票原因：`,
     '跨日/已出账退票自动冲正',
     { inputValue: '银行退票：收款账户户名或状态异常' },
   )
-  const rev = await bounceAndReverseBill(row.id, value?.trim() || '银行退票冲正')
+  if (value === null) return
+  const rev = await bounceAndReverseBill(row.id, value.trim() || '银行退票冲正')
   ElMessage.success(`退票冲正完成：凭证号 ${rev.reversalNo}（${rev.status}）`)
   await load()
 }
 
 async function onRetryClawback(row: BounceReversalRow) {
-  await ElMessageBox.confirm(`确认再次尝试扣回单据 ${row.billNo} 的客户退票款 ¥${fmtMoney(row.amount)}？`, '重试退票追回', {
+  if (!(await confirmAction(`确认再次尝试扣回单据 ${row.billNo} 的客户退票款 ¥${fmtMoney(row.amount)}？`, '重试退票追回', {
     type: 'warning',
-  })
+  }))) return
   const updated = await retryBounceClawback(row.id)
   ElMessage.success(`退票追回完成：凭证 ${updated.reversalNo} 已平账`)
   await loadBounces()
@@ -355,14 +386,15 @@ async function onPollGateway() {
 async function onManualCallback(row: BankGatewayTxnRow, status: 'SUCCESS' | 'BOUNCED') {
   let failReason: string | undefined
   if (status === 'BOUNCED') {
-    const { value } = await ElMessageBox.prompt('请输入银行退票原因：', `模拟退票 · ${row.gatewayTxnNo}`, {
+    const value = await promptInput('请输入银行退票原因：', `模拟退票 · ${row.gatewayTxnNo}`, {
       inputValue: '行内退票：收款账户户名与账号不符',
     })
-    failReason = value || '银行退票回退'
+    if (value === null) return
+    failReason = value.trim() || '银行退票回退'
   } else {
-    await ElMessageBox.confirm(`确认模拟网关流水 ${row.gatewayTxnNo} 异步到账成功？`, '模拟异步到账', {
+    if (!(await confirmAction(`确认模拟网关流水 ${row.gatewayTxnNo} 异步到账成功？`, '模拟异步到账', {
       type: 'success',
-    })
+    }))) return
   }
   await manualGatewayCallback({ gatewayTxnNo: row.gatewayTxnNo, status, failReason })
   ElMessage.success(status === 'SUCCESS' ? '已推进为成功到账' : '已执行退票回退')
@@ -371,11 +403,11 @@ async function onManualCallback(row: BankGatewayTxnRow, status: 'SUCCESS' | 'BOU
 
 /* ---------- 确认动作 ---------- */
 async function onConfirmArrival(row: SettlementBill) {
-  await ElMessageBox.confirm(
+  if (!(await confirmAction(
     `确认缴款单 ${row.billNo} 到账？到账后申购订单 ${row.orderNo} 将推进为「已缴款」。`,
     '确认到账',
     { type: 'warning' },
-  )
+  ))) return
   await confirmArrival(row.id)
   ElMessage.success('缴款已确认到账')
   await load()
@@ -386,11 +418,11 @@ async function onTransfer(row: SettlementBill) {
 }
 
 async function onPayoutArrival(row: SettlementBill) {
-  await ElMessageBox.confirm(
+  if (!(await confirmAction(
     `确认返款单 ${row.billNo} 到账？到账后赎回订单 ${row.orderNo} 将推进为「已完成」。`,
     '到账确认',
     { type: 'warning' },
-  )
+  ))) return
   await confirmPayoutArrival(row.id)
   ElMessage.success('返款已完成')
   await load()
@@ -601,12 +633,13 @@ async function onRunReconcile() {
 }
 
 async function onResolveReconcile(row: BankReconcileRow) {
-  const { value } = await ElMessageBox.prompt(
+  const value = await promptInput(
     `确认对账差异「${row.batchNo} / ${row.bankTxnNo || row.billNo || ''}」已线下查明并人工核销？请输入核销说明：`,
     '人工核销平账',
     { inputPlaceholder: '如：银行隔日入账已人工核实' },
   )
-  await resolveBankReconcile({ id: row.id, remark: value || '人工核销平账' })
+  if (value === null) return
+  await resolveBankReconcile({ id: row.id, remark: value.trim() || '人工核销平账' })
   ElMessage.success('已核销平账')
   await loadReconcile()
 }
