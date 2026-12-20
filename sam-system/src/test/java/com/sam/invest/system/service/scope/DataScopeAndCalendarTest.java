@@ -172,4 +172,33 @@ class DataScopeAndCalendarTest {
         // Submitted on non-trading Friday 16:00 -> next trading day Monday
         assertEquals(mon, calSvc.resolveApplyDate(fri, LocalDateTime.of(2026, 12, 18, 16, 0)));
     }
+
+    @Test
+    void deriveTradingDaysExcludesStatutoryHolidaysAndWeekendMakeups() {
+        TradeCalendarMapper calMapper = mock(TradeCalendarMapper.class);
+        TradeCalendarSyncLogMapper logMapper = mock(TradeCalendarSyncLogMapper.class);
+        StringRedisTemplate redis = mock(StringRedisTemplate.class);
+        SystemAdminManager adminManager = mock(SystemAdminManager.class);
+        TradeCalendarServiceImpl calSvc = new TradeCalendarServiceImpl(calMapper, logMapper, redis, adminManager);
+
+        // 2027-01-01 (Fri, 元旦 off), 2027-01-31 (Sun, 春节调休补班 isOffDay=false -> still closed for securities)
+        String holidayCnJson = """
+                {
+                  "year": 2027,
+                  "days": [
+                    { "name": "元旦", "date": "2027-01-01", "isOffDay": true },
+                    { "name": "春节", "date": "2027-01-31", "isOffDay": false }
+                  ]
+                }
+                """;
+        var outcome = ReflectionTestUtils.invokeMethod(calSvc, "parseHolidayCnPayload", 2027, holidayCnJson);
+        assertTrue(outcome != null);
+        @SuppressWarnings("unchecked")
+        var openDays = (java.util.Map<LocalDate, ?>) ReflectionTestUtils.invokeMethod(outcome, "openDays");
+        assertTrue(openDays != null);
+        assertFalse(openDays.containsKey(LocalDate.of(2027, 1, 1)));
+        assertFalse(openDays.containsKey(LocalDate.of(2027, 1, 31)));
+        assertTrue(openDays.containsKey(LocalDate.of(2027, 1, 4)));
+        assertTrue(openDays.containsKey(LocalDate.of(2027, 12, 31)));
+    }
 }

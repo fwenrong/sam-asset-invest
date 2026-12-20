@@ -31,9 +31,11 @@ import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableSet;
@@ -78,6 +80,15 @@ public class TradeCalendarServiceImpl implements TradeCalendarService {
 
     @Value("${sam.calendar.sync.base-url:https://api.ashareapi.com/v1/trade-calendar}")
     private String baseUrl;
+
+    @Value("${sam.calendar.sync.szse-base-url:https://www.szse.cn/api/report/exchange/onepersistenthour/monthList}")
+    private String szseBaseUrl;
+
+    @Value("${sam.calendar.sync.holiday-cn-url:https://cdn.jsdelivr.net/gh/NateScarlet/holiday-cn@master/{year}.json}")
+    private String holidayCnUrl;
+
+    @Value("${sam.calendar.sync.timor-url:https://timor.tech/api/holiday/year/{year}}")
+    private String timorUrl;
 
     @Value("${sam.calendar.sync.read-timeout-seconds:30}")
     private long readTimeoutSeconds;
@@ -137,10 +148,10 @@ public class TradeCalendarServiceImpl implements TradeCalendarService {
         // Step 1: 先确保整年自然日均已初始化为非交易日（即使接口尚未发布当年数据，日历骨架也可展示/手工调整）
         int initializedCount = initYearNonTrading(year);
 
-        // Step 2: 事务外拉取 ashareapi（只返回开市日）
+        // Step 2: 事务外多源降级拉取开市日（ashareapi -> szse -> holiday-cn -> timor）
         FetchOutcome fetch;
         try {
-            fetch = fetchOpenDaysFromApi(year);
+            fetch = fetchOpenDaysWithFallback(year);
         } catch (Exception ex) {
             int cost = (int) (System.currentTimeMillis() - start);
             String errMsg = "同步证券交易日历失败: " + ex.getMessage();
@@ -153,7 +164,7 @@ public class TradeCalendarServiceImpl implements TradeCalendarService {
             int cost = (int) (System.currentTimeMillis() - start);
             String msg = StringUtils.hasText(fetch.message())
                     ? "未获取到开市日数据（" + fetch.message() + "）"
-                    : "接口未返回开市日数据（可能尚未发布）";
+                    : "全部日历接口均未返回开市日数据（可能尚未发布）";
             log.info("[syncYear] year={}, trigger={}, {}", year, triggerType, msg);
             saveSyncLog(year, triggerType, 0, false, truncate(msg, 480), cost);
             return new TradeCalendarSyncResultVO(year, false, initializedCount, 0, msg);
@@ -161,6 +172,7 @@ public class TradeCalendarServiceImpl implements TradeCalendarService {
 
         // Step 3: 事务外算好差量更新清单，再通过 Manager 最小原子批量提交
         Map<LocalDate, OpenDayMeta> openDayMap = fetch.openDays();
+        String syncSource = StringUtils.hasText(fetch.source()) ? fetch.source() : "ashareapi";
         String operator = getUsernameOrSystem();
         List<TradeCalendarDO> yearRows = calendarMapper.selectList(
                 new LambdaQueryWrapper<TradeCalendarDO>()
@@ -182,13 +194,13 @@ public class TradeCalendarServiceImpl implements TradeCalendarService {
                     || !Integer.valueOf(lm).equals(row.getIsLastMonth())
                     || !Integer.valueOf(lq).equals(row.getIsLastQuarter())
                     || !Integer.valueOf(ly).equals(row.getIsLastYear())
-                    || !"ashareapi".equals(row.getSource())) {
+                    || !syncSource.equals(row.getSource())) {
                 row.setIsTrading(targetTrading);
                 row.setIsLastWeek(lw);
                 row.setIsLastMonth(lm);
                 row.setIsLastQuarter(lq);
                 row.setIsLastYear(ly);
-                row.setSource("ashareapi");
+                row.setSource(syncSource);
                 row.setUpdater(operator);
                 updates.add(row);
             }
@@ -197,10 +209,12 @@ public class TradeCalendarServiceImpl implements TradeCalendarService {
 
         refreshYearCache(year);
         int cost = (int) (System.currentTimeMillis() - start);
-        String okMsg = "同步完成，共更新开市交易日 " + openDayMap.size() + " 天"
+        String sourceTip = StringUtils.hasText(fetch.sourceLabel()) ? "（数据源：" + fetch.sourceLabel() + "）" : "";
+        String okMsg = "同步完成" + sourceTip + "，共更新开市交易日 " + openDayMap.size() + " 天"
                 + (initializedCount > 0 ? "（新初始化自然日 " + initializedCount + " 天）" : "");
         saveSyncLog(year, triggerType, openDayMap.size(), true, okMsg, cost);
-        log.info("[syncYear] year={}, trigger={}, tradingDays={}, cost={}ms", year, triggerType, openDayMap.size(), cost);
+        log.info("[syncYear] year={}, trigger={}, source={}, tradingDays={}, cost={}ms",
+                year, triggerType, syncSource, openDayMap.size(), cost);
         return new TradeCalendarSyncResultVO(year, true, initializedCount, openDayMap.size(), okMsg);
     }
 
@@ -455,23 +469,215 @@ public class TradeCalendarServiceImpl implements TradeCalendarService {
         return new YearCache(version, true, Collections.unmodifiableNavigableSet(tradingSet));
     }
 
-    private FetchOutcome fetchOpenDaysFromApi(int year) throws Exception {
-        String separator = baseUrl.contains("?") ? "&" : "?";
-        URI uri = URI.create(baseUrl + separator + "year=" + year + "&trading_only=true");
+    private FetchOutcome fetchOpenDaysWithFallback(int year) {
+        List<String> notes = new ArrayList<>();
         HttpClient client = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
                 .followRedirects(HttpClient.Redirect.NORMAL)
                 .build();
-        HttpRequest request = HttpRequest.newBuilder(uri)
-                .timeout(Duration.ofSeconds(readTimeoutSeconds))
+
+        if (StringUtils.hasText(baseUrl)) {
+            try {
+                FetchOutcome primary = fetchOpenDaysFromApi(client, year);
+                if (!primary.openDays().isEmpty()) {
+                    return primary;
+                }
+                notes.add("ashareapi: " + (StringUtils.hasText(primary.message()) ? primary.message() : "无数据"));
+            } catch (Exception ex) {
+                notes.add("ashareapi: " + ex.getMessage());
+                log.warn("[syncYear] ashareapi 拉取失败 year={}: {}", year, ex.getMessage());
+            }
+        }
+
+        if (StringUtils.hasText(szseBaseUrl)) {
+            try {
+                FetchOutcome szse = fetchOpenDaysFromSzse(client, year);
+                if (!szse.openDays().isEmpty()) {
+                    return szse;
+                }
+                notes.add("szse: " + (StringUtils.hasText(szse.message()) ? szse.message() : "未发布"));
+            } catch (Exception ex) {
+                notes.add("szse: " + ex.getMessage());
+                log.warn("[syncYear] 深交所日历拉取失败 year={}: {}", year, ex.getMessage());
+            }
+        }
+
+        if (StringUtils.hasText(holidayCnUrl)) {
+            try {
+                FetchOutcome hcn = fetchOpenDaysFromHolidayCn(client, year);
+                if (!hcn.openDays().isEmpty()) {
+                    return hcn;
+                }
+                notes.add("holiday-cn: " + (StringUtils.hasText(hcn.message()) ? hcn.message() : "无数据"));
+            } catch (Exception ex) {
+                notes.add("holiday-cn: " + ex.getMessage());
+                log.warn("[syncYear] holiday-cn 节假日拉取失败 year={}: {}", year, ex.getMessage());
+            }
+        }
+
+        if (StringUtils.hasText(timorUrl)) {
+            try {
+                FetchOutcome timor = fetchOpenDaysFromTimor(client, year);
+                if (!timor.openDays().isEmpty()) {
+                    return timor;
+                }
+                notes.add("timor: " + (StringUtils.hasText(timor.message()) ? timor.message() : "无数据"));
+            } catch (Exception ex) {
+                notes.add("timor: " + ex.getMessage());
+                log.warn("[syncYear] timor 节假日拉取失败 year={}: {}", year, ex.getMessage());
+            }
+        }
+
+        return new FetchOutcome(Map.of(), "", "", String.join("；", notes));
+    }
+
+    private String httpGet(HttpClient client, String url, String referer) throws Exception {
+        long timeoutSec = readTimeoutSeconds > 0 ? readTimeoutSeconds : 15L;
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url))
+                .timeout(Duration.ofSeconds(timeoutSec))
                 .header("Accept", "application/json")
-                .GET()
-                .build();
-        HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+                .header("User-Agent", "Mozilla/5.0");
+        if (StringUtils.hasText(referer)) {
+            builder.header("Referer", referer);
+        }
+        HttpResponse<String> response = client.send(builder.GET().build(), HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() != 200) {
             throw new IllegalStateException("HTTP " + response.statusCode());
         }
-        return parseApiPayload(year, response.body());
+        return response.body();
+    }
+
+    private FetchOutcome fetchOpenDaysFromApi(HttpClient client, int year) throws Exception {
+        String separator = baseUrl.contains("?") ? "&" : "?";
+        String body = httpGet(client, baseUrl + separator + "year=" + year + "&trading_only=true", null);
+        return parseApiPayload(year, body);
+    }
+
+    private FetchOutcome fetchOpenDaysFromSzse(HttpClient client, int year) throws Exception {
+        String sep = szseBaseUrl.contains("?") ? "&" : "?";
+        TreeSet<LocalDate> tradingDates = new TreeSet<>();
+        for (int month = 1; month <= 12; month++) {
+            String ym = String.format("%04d-%02d", year, month);
+            String body = httpGet(client, szseBaseUrl + sep + "month=" + ym, "https://www.szse.cn/");
+            JsonNode root = jsonMapper.readTree(body);
+            JsonNode data = root.get("data");
+            if (data == null || !data.isArray() || data.isEmpty()) {
+                if (month == 1) {
+                    return new FetchOutcome(Map.of(), "szse", "深交所月历", "当年数据尚未发布");
+                }
+                continue;
+            }
+            for (JsonNode row : data) {
+                String dateStr = textOrEmpty(row, "jyrq", "date");
+                String flag = textOrEmpty(row, "jybz");
+                if (StringUtils.hasText(dateStr) && "1".equals(flag.trim())) {
+                    LocalDate d = LocalDate.parse(dateStr.trim());
+                    if (d.getYear() == year) {
+                        tradingDates.add(d);
+                    }
+                }
+            }
+        }
+        if (tradingDates.isEmpty()) {
+            return new FetchOutcome(Map.of(), "szse", "深交所月历", "当年数据尚未发布");
+        }
+        return new FetchOutcome(buildOpenDayMetaMap(tradingDates), "szse", "深交所官网", null);
+    }
+
+    private FetchOutcome fetchOpenDaysFromHolidayCn(HttpClient client, int year) throws Exception {
+        String url = holidayCnUrl.replace("{year}", String.valueOf(year));
+        String body = httpGet(client, url, null);
+        return parseHolidayCnPayload(year, body);
+    }
+
+    FetchOutcome parseHolidayCnPayload(int year, String body) {
+        JsonNode root = jsonMapper.readTree(body);
+        JsonNode days = root.get("days");
+        if (days == null || !days.isArray() || days.isEmpty()) {
+            return new FetchOutcome(Map.of(), "holiday-cn", "国务院节假日推算", "无节假日数据");
+        }
+        Set<LocalDate> offDays = new HashSet<>();
+        for (JsonNode item : days) {
+            if (!item.path("isOffDay").asBoolean(false)) {
+                continue;
+            }
+            String dateStr = textOrEmpty(item, "date");
+            if (StringUtils.hasText(dateStr)) {
+                LocalDate d = LocalDate.parse(dateStr.trim());
+                if (d.getYear() == year) {
+                    offDays.add(d);
+                }
+            }
+        }
+        if (offDays.isEmpty()) {
+            return new FetchOutcome(Map.of(), "holiday-cn", "国务院节假日推算", "未解析到有效休假日");
+        }
+        return new FetchOutcome(deriveTradingDaysExcludingHolidays(year, offDays), "holiday-cn", "国务院节假日推算", null);
+    }
+
+    private FetchOutcome fetchOpenDaysFromTimor(HttpClient client, int year) throws Exception {
+        String url = timorUrl.replace("{year}", String.valueOf(year));
+        String body = httpGet(client, url, null);
+        return parseTimorPayload(year, body);
+    }
+
+    FetchOutcome parseTimorPayload(int year, String body) {
+        JsonNode root = jsonMapper.readTree(body);
+        if (root.path("code").asInt(-1) != 0) {
+            return new FetchOutcome(Map.of(), "timor", "节假日接口推算", "code=" + root.path("code").asInt(-1));
+        }
+        JsonNode holidayMap = root.get("holiday");
+        if (holidayMap == null || !holidayMap.isObject() || holidayMap.isEmpty()) {
+            return new FetchOutcome(Map.of(), "timor", "节假日接口推算", "无节假日数据");
+        }
+        Set<LocalDate> offDays = new HashSet<>();
+        for (JsonNode item : holidayMap) {
+            if (!item.path("holiday").asBoolean(false)) {
+                continue;
+            }
+            String dateStr = textOrEmpty(item, "date");
+            if (StringUtils.hasText(dateStr)) {
+                LocalDate d = LocalDate.parse(dateStr.trim());
+                if (d.getYear() == year) {
+                    offDays.add(d);
+                }
+            }
+        }
+        if (offDays.isEmpty()) {
+            return new FetchOutcome(Map.of(), "timor", "节假日接口推算", "未解析到有效休假日");
+        }
+        return new FetchOutcome(deriveTradingDaysExcludingHolidays(year, offDays), "timor", "节假日接口推算", null);
+    }
+
+    /**
+     * 依据中国证券交易所规则：周一至周五且不在法定节假日休假名单内的日期为开市交易日
+     * （周末调休补班日证券市场仍休市）。
+     */
+    Map<LocalDate, OpenDayMeta> deriveTradingDaysExcludingHolidays(int year, Set<LocalDate> offDays) {
+        TreeSet<LocalDate> tradingDates = new TreeSet<>();
+        LocalDate cursor = LocalDate.of(year, 1, 1);
+        LocalDate end = LocalDate.of(year, 12, 31);
+        while (!cursor.isAfter(end)) {
+            if (isWeekday(cursor) && !offDays.contains(cursor)) {
+                tradingDates.add(cursor);
+            }
+            cursor = cursor.plusDays(1);
+        }
+        return buildOpenDayMetaMap(tradingDates);
+    }
+
+    Map<LocalDate, OpenDayMeta> buildOpenDayMetaMap(TreeSet<LocalDate> tradingDates) {
+        Map<LocalDate, OpenDayMeta> result = new HashMap<>(tradingDates.size() * 2);
+        for (LocalDate d : tradingDates) {
+            LocalDate next = tradingDates.higher(d);
+            LocalDate sunday = d.with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY));
+            boolean lastWeek = next == null || next.isAfter(sunday);
+            boolean lastMonth = next == null || d.getMonthValue() != next.getMonthValue();
+            boolean lastQuarter = next == null || ((d.getMonthValue() - 1) / 3) != ((next.getMonthValue() - 1) / 3);
+            boolean lastYear = next == null;
+            result.put(d, new OpenDayMeta(lastWeek, lastMonth, lastQuarter, lastYear));
+        }
+        return result;
     }
 
     /**
@@ -483,7 +689,7 @@ public class TradeCalendarServiceImpl implements TradeCalendarService {
         JsonNode root = jsonMapper.readTree(body);
         if (!root.path("ok").asBoolean(false)) {
             String err = textOrEmpty(root, "message", "error", "data");
-            return new FetchOutcome(Map.of(), "ok=false " + err);
+            return new FetchOutcome(Map.of(), "ashareapi", "ashareapi", "ok=false " + err);
         }
 
         Map<LocalDate, OpenDayMeta> result = new HashMap<>();
@@ -506,10 +712,10 @@ public class TradeCalendarServiceImpl implements TradeCalendarService {
                 parseMarkdownTable(year, dataText, result);
             }
             if (result.isEmpty()) {
-                return new FetchOutcome(Map.of(), dataText);
+                return new FetchOutcome(Map.of(), "ashareapi", "ashareapi", dataText);
             }
         }
-        return new FetchOutcome(result, null);
+        return new FetchOutcome(result, "ashareapi", "ashareapi", null);
     }
 
     private void collectStructuredRow(int year, JsonNode row, Map<LocalDate, OpenDayMeta> target) {
@@ -644,9 +850,9 @@ public class TradeCalendarServiceImpl implements TradeCalendarService {
     private record YearCache(String version, boolean initialized, NavigableSet<LocalDate> tradingDays) {
     }
 
-    private record OpenDayMeta(boolean lastWeek, boolean lastMonth, boolean lastQuarter, boolean lastYear) {
+    record OpenDayMeta(boolean lastWeek, boolean lastMonth, boolean lastQuarter, boolean lastYear) {
     }
 
-    private record FetchOutcome(Map<LocalDate, OpenDayMeta> openDays, String message) {
+    record FetchOutcome(Map<LocalDate, OpenDayMeta> openDays, String source, String sourceLabel, String message) {
     }
 }

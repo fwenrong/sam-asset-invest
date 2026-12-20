@@ -74,10 +74,13 @@ sam:
     sync:
       url: https://ebank.cgbchina.com.cn/corporbank/superEbankNoDownload.jsp?pms=true
       read-timeout-seconds: 120
-  # A 股交易日历同步（每年 12 月 5 日~10 日凌晨 3 点拉取次年开市日）
+  # A 股交易日历同步（ashareapi 主源 → 深交所月历 → holiday-cn / timor 国务院节假日推算兜底）
   calendar:
     sync:
       base-url: https://api.ashareapi.com/v1/trade-calendar
+      szse-base-url: https://www.szse.cn/api/report/exchange/onepersistenthour/monthList
+      holiday-cn-url: https://cdn.jsdelivr.net/gh/NateScarlet/holiday-cn@master/{year}.json
+      timor-url: https://timor.tech/api/holiday/year/{year}
       read-timeout-seconds: 30
       cron: "0 0 3 5-10 12 ?"
   # 多渠道公募净值与估值表接入（composite 主备切换 | eastmoney | danjuan | sina | valuation-file | mock）
