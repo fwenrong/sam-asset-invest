@@ -815,34 +815,36 @@ watch(
     <!-- 跨日退票冲正凭证页签 -->
     <div v-if="activeTab === TAB.BOUNCE" class="table card">
       <el-table v-loading="bounceLoading" :data="bounceRows" stripe>
-        <el-table-column prop="reversalNo" label="冲正凭证号" width="160" />
-        <el-table-column prop="billNo" label="原清算单据" width="155" />
-        <el-table-column prop="orderNo" label="关联订单号" width="155" show-overflow-tooltip />
-        <el-table-column prop="customerName" label="客户/收款方" min-width="110" show-overflow-tooltip />
-        <el-table-column label="金额（元）" width="110" align="right">
+        <el-table-column prop="reversalNo" label="冲正凭证号" width="136" show-overflow-tooltip />
+        <el-table-column prop="billNo" label="原清算单据" width="132" show-overflow-tooltip />
+        <el-table-column prop="orderNo" label="关联订单号" width="132" show-overflow-tooltip />
+        <el-table-column prop="customerName" label="客户/收款方" width="90" show-overflow-tooltip />
+        <el-table-column label="金额(元)" width="90" align="right">
           <template #default="{ row }">
             <span class="num">{{ fmtMoney((row as BounceReversalRow).amount) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="退票前/跨日" width="145">
+        <el-table-column label="原态/跨日" width="118">
           <template #default="{ row }">
-            {{ (row as BounceReversalRow).origBillStatus }}
-            <el-tag :type="(row as BounceReversalRow).crossDayFlag === 1 ? 'danger' : 'warning'" size="small" style="margin-left: 4px">
-              {{ (row as BounceReversalRow).crossDayFlag === 1 ? '跨日/终态' : '未终态' }}
+            {{ BILL_STATUS_LABELS[(row as BounceReversalRow).origBillStatus] || (row as BounceReversalRow).origBillStatus }}
+            <el-tag :type="(row as BounceReversalRow).crossDayFlag === 1 ? 'danger' : 'warning'" size="small" style="margin-left: 3px">
+              {{ (row as BounceReversalRow).crossDayFlag === 1 ? '跨日' : '当日' }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="origBankTxnNo" label="原银行出账流水" width="155" show-overflow-tooltip />
-        <el-table-column prop="reversalBankTxnNo" label="银行冲正回流" width="165" show-overflow-tooltip />
-        <el-table-column prop="fundReversalTxnNo" label="客户资金回冲" width="155" show-overflow-tooltip />
-        <el-table-column label="状态" width="118" align="center">
+        <el-table-column prop="reversalBankTxnNo" label="银行回流/资金回冲" min-width="135" show-overflow-tooltip>
+          <template #default="{ row }">
+            {{ (row as BounceReversalRow).reversalBankTxnNo || '—' }} / {{ (row as BounceReversalRow).fundReversalTxnNo || '—' }}
+          </template>
+        </el-table-column>
+        <el-table-column label="状态" width="96" align="center">
           <template #default="{ row }">
             <el-tag :type="(row as BounceReversalRow).status === 'COMPLETED' ? 'success' : 'danger'" size="small">
               {{ (row as BounceReversalRow).status === 'COMPLETED' ? '已自动冲正' : '待追回余额' }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="bounceReason" label="退票原因" min-width="150" show-overflow-tooltip />
+        <el-table-column prop="bounceReason" label="退票原因" min-width="110" show-overflow-tooltip />
         <el-table-column prop="bounceTime" label="冲正时间" width="155" />
         <el-table-column label="操作" width="100" fixed="right" align="center">
           <template #default="{ row }">
@@ -958,30 +960,30 @@ watch(
         资金网关交易流水台账
       </div>
       <el-table v-loading="gwLoading" :data="gwTxns" stripe>
-        <el-table-column prop="gatewayTxnNo" label="网关流水号" width="160" />
-        <el-table-column label="业务类型" width="94">
+        <el-table-column prop="gatewayTxnNo" label="网关流水号" width="138" show-overflow-tooltip />
+        <el-table-column label="类型" width="76">
           <template #default="{ row }">
             {{ GW_BIZ_LABELS[(row as BankGatewayTxnRow).bizType] || (row as BankGatewayTxnRow).bizType }}
           </template>
         </el-table-column>
-        <el-table-column prop="refNo" label="关联单据/账户" width="150" show-overflow-tooltip />
-        <el-table-column prop="customerName" label="客户" width="110" show-overflow-tooltip />
-        <el-table-column prop="channelCode" label="通道" width="115" />
-        <el-table-column label="金额（元）" width="112" align="right">
+        <el-table-column prop="refNo" label="关联单据/账户" width="130" show-overflow-tooltip />
+        <el-table-column prop="customerName" label="客户" width="84" show-overflow-tooltip />
+        <el-table-column prop="channelCode" label="通道" width="96" show-overflow-tooltip />
+        <el-table-column label="金额(元)" width="96" align="right">
           <template #default="{ row }">
             <span class="num">{{ fmtMoney((row as BankGatewayTxnRow).amount) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="90" align="center">
+        <el-table-column label="状态" width="76" align="center">
           <template #default="{ row }">
             <el-tag :type="(GW_STATUS_TAG[(row as BankGatewayTxnRow).status] || 'info') as any" size="small">
               {{ GW_STATUS_LABELS[(row as BankGatewayTxnRow).status] || (row as BankGatewayTxnRow).status }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="failReason" label="退票 / 失败原因" min-width="150" show-overflow-tooltip />
-        <el-table-column prop="submittedTime" label="受理时间" width="160" />
-        <el-table-column label="操作" width="165" fixed="right">
+        <el-table-column prop="failReason" label="退票/失败原因" min-width="110" show-overflow-tooltip />
+        <el-table-column prop="submittedTime" label="受理时间" width="144" />
+        <el-table-column label="操作" width="110" fixed="right">
           <template #default="{ row }">
             <template
               v-if="
@@ -1015,44 +1017,43 @@ watch(
     <!-- 三方对账单页签 -->
     <div v-else-if="activeTab === TAB.RECONCILE" class="table card">
       <el-table v-loading="reconcileLoading" :data="reconcileRows" stripe>
-        <el-table-column prop="statementDate" label="对账日" width="108" />
-        <el-table-column prop="batchNo" label="批次号" width="145" />
-        <el-table-column prop="bankTxnNo" label="银行流水号" min-width="150" show-overflow-tooltip />
-        <el-table-column label="方向" width="70" align="center">
+        <el-table-column prop="statementDate" label="对账日" width="96" />
+        <el-table-column prop="batchNo" label="批次号" width="122" show-overflow-tooltip />
+        <el-table-column prop="bankTxnNo" label="银行流水号" width="124" show-overflow-tooltip />
+        <el-table-column label="方向" width="60" align="center">
           <template #default="{ row }">
             <span class="biz-tag" :class="(row as BankReconcileRow).direction === 1 ? 'redeem' : 'purchase'">
               {{ (row as BankReconcileRow).direction === 1 ? '出金' : '入金' }}
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="银行金额" width="115" align="right">
+        <el-table-column label="银行金额" width="94" align="right">
           <template #default="{ row }">
             <span class="num">{{ (row as BankReconcileRow).bankAmount != null ? fmtMoney((row as BankReconcileRow).bankAmount) : '—' }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="系统金额" width="115" align="right">
+        <el-table-column label="系统金额" width="94" align="right">
           <template #default="{ row }">
             <span class="num">{{ (row as BankReconcileRow).billAmount != null ? fmtMoney((row as BankReconcileRow).billAmount) : '—' }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="billNo" label="关联单据号" width="150" show-overflow-tooltip />
-        <el-table-column prop="ourAccountNo" label="本方账户" width="150" show-overflow-tooltip />
-        <el-table-column label="勾兑结果" width="100" align="center">
+        <el-table-column prop="billNo" label="关联单据号" width="124" show-overflow-tooltip />
+        <el-table-column label="勾兑结果" width="84" align="center">
           <template #default="{ row }">
             <el-tag :type="(RECONCILE_STATUS_TAG[(row as BankReconcileRow).matchStatus] || 'info') as any" size="small">
               {{ RECONCILE_STATUS_LABELS[(row as BankReconcileRow).matchStatus] || (row as BankReconcileRow).matchStatus }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="核销" width="84" align="center">
+        <el-table-column label="核销" width="74" align="center">
           <template #default="{ row }">
             <el-tag :type="(row as BankReconcileRow).resolved === 1 ? 'success' : 'danger'" size="small">
               {{ (row as BankReconcileRow).resolved === 1 ? '已平账' : '待核销' }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="resolveRemark" label="备注 / 核销说明" min-width="160" show-overflow-tooltip />
-        <el-table-column label="操作" width="100" fixed="right">
+        <el-table-column prop="resolveRemark" label="备注/说明" min-width="96" show-overflow-tooltip />
+        <el-table-column label="操作" width="84" fixed="right">
           <template #default="{ row }">
             <el-button
               v-if="userStore.hasPerm('settle:flow') && (row as BankReconcileRow).resolved === 0"
@@ -1080,25 +1081,25 @@ watch(
     <!-- 银行流水页签 -->
     <div v-else-if="activeTab === TAB.FLOW" class="table card">
       <el-table v-loading="flowLoading" :data="flowRows" stripe>
-        <el-table-column prop="txnNo" label="银行流水号" width="180" />
-        <el-table-column label="方向" width="80" align="center">
+        <el-table-column prop="txnNo" label="银行流水号" width="136" show-overflow-tooltip />
+        <el-table-column label="方向" width="60" align="center">
           <template #default="{ row }">
             <span class="biz-tag" :class="(row as FlowRow).direction === 1 ? 'redeem' : 'purchase'">
               {{ (row as FlowRow).direction === 1 ? '出金' : '入金' }}
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="金额（元）" width="130" align="right">
+        <el-table-column label="金额(元)" width="96" align="right">
           <template #default="{ row }">
             <span class="num">{{ fmtMoney((row as FlowRow).amount) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="本方账户（产品侧）" min-width="170" show-overflow-tooltip>
+        <el-table-column label="本方账户" min-width="115" show-overflow-tooltip>
           <template #default="{ row }">
             {{ (row as FlowRow).accountNo || '—' }}
           </template>
         </el-table-column>
-        <el-table-column label="对方账户（客户侧）" min-width="170" show-overflow-tooltip>
+        <el-table-column label="对方账户" min-width="125" show-overflow-tooltip>
           <template #default="{ row }">
             {{ (row as FlowRow).counterAccountNo || '—' }}
             <span v-if="(row as FlowRow).counterAccountName" class="bank-no">
@@ -1106,22 +1107,22 @@ watch(
             </span>
           </template>
         </el-table-column>
-        <el-table-column prop="summary" label="摘要" min-width="140" show-overflow-tooltip />
-        <el-table-column prop="txnTime" label="交易时间" width="170" />
-        <el-table-column label="来源" width="80">
+        <el-table-column prop="summary" label="摘要" min-width="96" show-overflow-tooltip />
+        <el-table-column prop="txnTime" label="交易时间" width="144" />
+        <el-table-column label="来源" width="64">
           <template #default="{ row }">
             {{ (row as FlowRow).channel === 'manual' ? '人工' : (row as FlowRow).channel }}
           </template>
         </el-table-column>
-        <el-table-column label="匹配状态" width="90" align="center">
+        <el-table-column label="匹配" width="76" align="center">
           <template #default="{ row }">
             <el-tag :type="(row as FlowRow).status === 'MATCHED' ? 'success' : 'warning'" size="small">
               {{ FLOW_STATUS_LABELS[(row as FlowRow).status] || (row as FlowRow).status }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="matchedTime" label="匹配时间" width="170" />
-        <el-table-column label="操作" width="110" fixed="right">
+        <el-table-column prop="matchedTime" label="匹配时间" width="144" />
+        <el-table-column label="操作" width="84" fixed="right">
           <template #default="{ row }">
             <el-button
               v-if="
@@ -1153,15 +1154,15 @@ watch(
     <!-- 单据页签 -->
     <div v-else class="table card">
       <el-table v-loading="loading" :data="rows" stripe>
-        <el-table-column prop="billNo" label="单据号" width="150" />
-        <el-table-column prop="orderNo" label="关联订单号" width="150" />
-        <el-table-column prop="customerName" label="客户" min-width="110" show-overflow-tooltip />
-        <el-table-column label="金额（元）" width="118" align="right">
+        <el-table-column prop="billNo" label="单据号" width="132" show-overflow-tooltip />
+        <el-table-column prop="orderNo" label="订单号" width="132" show-overflow-tooltip />
+        <el-table-column prop="customerName" label="客户" width="76" show-overflow-tooltip />
+        <el-table-column label="金额(元)" width="96" align="right">
           <template #default="{ row }">
             <span class="num">{{ fmtMoney((row as SettlementBill).amount) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="128">
+        <el-table-column label="状态" width="102">
           <template #default="{ row }">
             <span class="status-pill" :class="BILL_STATUS_CLASS[(row as SettlementBill).status]">
               <span class="dot" />{{ BILL_STATUS_LABELS[(row as SettlementBill).status] || (row as SettlementBill).status }}
@@ -1171,7 +1172,7 @@ watch(
             </el-tooltip>
           </template>
         </el-table-column>
-        <el-table-column label="收付账户" min-width="135" show-overflow-tooltip>
+        <el-table-column label="收付账户" min-width="110" show-overflow-tooltip>
           <template #default="{ row }">
             {{ (row as SettlementBill).bankName || '—' }}
             <span v-if="(row as SettlementBill).bankAccountNo" class="bank-no">
@@ -1179,7 +1180,7 @@ watch(
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="产品侧账户" min-width="145" show-overflow-tooltip>
+        <el-table-column label="产品专户" min-width="110" show-overflow-tooltip>
           <template #default="{ row }">
             <template v-if="(row as SettlementBill).channelAccountNo">
               {{ (row as SettlementBill).channelBankName || '' }}
@@ -1191,18 +1192,13 @@ watch(
             <span v-else class="bank-no">未配置</span>
           </template>
         </el-table-column>
-        <el-table-column label="划款通道" width="84">
+        <el-table-column label="通道" width="76" show-overflow-tooltip>
           <template #default="{ row }">
             {{ (row as SettlementBill).channelName || '—' }}
           </template>
         </el-table-column>
-        <el-table-column label="通道流水号" width="140">
-          <template #default="{ row }">
-            <span class="channel-txn">{{ (row as SettlementBill).channelTxnNo || '—' }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="confirmTime" label="确认时间" width="150" />
-        <el-table-column label="操作" width="165">
+        <el-table-column prop="confirmTime" label="确认时间" width="136" />
+        <el-table-column label="操作" width="142" fixed="right">
           <template #default="{ row }">
             <template v-if="activeTab === TAB.PURCHASE">
               <el-button

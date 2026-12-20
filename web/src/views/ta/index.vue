@@ -823,40 +823,40 @@ onMounted(async () => {
     <!-- 确认记录 -->
     <div v-show="activePane === 'confirm'" class="table card">
       <el-table v-loading="loading" :data="confirms" stripe>
-        <el-table-column prop="confirmNo" label="确认编号" width="160" />
-        <el-table-column label="业务类型" width="110">
+        <el-table-column prop="confirmNo" label="确认编号" width="128" show-overflow-tooltip />
+        <el-table-column label="业务类型" width="84">
           <template #default="{ row }">
             <span class="biz-tag" :class="(row as TaConfirm).bizType === 0 ? 'purchase' : (row as TaConfirm).bizType === 1 ? 'redeem' : 'reinvest'">
               {{ CONFIRM_BIZ[(row as TaConfirm).bizType] }}
             </span>
           </template>
         </el-table-column>
-        <el-table-column prop="orderNo" label="订单号" width="165" />
-        <el-table-column prop="customerName" label="客户" min-width="120" show-overflow-tooltip />
-        <el-table-column prop="productName" label="产品" min-width="160" show-overflow-tooltip />
-        <el-table-column label="确认净值" width="95" align="right">
+        <el-table-column prop="orderNo" label="订单号" width="128" show-overflow-tooltip />
+        <el-table-column prop="customerName" label="客户" width="76" show-overflow-tooltip />
+        <el-table-column prop="productName" label="产品" min-width="96" show-overflow-tooltip />
+        <el-table-column label="净值" width="70" align="right">
           <template #default="{ row }">
             <span class="num">{{ Number((row as TaConfirm).nav).toFixed(4) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="确认份额" width="110" align="right">
+        <el-table-column label="确认份额" width="86" align="right">
           <template #default="{ row }">
             <span class="num">{{ fmt((row as TaConfirm).confirmShares) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="确认金额" width="120" align="right">
+        <el-table-column label="确认金额" width="90" align="right">
           <template #default="{ row }">
             <span class="num">{{ fmtMoney((row as TaConfirm).confirmAmount) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="费用" width="90" align="right">
+        <el-table-column label="费用" width="66" align="right">
           <template #default="{ row }">
             <span class="num">{{ fmtMoney((row as TaConfirm).fee) }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="applyDate" label="申请日" width="108" />
-        <el-table-column prop="confirmDate" label="确认日" width="108" />
-        <el-table-column label="状态" width="88" align="center">
+        <el-table-column prop="applyDate" label="申请日" width="92" />
+        <el-table-column prop="confirmDate" label="确认日" width="92" />
+        <el-table-column label="状态" width="66" align="center">
           <template #default="{ row }">
             <el-tag
               :type="(row as TaConfirm).status === 0 ? 'success' : (row as TaConfirm).status === 1 ? 'info' : 'danger'"
@@ -866,7 +866,7 @@ onMounted(async () => {
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="90" fixed="right">
+        <el-table-column label="操作" width="72" fixed="right">
           <template #default="{ row }">
             <el-button
               v-if="userStore.hasPerm('ta:adjust') && (row as TaConfirm).status === 0 && (row as TaConfirm).bizType !== 8"
@@ -1053,29 +1053,29 @@ onMounted(async () => {
         </el-button>
       </div>
       <el-table :data="feeAccruals" stripe>
-        <el-table-column prop="accrualDate" label="计提日期" width="108" />
-        <el-table-column prop="productCode" label="产品代码" width="90" />
-        <el-table-column prop="productName" label="产品名称" min-width="140" show-overflow-tooltip />
-        <el-table-column label="计提基准份额" width="118" align="right">
+        <el-table-column prop="accrualDate" label="计提日期" width="98" />
+        <el-table-column prop="productCode" label="代码" width="76" />
+        <el-table-column prop="productName" label="产品名称" min-width="115" show-overflow-tooltip />
+        <el-table-column label="基准份额" width="96" align="right">
           <template #default="{ row }"><span class="num">{{ fmt(row.totalShares) }}</span></template>
         </el-table-column>
-        <el-table-column label="净值" width="80" align="right">
+        <el-table-column label="净值" width="68" align="right">
           <template #default="{ row }"><span class="num">{{ Number(row.nav).toFixed(4) }}</span></template>
         </el-table-column>
-        <el-table-column label="管理费(元)" width="98" align="right">
+        <el-table-column label="管理费(元)" width="88" align="right">
           <template #default="{ row }"><span class="num">{{ fmtMoney(row.managementFeeFen) }}</span></template>
         </el-table-column>
-        <el-table-column label="托管费(元)" width="98" align="right">
+        <el-table-column label="托管费(元)" width="88" align="right">
           <template #default="{ row }"><span class="num">{{ fmtMoney(row.custodianFeeFen) }}</span></template>
         </el-table-column>
-        <el-table-column label="销售服务费(元)" width="112" align="right">
+        <el-table-column label="销售服务费" width="90" align="right">
           <template #default="{ row }"><span class="num">{{ fmtMoney(row.salesServiceFeeFen ?? '0') }}</span></template>
         </el-table-column>
-        <el-table-column label="合计(元)" width="105" align="right">
+        <el-table-column label="合计(元)" width="90" align="right">
           <template #default="{ row }"><span class="num gold">{{ fmtMoney(row.totalFeeFen) }}</span></template>
         </el-table-column>
-        <el-table-column prop="status" label="状态" width="92" align="center" />
-        <el-table-column prop="settlementBillNo" label="划款清算单号" width="150" show-overflow-tooltip />
+        <el-table-column prop="status" label="状态" width="84" align="center" />
+        <el-table-column prop="settlementBillNo" label="划款清算单号" width="132" show-overflow-tooltip />
       </el-table>
       <el-pagination
         v-model:current-page="feeAccrualQuery.pageNo"
@@ -1101,25 +1101,25 @@ onMounted(async () => {
         <el-button v-if="userStore.hasPerm('ta:eod')" plain :loading="eodRunning" @click="onRunEodStep('AUTO_RECONCILE')">自动对账</el-button>
       </div>
       <el-table :data="eodLogs" stripe>
-        <el-table-column prop="batchNo" label="批次号" width="155" />
-        <el-table-column prop="bizDate" label="业务日" width="105" />
-        <el-table-column label="步骤" width="145">
+        <el-table-column prop="batchNo" label="批次号" width="136" show-overflow-tooltip />
+        <el-table-column prop="bizDate" label="业务日" width="96" />
+        <el-table-column label="步骤" width="128">
           <template #default="{ row }">{{ EOD_STEP_LABELS[row.stepCode] || row.stepCode }}</template>
         </el-table-column>
-        <el-table-column prop="triggerType" label="触发" width="85" />
-        <el-table-column label="状态" width="90" align="center">
+        <el-table-column prop="triggerType" label="触发" width="76" />
+        <el-table-column label="状态" width="78" align="center">
           <template #default="{ row }">
             <el-tag :type="row.status === 'SUCCESS' ? 'success' : row.status === 'FAILED' ? 'danger' : 'warning'" size="small">
               {{ row.status }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="处理 / 成功 / 失败" width="135" align="center">
+        <el-table-column label="处理/成功/失败" width="115" align="center">
           <template #default="{ row }">{{ row.processedCount }} / {{ row.successCount }} / {{ row.failedCount }}</template>
         </el-table-column>
-        <el-table-column prop="costMs" label="耗时(ms)" width="85" align="right" />
-        <el-table-column prop="summary" label="摘要" min-width="220" show-overflow-tooltip />
-        <el-table-column prop="createTime" label="执行时间" width="165" />
+        <el-table-column prop="costMs" label="耗时(ms)" width="76" align="right" />
+        <el-table-column prop="summary" label="摘要" min-width="150" show-overflow-tooltip />
+        <el-table-column prop="createTime" label="执行时间" width="150" />
       </el-table>
       <el-pagination
         v-model:current-page="eodQuery.pageNo"
