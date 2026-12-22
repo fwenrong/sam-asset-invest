@@ -155,7 +155,26 @@ INSERT INTO `sys_menu` (`id`, `name`, `permission`, `type`, `parent_id`, `path`,
 (57, '生成导出文件',     'export:center:run',     'B', 56, NULL, NULL, NULL, 2, 0, 'system', 'system'),
 (59, '维护风控规则与黑名单', 'trade:risk:manage', 'B', 58, NULL, NULL, NULL, 1, 0, 'system', 'system'),
 (61, '维护账套与财务总账', 'system:book:manage',  'B', 60, NULL, NULL, NULL, 1, 0, 'system', 'system'),
-(63, '反洗钱筛查与导出', 'compliance:aml:manage', 'B', 62, NULL, NULL, NULL, 1, 0, 'system', 'system');
+(63, '反洗钱筛查与导出', 'compliance:aml:manage', 'B', 62, NULL, NULL, NULL, 1, 0, 'system', 'system'),
+
+-- 场内证券主数据与市场规则（客户与产品域下）
+(126, '场内证券规则',       NULL,                         'D', 101, '/master/exchange',          NULL,              'TrendCharts', 3, 0, 'system', 'system'),
+(170, '证券主数据与规则',   'exchange:security:query',    'M', 126, '/exchange?tab=security',    'exchange/index',  'Goods',       1, 0, 'system', 'system'),
+(171, '证券主数据维护',     'exchange:security:save',     'B', 170, NULL,                        NULL,              NULL,          1, 0, 'system', 'system'),
+(172, '股东账户与交易单元', 'exchange:shareholder:query', 'M', 126, '/exchange?tab=shareholder', 'exchange/index',  'User',        2, 0, 'system', 'system'),
+(173, '股东账户维护',       'exchange:shareholder:save',  'B', 172, NULL,                        NULL,              NULL,          1, 0, 'system', 'system'),
+(174, '交易所盘中时段',     'exchange:session:query',     'M', 126, '/exchange?tab=session',     'exchange/index',  'Timer',       3, 0, 'system', 'system'),
+(175, '盘中时段维护',       'exchange:session:save',      'B', 174, NULL,                        NULL,              NULL,          1, 0, 'system', 'system'),
+(176, '实时行情与盘口',     'exchange:quote:query',       'M', 126, '/exchange?tab=quote',       'exchange/index',  'TrendCharts', 4, 0, 'system', 'system'),
+(177, '行情快照刷新',       'exchange:quote:sync',        'B', 176, NULL,                        NULL,              NULL,          1, 0, 'system', 'system'),
+(178, '盘前风控与委托',     'exchange:order:query',       'M', 126, '/exchange?tab=order',       'exchange/index',  'Tickets',     5, 0, 'system', 'system'),
+(179, '场内委托下单撤单',   'exchange:order:trade',       'B', 178, NULL,                        NULL,              NULL,          1, 0, 'system', 'system'),
+(180, '报盘与成交回报',     'exchange:execution:query',   'M', 126, '/exchange?tab=execution',   'exchange/index',  'Connection',  6, 0, 'system', 'system'),
+(181, '报盘通道与回报处理', 'exchange:execution:manage',  'B', 180, NULL,                        NULL,              NULL,          1, 0, 'system', 'system'),
+(182, '成本与交收清算',     'exchange:clearing:query',    'M', 126, '/exchange?tab=clearing',    'exchange/index',  'ScaleToOriginal', 7, 0, 'system', 'system'),
+(183, '税费试算与日终对账', 'exchange:clearing:manage',   'B', 182, NULL,                        NULL,              NULL,          1, 0, 'system', 'system'),
+(184, '公司行动与特色业务', 'exchange:corporate:query',   'M', 126, '/exchange?tab=corporate',   'exchange/index',  'Present',     8, 0, 'system', 'system'),
+(185, '公司行动与特色申报', 'exchange:corporate:manage',  'B', 184, NULL,                        NULL,              NULL,          1, 0, 'system', 'system');
 
 -- ============================================================================
 -- 三、角色菜单授权矩阵（含全部祖先目录 D，确保三级导航树完整渲染）
@@ -169,36 +188,36 @@ SELECT 1, `id` FROM `sys_menu` WHERE `deleted` = 0;
 INSERT INTO `sys_role_menu` (`role_id`, `menu_id`)
 SELECT 2, `id` FROM `sys_menu`
 WHERE `deleted` = 0
-  AND (`id` IN (1, 101, 102, 104, 105, 111, 112, 113, 114, 118, 120, 121, 122, 2, 3, 119, 4, 45, 5, 53, 161, 162, 163, 164, 56, 48, 58, 62)
-       OR `permission` IN ('customer:query', 'product:query', 'trade:query', 'trade:save', 'trade:cancel', 'trade:aip:query', 'trade:aip:save', 'holding:query', 'system:approval:list', 'system:approval:submit', 'monitor:intraday:view', 'export:center:query', 'export:center:run', 'trade:risk:query', 'compliance:aml:query'));
+  AND (`id` IN (1, 101, 102, 104, 105, 111, 112, 113, 114, 118, 120, 121, 122, 126, 2, 3, 119, 4, 45, 5, 53, 161, 162, 163, 164, 56, 48, 58, 62, 170, 172, 174, 176, 178, 180, 182, 184)
+       OR `permission` IN ('customer:query', 'product:query', 'trade:query', 'trade:save', 'trade:cancel', 'trade:aip:query', 'trade:aip:save', 'holding:query', 'system:approval:list', 'system:approval:submit', 'monitor:intraday:view', 'export:center:query', 'export:center:run', 'trade:risk:query', 'compliance:aml:query', 'exchange:security:query', 'exchange:shareholder:query', 'exchange:shareholder:save', 'exchange:session:query', 'exchange:quote:query', 'exchange:quote:sync', 'exchange:order:query', 'exchange:order:trade', 'exchange:execution:query', 'exchange:execution:manage', 'exchange:clearing:query', 'exchange:corporate:query', 'exchange:corporate:manage'));
 
 -- 清算岗（settle_ops）：工作台 + 客户/产品/交易/持仓查询 + 清算全操作(含网关配置与退票冲正) + 账套查看 + 监控告警处置/导出/AML查看
 INSERT INTO `sys_role_menu` (`role_id`, `menu_id`)
 SELECT 3, `id` FROM `sys_menu`
 WHERE `deleted` = 0
-  AND (`id` IN (1, 101, 102, 103, 104, 105, 111, 112, 113, 114, 115, 117, 118, 120, 121, 122, 2, 3, 119, 4, 5, 6, 141, 142, 143, 144, 53, 161, 162, 163, 164, 56, 48, 60, 62)
-       OR `permission` IN ('customer:query', 'product:query', 'trade:query', 'holding:query', 'settle:query', 'settle:confirm', 'settle:flow', 'settle:gateway:config', 'settle:bounce:reverse', 'system:approval:list', 'system:approval:submit', 'system:approval:check', 'monitor:intraday:view', 'monitor:alert:manage', 'export:center:query', 'export:center:run', 'system:book:query', 'compliance:aml:query'));
+  AND (`id` IN (1, 101, 102, 103, 104, 105, 111, 112, 113, 114, 115, 117, 118, 120, 121, 122, 126, 2, 3, 119, 4, 5, 6, 141, 142, 143, 144, 53, 161, 162, 163, 164, 56, 48, 60, 62, 170, 182)
+       OR `permission` IN ('customer:query', 'product:query', 'trade:query', 'holding:query', 'settle:query', 'settle:confirm', 'settle:flow', 'settle:gateway:config', 'settle:bounce:reverse', 'system:approval:list', 'system:approval:submit', 'system:approval:check', 'monitor:intraday:view', 'monitor:alert:manage', 'export:center:query', 'export:center:run', 'system:book:query', 'compliance:aml:query', 'exchange:clearing:query', 'exchange:clearing:manage'));
 
 -- TA 登记岗（ta_ops）：工作台 + 客户/产品(含净值录入/更正/生命周期)/交易/持仓/分红查看 + TA全操作(含调账/日终/OFD) + 监控/导出/双人复核
 INSERT INTO `sys_role_menu` (`role_id`, `menu_id`)
 SELECT 4, `id` FROM `sys_menu`
 WHERE `deleted` = 0
-  AND (`id` IN (1, 101, 102, 103, 104, 105, 111, 112, 113, 114, 116, 118, 120, 121, 2, 3, 119, 4, 5, 7, 8, 151, 152, 153, 154, 155, 156, 53, 161, 162, 163, 164, 56, 48)
-       OR `permission` IN ('customer:query', 'product:query', 'product:nav', 'product:nav:correct', 'product:lifecycle', 'trade:query', 'holding:query', 'dividend:query', 'ta:query', 'ta:confirm', 'ta:adjust', 'ta:eod', 'ta:ofd', 'system:approval:list', 'system:approval:submit', 'system:approval:check', 'monitor:intraday:view', 'export:center:query', 'export:center:run'));
+  AND (`id` IN (1, 101, 102, 103, 104, 105, 111, 112, 113, 114, 116, 118, 120, 121, 126, 2, 3, 119, 4, 5, 7, 8, 151, 152, 153, 154, 155, 156, 53, 161, 162, 163, 164, 56, 48, 170, 184)
+       OR `permission` IN ('customer:query', 'product:query', 'product:nav', 'product:nav:correct', 'product:lifecycle', 'trade:query', 'holding:query', 'dividend:query', 'ta:query', 'ta:confirm', 'ta:adjust', 'ta:eod', 'ta:ofd', 'system:approval:list', 'system:approval:submit', 'system:approval:check', 'monitor:intraday:view', 'export:center:query', 'export:center:run', 'exchange:corporate:query', 'exchange:corporate:manage'));
 
 -- 合规风控岗（compliance_ops）：工作台 + 业务只读 + 监控告警处置 + 双人复核策略/审批 + 风控黑名单 + AML 全操作 + 操作日志查询
 INSERT INTO `sys_role_menu` (`role_id`, `menu_id`)
 SELECT 5, `id` FROM `sys_menu`
 WHERE `deleted` = 0
-  AND (`id` IN (1, 9, 101, 102, 104, 105, 111, 112, 113, 114, 118, 120, 121, 122, 125, 2, 3, 119, 4, 5, 53, 161, 162, 163, 164, 56, 48, 58, 62, 43)
-       OR `permission` IN ('customer:query', 'product:query', 'trade:query', 'holding:query', 'export:center:query', 'export:center:run', 'monitor:intraday:view', 'monitor:alert:manage', 'system:approval:list', 'system:approval:submit', 'system:approval:check', 'system:approval:policy', 'trade:risk:query', 'trade:risk:manage', 'compliance:aml:query', 'compliance:aml:manage', 'system:oper-log:query'));
+  AND (`id` IN (1, 9, 101, 102, 104, 105, 111, 112, 113, 114, 118, 120, 121, 122, 125, 126, 2, 3, 119, 4, 5, 53, 161, 162, 163, 164, 56, 48, 58, 62, 43, 170, 172, 174, 176, 178, 180)
+       OR `permission` IN ('customer:query', 'product:query', 'trade:query', 'holding:query', 'export:center:query', 'export:center:run', 'monitor:intraday:view', 'monitor:alert:manage', 'system:approval:list', 'system:approval:submit', 'system:approval:check', 'system:approval:policy', 'trade:risk:query', 'trade:risk:manage', 'compliance:aml:query', 'compliance:aml:manage', 'system:oper-log:query', 'exchange:security:query', 'exchange:shareholder:query', 'exchange:session:query', 'exchange:quote:query', 'exchange:order:query', 'exchange:execution:query'));
 
 -- 财务会计岗（finance_ops）：工作台 + 客户/产品/交易/持仓/分红/清算/TA 只读 + 多法人账套与凭证全操作 + 报表导出 + 双人复核 + AML 查看
 INSERT INTO `sys_role_menu` (`role_id`, `menu_id`)
 SELECT 6, `id` FROM `sys_menu`
 WHERE `deleted` = 0
-  AND (`id` IN (1, 101, 102, 103, 104, 105, 111, 112, 113, 114, 115, 116, 117, 118, 121, 122, 2, 3, 119, 4, 5, 7, 6, 141, 142, 143, 144, 8, 151, 152, 153, 154, 155, 156, 60, 56, 48, 62)
-       OR `permission` IN ('customer:query', 'product:query', 'trade:query', 'holding:query', 'dividend:query', 'settle:query', 'ta:query', 'system:book:query', 'system:book:manage', 'export:center:query', 'export:center:run', 'system:approval:list', 'system:approval:submit', 'system:approval:check', 'compliance:aml:query'));
+  AND (`id` IN (1, 101, 102, 103, 104, 105, 111, 112, 113, 114, 115, 116, 117, 118, 121, 122, 126, 2, 3, 119, 4, 5, 7, 6, 141, 142, 143, 144, 8, 151, 152, 153, 154, 155, 156, 60, 56, 48, 62, 170, 172, 174, 176, 178, 180, 182, 184)
+       OR `permission` IN ('customer:query', 'product:query', 'trade:query', 'holding:query', 'dividend:query', 'settle:query', 'ta:query', 'system:book:query', 'system:book:manage', 'export:center:query', 'export:center:run', 'system:approval:list', 'system:approval:submit', 'system:approval:check', 'compliance:aml:query', 'exchange:security:query', 'exchange:shareholder:query', 'exchange:session:query', 'exchange:quote:query', 'exchange:order:query', 'exchange:execution:query', 'exchange:clearing:query', 'exchange:clearing:manage', 'exchange:corporate:query'));
 
 -- ============================================================================
 -- 四、数据字典（13 个字典类型 + 58 个字典项）
@@ -557,3 +576,70 @@ VALUES
     ('BOOK-HQ', '汇盈通总公司独立主账套', 'HQ', '汇盈通基金管理有限公司', '91310000SAMHQ0001A', 'F1000000000001',
      'CNY', 2026, 'CAS_FUND', 50000000, 200000000, 24, 90, 0, '系统默认主法人实体与独立核算财务账套', 'system', 'system')
 ON DUPLICATE KEY UPDATE `book_name` = VALUES(`book_name`), `legal_entity_name` = VALUES(`legal_entity_name`);
+
+-- ============================================================================
+-- 十一、场内证券主数据、股东账户与交易所盘中时段（演示种子数据）
+-- ============================================================================
+
+INSERT INTO `exchange_security`
+    (`exchange`, `security_code`, `security_name`, `security_type`, `board`, `currency`, `settlement_cycle`,
+     `price_limit_pct`, `price_cage_pct`, `tick_size`, `buy_lot_size`, `sell_lot_size`, `max_single_qty`,
+     `prev_close`, `status`, `list_date`, `org_code`, `book_code`, `remark`, `creator`, `updater`)
+VALUES
+    ('SSE',  '980001', '汇盈沪指蓝筹A',     'STOCK', 'MAIN',    'CNY', 1, 0.1000, 0.0200, 0.0100, 100, 1, 1000000, 28.5000, 0, '2020-01-15', 'HQ', 'BOOK-HQ', '沪市主板演示股票（T+1，10%涨跌幅）',     'system', 'system'),
+    ('SSE',  '988001', '汇盈科创芯片',      'STOCK', 'STAR',    'CNY', 1, 0.2000, 0.0200, 0.0100, 200, 1, 500000,  64.2000, 0, '2022-06-20', 'HQ', 'BOOK-HQ', '科创板演示股票（200股起买，20%涨跌幅）',  'system', 'system'),
+    ('SSE',  '951300', '汇盈沪深300ETF',    'ETF',   'FUND',    'CNY', 1, 0.1000, 0.0200, 0.0010, 100, 1, 2000000, 3.8420,  0, '2021-03-10', 'HQ', 'BOOK-HQ', '沪市场内ETF（Tick=0.001）',                'system', 'system'),
+    ('SZSE', '959915', '汇盈创业板ETF',     'ETF',   'FUND',    'CNY', 1, 0.2000, 0.0200, 0.0010, 100, 1, 2000000, 2.1560,  0, '2021-08-05', 'HQ', 'BOOK-HQ', '深市创业板ETF（20%涨跌幅，Tick=0.001）',   'system', 'system'),
+    ('SZSE', '900001', '汇盈深证成长',      'STOCK', 'CHINEXT', 'CNY', 1, 0.2000, 0.0200, 0.0100, 100, 1, 1000000, 19.8000, 0, '2020-11-11', 'HQ', 'BOOK-HQ', '深市创业板演示股票（20%涨跌幅）',          'system', 'system'),
+    ('SSE',  '913050', '汇盈可转债26',      'CBOND', 'BOND',    'CNY', 0, 0.2000, 0.0200, 0.0010, 10,  1, 100000,  112.3500,0, '2023-04-18', 'HQ', 'BOOK-HQ', '可转债（T+0回转，10张起买）',              'system', 'system'),
+    ('BSE',  '920001', '汇盈北证专精',      'STOCK', 'BSE',     'CNY', 1, 0.3000, 0.0500, 0.0100, 100, 1, 1000000, 15.4000, 0, '2024-02-01', 'HQ', 'BOOK-HQ', '北交所演示股票（30%涨跌幅）',              'system', 'system');
+
+INSERT INTO `exchange_shareholder_account`
+    (`customer_id`, `exchange`, `shareholder_no`, `pbu_code`, `designated_status`, `status`, `org_code`, `book_code`, `remark`, `creator`, `updater`)
+VALUES
+    (1, 'SSE',  'A800100001', '38001', 1, 0, 'HQ', 'BOOK-HQ', '张伟明沪A股东账户（已指定交易）',     'system', 'system'),
+    (1, 'SZSE', '0180100001', '39001', 1, 0, 'HQ', 'BOOK-HQ', '张伟明深A股东账户',                   'system', 'system'),
+    (3, 'SSE',  'B880300001', '38002', 1, 0, 'HQ', 'BOOK-HQ', '华信资管沪市机构股东账户',           'system', 'system'),
+    (3, 'SZSE', '0880300001', '39002', 1, 0, 'HQ', 'BOOK-HQ', '华信资管深市机构股东账户',           'system', 'system');
+
+INSERT INTO `exchange_market_session`
+    (`exchange`, `session_code`, `session_name`, `start_time`, `end_time`, `allow_order`, `allow_cancel`, `sort_order`, `enabled`, `remark`, `creator`, `updater`)
+VALUES
+    ('SSE',  'OPEN_CALL_AUCTION',    '开盘集合竞价(可撤)', '09:15:00', '09:20:00', 1, 1, 1, 1, '允许限价申报与撤单',                         'system', 'system'),
+    ('SSE',  'OPEN_CALL_LOCK',       '开盘集合竞价(禁撤)', '09:20:00', '09:25:00', 1, 0, 2, 1, '允许申报，禁止撤单',                         'system', 'system'),
+    ('SSE',  'MORNING_CONTINUOUS',   '上午连续竞价',       '09:30:00', '11:30:00', 1, 1, 3, 1, '正常连续撮合时段',                           'system', 'system'),
+    ('SSE',  'LUNCH_BREAK',          '午间休市',           '11:30:00', '13:00:00', 0, 0, 4, 1, '午间休市暂停报盘与撤单',                     'system', 'system'),
+    ('SSE',  'AFTERNOON_CONTINUOUS', '下午连续竞价',       '13:00:00', '14:57:00', 1, 1, 5, 1, '正常连续撮合时段',                           'system', 'system'),
+    ('SSE',  'CLOSE_CALL_AUCTION',   '收盘集合竞价(禁撤)', '14:57:00', '15:00:00', 1, 0, 6, 1, '收盘集合竞价仅允许报单，禁止撤单',           'system', 'system'),
+    ('SZSE', 'OPEN_CALL_AUCTION',    '开盘集合竞价(可撤)', '09:15:00', '09:20:00', 1, 1, 1, 1, '允许限价申报与撤单',                         'system', 'system'),
+    ('SZSE', 'OPEN_CALL_LOCK',       '开盘集合竞价(禁撤)', '09:20:00', '09:25:00', 1, 0, 2, 1, '允许申报，禁止撤单',                         'system', 'system'),
+    ('SZSE', 'MORNING_CONTINUOUS',   '上午连续竞价',       '09:30:00', '11:30:00', 1, 1, 3, 1, '正常连续撮合时段',                           'system', 'system'),
+    ('SZSE', 'LUNCH_BREAK',          '午间休市',           '11:30:00', '13:00:00', 0, 0, 4, 1, '午间休市暂停报盘与撤单',                     'system', 'system'),
+    ('SZSE', 'AFTERNOON_CONTINUOUS', '下午连续竞价',       '13:00:00', '14:57:00', 1, 1, 5, 1, '正常连续撮合时段',                           'system', 'system'),
+    ('SZSE', 'CLOSE_CALL_AUCTION',   '收盘集合竞价(禁撤)', '14:57:00', '15:00:00', 1, 0, 6, 1, '收盘集合竞价仅允许报单，禁止撤单',           'system', 'system'),
+    ('BSE',  'OPEN_CALL_AUCTION',    '开盘集合竞价(可撤)', '09:15:00', '09:20:00', 1, 1, 1, 1, '北交所开盘集合竞价可撤单窗口',               'system', 'system'),
+    ('BSE',  'OPEN_CALL_LOCK',       '开盘集合竞价(禁撤)', '09:20:00', '09:25:00', 1, 0, 2, 1, '北交所开盘集合竞价禁撤窗口',                 'system', 'system'),
+    ('BSE',  'MORNING_CONTINUOUS',   '上午连续竞价',       '09:30:00', '11:30:00', 1, 1, 3, 1, '正常连续撮合时段',                           'system', 'system'),
+    ('BSE',  'LUNCH_BREAK',          '午间休市',           '11:30:00', '13:00:00', 0, 0, 4, 1, '午间休市',                                   'system', 'system'),
+    ('BSE',  'AFTERNOON_CONTINUOUS', '下午连续竞价',       '13:00:00', '14:57:00', 1, 1, 5, 1, '正常连续撮合时段',                           'system', 'system'),
+    ('BSE',  'CLOSE_CALL_AUCTION',   '收盘集合竞价(禁撤)', '14:57:00', '15:00:00', 1, 0, 6, 1, '收盘集合竞价禁撤窗口',                       'system', 'system');
+
+INSERT INTO `exchange_quote_snapshot`
+    (`exchange`, `security_code`, `source_code`, `last_price`, `prev_close`, `open_price`, `high_price`, `low_price`, `upper_limit`, `lower_limit`,
+     `bid1_price`, `bid1_vol`, `bid2_price`, `bid2_vol`, `ask1_price`, `ask1_vol`, `ask2_price`, `ask2_vol`, `volume`, `turnover_fen`, `quote_time`, `creator`, `updater`)
+VALUES
+    ('SSE',  '980001', 'MOCK', 28.6500, 28.5000, 28.5200, 28.8000, 28.4000, 31.3500, 25.6500, 28.6400, 1200, 28.6300, 2500, 28.6500, 800,  28.6600, 1500, 185000, 529650000, NOW(), 'system', 'system'),
+    ('SSE',  '988001', 'MOCK', 64.8000, 64.2000, 64.3000, 65.1000, 64.0000, 77.0400, 51.3600, 64.7900, 600,  64.7800, 1000, 64.8000, 400,  64.8200, 800,  92000,  596160000, NOW(), 'system', 'system'),
+    ('SSE',  '951300', 'MOCK', 3.8560,  3.8420,  3.8450,  3.8620,  3.8380,  4.2260,  3.4580,  3.8550,  15000,3.8540,  22000,3.8560,  11000,3.8570,  18000,820000, 316192000, NOW(), 'system', 'system'),
+    ('SZSE', '959915', 'MOCK', 2.1680,  2.1560,  2.1580,  2.1750,  2.1500,  2.5870,  1.7250,  2.1670,  12000,2.1660,  18000,2.1680,  9000, 2.1690,  14000,650000, 140920000, NOW(), 'system', 'system'),
+    ('SZSE', '900001', 'MOCK', 19.9500, 19.8000, 19.8200, 20.1000, 19.7000, 23.7600, 15.8400, 19.9400, 1800, 19.9300, 3000, 19.9500, 1200, 19.9600, 2100, 240000, 478800000, NOW(), 'system', 'system'),
+    ('SSE',  '913050', 'MOCK', 112.6000,112.3500,112.4000,112.9000,112.1000,134.8200,89.8800, 112.5900,300,  112.5800,500,  112.6000,200,  112.6200,400,  45000,  506700000, NOW(), 'system', 'system'),
+    ('BSE',  '920001', 'MOCK', 15.5500, 15.4000, 15.4200, 15.7000, 15.3000, 20.0200, 10.7800, 15.5400, 900,  15.5300, 1400, 15.5500, 700,  15.5600, 1100, 68000,  105740000, NOW(), 'system', 'system');
+
+INSERT INTO `exchange_position`
+    (`customer_id`, `shareholder_id`, `exchange`, `security_code`, `total_qty`, `available_qty`, `today_bought_qty`, `frozen_sell_qty`, `avg_cost`, `org_code`, `book_code`, `creator`, `updater`)
+VALUES
+    (1, 1, 'SSE',  '980001', 1000, 1000, 0, 0, 27.8000, 'HQ', 'BOOK-HQ', 'system', 'system'),
+    (1, 1, 'SSE',  '951300', 2000, 2000, 0, 0, 3.7900,  'HQ', 'BOOK-HQ', 'system', 'system'),
+    (3, 3, 'SSE',  '988001', 2000, 2000, 0, 0, 62.5000, 'HQ', 'BOOK-HQ', 'system', 'system'),
+    (3, 3, 'SSE',  '913050', 500,  500,  0, 0, 111.2000,'HQ', 'BOOK-HQ', 'system', 'system');

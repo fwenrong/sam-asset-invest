@@ -23,6 +23,8 @@ sam:
       # 生产环境强制每次登录校验图片验证码，严禁开启测试万能验证码
       captcha-fail-threshold: 0
       captcha-test-bypass: false
+  exchange:
+    enforce-session: true
 
 springdoc:
   swagger-ui:

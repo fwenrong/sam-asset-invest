@@ -235,6 +235,9 @@ sam:
   monitor:
     gateway-stuck-minutes: ${SAM_MONITOR_GATEWAY_STUCK_MIN:5}
     unpaid-order-warn-minutes: ${SAM_MONITOR_UNPAID_WARN_MIN:30}
+  exchange:
+    # 本地演示允许非交易时段模拟场内委托验资验券；prod 环境强制校验证交所盘中时段
+    enforce-session: ${SAM_EXCHANGE_ENFORCE_SESSION:false}
 
 management:
   endpoints:

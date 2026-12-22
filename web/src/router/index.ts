@@ -39,6 +39,11 @@ const router = createRouter({
           meta: { title: '产品管理' },
         },
         {
+          path: 'exchange',
+          component: () => import('@/views/exchange/index.vue'),
+          meta: { title: '场内证券与市场规则' },
+        },
+        {
           path: 'trade',
           component: () => import('@/views/trade/index.vue'),
           meta: { title: '交易管理' },
