@@ -880,7 +880,7 @@ onMounted(async () => {
           <div style="display: grid; grid-template-columns: 360px 1fr; gap: 14px; align-items: start; margin-bottom: 14px">
             <div class="card" style="padding: 12px; border: 1px solid var(--el-border-color-lighter)">
               <div style="font-weight: 600; margin-bottom: 10px">盘前风控与委托下单</div>
-              <el-form :model="orderForm" label-width="82px" size="small">
+              <el-form :model="orderForm" label-width="96px" size="small">
                 <el-form-item label="股东账户">
                   <el-select v-model="orderForm.shareholderId" placeholder="选择股东账户" style="width: 100%" @change="(val: string) => { const s = shRows.find(i => i.id === val); if (s) { orderForm.customerId = s.customerId; orderForm.exchange = s.exchange } }">
                     <el-option v-for="s in shRows" :key="s.id" :label="`${s.customerName || s.customerId} · ${s.exchange} ${s.shareholderNo}`" :value="s.id" />
@@ -933,21 +933,21 @@ onMounted(async () => {
             <div>
               <div style="font-weight: 600; margin-bottom: 8px">场内证券持仓与实时盯市（点击快速填入委托）</div>
               <el-table v-loading="posLoading" :data="posRows" stripe size="small">
-                <el-table-column prop="customerName" label="客户" width="115" show-overflow-tooltip />
-                <el-table-column label="证券" width="130">
+                <el-table-column prop="customerName" label="客户" width="96" show-overflow-tooltip />
+                <el-table-column label="证券" min-width="115" show-overflow-tooltip>
                   <template #default="{ row }">{{ row.exchange }} {{ row.securityCode }} {{ row.securityName }}</template>
                 </el-table-column>
-                <el-table-column prop="totalQty" label="总持仓" width="76" align="right" />
-                <el-table-column prop="availableQty" label="可卖" width="76" align="right" />
-                <el-table-column prop="todayBoughtQty" label="T+1锁定" width="76" align="right" />
-                <el-table-column prop="frozenSellQty" label="在途冻结" width="76" align="right" />
-                <el-table-column label="市值(元)" width="96" align="right">
+                <el-table-column prop="totalQty" label="总持仓" width="66" align="right" />
+                <el-table-column prop="availableQty" label="可卖" width="66" align="right" />
+                <el-table-column prop="todayBoughtQty" label="T+1锁定" width="68" align="right" />
+                <el-table-column prop="frozenSellQty" label="在途" width="58" align="right" />
+                <el-table-column label="市值(元)" width="88" align="right">
                   <template #default="{ row }"><span class="num">{{ row.marketValueYuan }}</span></template>
                 </el-table-column>
-                <el-table-column label="浮盈(元)" width="92" align="right">
+                <el-table-column label="浮盈(元)" width="84" align="right">
                   <template #default="{ row }"><span class="num">{{ row.unrealizedPnlYuan }}</span></template>
                 </el-table-column>
-                <el-table-column label="快捷" width="100" fixed="right">
+                <el-table-column label="快捷" width="84" fixed="right">
                   <template #default="{ row }">
                     <el-button link type="primary" @click="fillOrderFromPosition(row as ExchangePositionRow, 'BUY')">买</el-button>
                     <el-button link type="warning" @click="fillOrderFromPosition(row as ExchangePositionRow, 'SELL')">卖</el-button>
@@ -1072,8 +1072,8 @@ onMounted(async () => {
                   <el-option label="BUY" value="BUY" />
                   <el-option label="SELL" value="SELL" />
                 </el-select>
-                <el-input-number v-model="feeForm.price" :precision="3" :min="0.001" style="width: 115px" />
-                <el-input-number v-model="feeForm.qty" :step="100" :min="1" style="width: 115px" />
+                <el-input-number v-model="feeForm.price" :precision="3" :min="0.001" style="width: 138px" />
+                <el-input-number v-model="feeForm.qty" :step="100" :min="1" style="width: 138px" />
                 <el-button type="primary" @click="onCalcFee">试算税费</el-button>
               </div>
               <div v-if="feeResult" class="mono" style="font-size: 12px; line-height: 1.7">
